@@ -1,5 +1,7 @@
 # Portunus — gRPC Implementation Plan
 
+> **Historical document.** This is the pre-implementation plan for gRPC, kept for its design reasoning. It no longer describes the code: firmware is gRPC-only with no `PORTUNUS_USE_GRPC` option or HTTP fallback, the client is `services/grpc_client/src/grpc_client.cpp`, the server host and port come from NVS rather than Kconfig, and requests are signed over a canonical projection, not the protobuf body. For the current design see [Architecture](architecture.md#transports) and [API reference](api.md#grpc-api).
+
 ## 1. Current State Analysis
 
 ### What Exists Today
@@ -21,7 +23,7 @@ The Admin API (`/admin/v1/*`) is JSON-only over HTTP/1.1 and is consumed by huma
 
 ### What the Project Plan States
 
-From `project_plan.md` §2.1:
+From the original project plan (§2.1, no longer in the repo):
 
 > *"REST APIs are currently operational for heartbeat and card reader data; gRPC will be adopted as the target protocol."*
 
