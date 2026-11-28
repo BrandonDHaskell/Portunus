@@ -12,7 +12,8 @@ The Portunus server currently uses **SQLite** as its only persistent datastore. 
 
 Default database path:
 
-- `./data/portunus.db`
+- `./data/portunus.db` (relative to the server's working directory)
+- On the Pi with the documented systemd setup: `/var/lib/portunus/portunus.db` (`PORTUNUS_DB_PATH`), the only directory the hardened unit may write
 
 The following PRAGMAs are applied through the connection DSN every time the database is opened:
 
@@ -630,10 +631,10 @@ Do not delete these while the server is running. Always back up using the method
 
 ### Online backup with `sqlite3` (recommended)
 
-The `.backup` command checkpoints the WAL and produces a consistent single-file copy while the server is running:
+Install the CLI once on the Pi (`sudo apt install sqlite3`). The `.backup` command produces a consistent single-file copy while the server is running. Run the commands below as root (or as the `portunus` user), since `/var/lib/portunus` belongs to the service user. `task deploy:server` also snapshots the database into `/var/lib/portunus/backups/pre-deploy-*` before every deploy.
 
 ```bash
-sqlite3 /opt/portunus/data/portunus.db ".backup '/opt/portunus/backups/portunus-$(date +%Y%m%d-%H%M%S).db'"
+sqlite3 /var/lib/portunus/portunus.db ".backup '/var/lib/portunus/backups/portunus-$(date +%Y%m%d-%H%M%S).db'"
 ```
 
 ### Offline backup
@@ -641,7 +642,7 @@ sqlite3 /opt/portunus/data/portunus.db ".backup '/opt/portunus/backups/portunus-
 If the server is stopped, a plain copy is safe:
 
 ```bash
-cp /opt/portunus/data/portunus.db /opt/portunus/backups/portunus-$(date +%Y%m%d-%H%M%S).db
+cp /var/lib/portunus/portunus.db /var/lib/portunus/backups/portunus-$(date +%Y%m%d-%H%M%S).db
 ```
 
 ### Automated daily backups on a Raspberry Pi
@@ -652,8 +653,8 @@ Create a backup script at `/opt/portunus/scripts/backup-db.sh`:
 #!/usr/bin/env bash
 set -euo pipefail
 
-DB_PATH="/opt/portunus/data/portunus.db"
-BACKUP_DIR="/opt/portunus/backups"
+DB_PATH="/var/lib/portunus/portunus.db"
+BACKUP_DIR="/var/lib/portunus/backups"
 KEEP_DAYS=30
 
 mkdir -p "$BACKUP_DIR"
@@ -676,13 +677,13 @@ fi
 Make it executable:
 
 ```bash
-chmod +x /opt/portunus/scripts/backup-db.sh
+sudo chmod 755 /opt/portunus/scripts/backup-db.sh
 ```
 
-Add a cron entry to run it daily at 03:00:
+Add a cron entry to root's crontab to run it daily at 03:00:
 
 ```bash
-crontab -e
+sudo crontab -e
 ```
 
 ```
@@ -698,7 +699,7 @@ The script above keeps 30 days of backups and deletes older copies automatically
 The script runs `PRAGMA integrity_check` on every backup before rotating old copies. You can also verify any backup manually:
 
 ```bash
-sqlite3 /opt/portunus/backups/portunus-20260429-030001.db "PRAGMA integrity_check;"
+sqlite3 /var/lib/portunus/backups/portunus-20260429-030001.db "PRAGMA integrity_check;"
 # Expected output: ok
 ```
 
@@ -706,18 +707,18 @@ A result other than `ok` means the backup file is corrupt and should not be used
 
 ### Restore
 
-1. Stop the server: `sudo systemctl stop portunus`
-2. Copy the backup over the live database:
+1. Stop the server: `sudo systemctl stop portunus-server`
+2. Copy the backup over the live database, owned by the service user:
    ```bash
-   cp /opt/portunus/backups/portunus-<timestamp>.db /opt/portunus/data/portunus.db
+   sudo install -o portunus -g portunus -m 600 /var/lib/portunus/backups/portunus-<timestamp>.db /var/lib/portunus/portunus.db
    ```
 3. Remove stale WAL files if present:
    ```bash
-   rm -f /opt/portunus/data/portunus.db-wal /opt/portunus/data/portunus.db-shm
+   sudo rm -f /var/lib/portunus/portunus.db-wal /var/lib/portunus/portunus.db-shm
    ```
-4. Restart the server: `sudo systemctl start portunus`
+4. Restart the server: `sudo systemctl start portunus-server`
 
-On startup, the server applies any pending embedded migrations that were added after the backup was taken.
+On startup, the server applies any pending embedded migrations that were added after the backup was taken. Restoring a backup older than the running binary is fine; running an older binary against a newer schema is not guaranteed (some migrations drop or rebuild tables). To undo a deploy, `task deploy:server:rollback RESTORE_DB=1` restores the binary and its pre-deploy snapshot together.
 
 ---
 
