@@ -30,16 +30,16 @@ Named after the Roman god of keys and doors.
 
 Two firmware variants are supported, selected at compile time:
 
-- **ACCESS_POINT** — standard door control: reads a credential, asks the server, actuates the door strike.
-- **PROVISIONING_CONSOLE** — enrollment console: reads one credential, hashes on-device, submits a `pending_authorization` request; an admin approves it via the console with explicit expiry and inactivity limits.
+- **ACCESS_POINT**: standard door control. Reads a credential, asks the server, actuates the door strike.
+- **PROVISIONING_CONSOLE**: enrollment console. Reads one card and sends its raw UID to the server, which hashes it and creates a `pending_authorization` member; an admin approves it in the console with explicit expiry and inactivity limits.
 
 ACCESS_POINT runtime flow:
 
 1. A credential is tapped on the RFID reader at the door.
-2. The access module sends the credential UID to the server over TLS, signed with HMAC-SHA256.
+2. The access module sends the credential UID to the server over gRPC with TLS, signed with HMAC-SHA256 and carrying a one-time nonce and timestamp.
 3. The server checks the module's registration, hashes the credential with HMAC-SHA256, and evaluates it against the member and authorization policy.
-4. The server returns grant or deny. The module actuates the door strike and shows LED feedback.
-5. Every decision is recorded in an append-only audit log.
+4. The server returns a signed grant or deny bound to that nonce. The module verifies the signature (an unsigned or mismatched reply counts as a deny), actuates the door strike and shows LED feedback.
+5. Every decision is recorded in the `access_events` table, with the credential hash, never the raw UID.
 
 ---
 
@@ -54,28 +54,31 @@ ACCESS_POINT runtime flow:
 - Reed switch monitoring with software debounce
 - LED feedback patterns (granted, denied, credential read, system ready, error)
 - ACCESS_POINT `SystemFSM` with hardware abstraction interfaces and capability-based degradation
-- PROVISIONING_CONSOLE `ProvisioningFSM` — single-scan capture path: reads one credential, hashes on-device with SHA-256, submits a `pending_authorization` request; admin approves via console with explicit expiry and inactivity limits
+- PROVISIONING_CONSOLE `ProvisioningFSM`: single-scan capture with an optional arm button; sends the raw UID, the server hashes it and creates a `pending_authorization` member; an admin approves it with explicit expiry and inactivity limits
 - FreeRTOS event bus (queue-backed pub/sub) for all inter-component messaging
 - WiFi management with exponential-backoff reconnection
-- Server communication over HTTP/1.1 + protobuf with TLS and HMAC signing
-- gRPC transport (HTTP/2 + TLS via nghttp2, build-time selectable)
+- Server communication over gRPC (HTTP/2 + TLS via nghttp2) with HMAC request signing, nonce and timestamp replay protection, and signed access decisions
+- The server also accepts the same protobuf messages over HTTP/1.1 for other clients
 - Go server with heartbeat ingestion, access decision engine, member management, and admin REST API
 - Admin web UI at `/admin/ui/` for managing members, credentials, modules, and authorizations
 - Session-cookie-based admin authentication (login, logout, change-password) with forced first-login reset
-- Member and role-based access control (RBAC) — members, roles, permissions, and per-module authorization grants
-- SQLite persistence with auto-migration (17 migrations), serialized writes, and heartbeat pruning
+- Members with per-module authorization grants decide who opens which door; role-based permissions (RBAC) control what each admin console account may do
+- SQLite persistence with embedded migrations applied at startup, serialized writes, and heartbeat pruning
 - Credential registration with keyed HMAC-SHA256 hashing (raw UIDs never stored)
 - Module commissioning, revocation, and door management via admin API
-- Full Kconfig-driven configuration (module variant, pins, timing, security, network settings)
+- Kconfig for build-time settings (module variant, pins, timing, security); per-device settings (module ID, WiFi, server address, HMAC secret) in NVS
 - Private CA certificate generation and firmware embedding for LAN TLS pinning
 - Cross-platform Taskfile with build, test, lint, format, proto gen, cert management, and deploy
 
 ### Known limitations
 
-- Flash encryption and secure boot are not yet enabled (ESP32-S3 supports both natively — planned)
-- MFRC522 authenticates by UID only (cloneable); acceptable for makerspace threat model
-- No offline/cached access policy when the server is unreachable (planned)
+- Flash encryption, secure boot and encrypted NVS are not yet enabled (the ESP32-S3 supports all three)
+- MFRC522 authenticates by UID only (cloneable); acceptable for the makerspace threat model
+- One HMAC secret is shared by every module; there is no per-device identity (mTLS) yet
+- No offline/cached access policy when the server is unreachable: every card is denied
 - No OTA firmware updates (reflash via USB required)
+
+The [IEC 62443 gap analysis](docs/iec62443_gap_analysis.md) tracks these and the roadmap to close them.
 
 ---
 
@@ -97,12 +100,12 @@ go install github.com/go-task/task/v3/cmd/task@latest
 # Run tests
 task test:server
 
-# Start the server in dev mode (plain HTTP, all credentials granted)
+# Start the server in local mode (plain HTTP, all credentials granted, no hash secret)
 cd server
-PORTUNUS_ENV=dev PORTUNUS_ALLOW_ALL=true go run ./cmd/portunus-server
+PORTUNUS_ENV=local PORTUNUS_ALLOW_ALL=true PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true go run ./cmd/portunus-server
 ```
 
-The server starts on `:8080` and seeds a default `door-001` module. Full setup guide: [docs/setup_server.md](docs/setup_server.md).
+The server starts on `:8080` and seeds a default `door-001` module. Firmware cannot connect to this server (no gRPC listener); the [Getting Started guide](docs/getting_started.md) shows the variant with gRPC and TLS. Full setup guide: [docs/setup_server.md](docs/setup_server.md).
 
 ### Firmware
 
@@ -128,46 +131,63 @@ Full setup guide with wiring reference: [docs/setup_firmware.md](docs/setup_firm
 ```
 Portunus/
 ├── server/                    Go server
-│   ├── cmd/portunus-server/   Entry point
+│   ├── cmd/portunus-server/   Entry point (composition root)
 │   ├── api/portunus/v1/       Generated protobuf + gRPC Go stubs
 │   └── internal/
-│       ├── config/            Environment variable config
-│       ├── db/                SQLite open, migrate, write worker (17 migrations)
+│       ├── config/            Environment variable config + profile validation
+│       ├── db/                SQLite open, migrate, write worker (embedded migrations)
 │       ├── httpapi/           HTTP handlers, middleware, admin API, admin web UI
-│       ├── grpcapi/           gRPC handlers, interceptors
+│       ├── grpcapi/           gRPC handlers, interceptors (HMAC, logging)
+│       ├── devicesig/         Signed access decisions (both transports)
+│       ├── replay/            Nonce + timestamp replay protection
+│       ├── pbconvert/         Protobuf to domain type mapping
+│       ├── hmacvectors/       Loader for the shared HMAC golden vectors
 │       └── portunus/
 │           ├── service/       Business logic (heartbeat, access, members, RBAC, admin)
 │           ├── store/         Store interfaces + SQLite implementations
-│           └── types/         Domain types
+│           ├── types/         Domain types
+│           └── permissions/   RBAC permission constants
 │
 ├── access_module/             ESP32-S3 firmware (ESP-IDF / C++)
 │   ├── main/                  Composition root (selects FSM via Kconfig)
 │   ├── core/
 │   │   ├── system_fsm/        ACCESS_POINT state machine
-│   │   └── provisioning_fsm/  PROVISIONING_CONSOLE capture-path enrollment FSM
+│   │   └── provisioning_fsm/  PROVISIONING_CONSOLE capture FSM
 │   ├── components/
 │   │   ├── portunus_interfaces/   ICredentialReader, IAccessPoint, IFeedback
 │   │   ├── portunus_types/        Shared types (credential_t, events, errors)
 │   │   ├── portunus_config/       Kconfig-driven constants
+│   │   ├── portunus_nvs/          Device config from NVS (module ID, WiFi, server, HMAC secret)
+│   │   ├── portunus_clock/        Clock injected into the FSM
 │   │   └── portunus_proto/        Nanopb-generated protobuf C stubs
 │   ├── drivers/
 │   │   ├── reader_mfrc522/    MFRC522 SPI driver → ICredentialReader
 │   │   ├── access_point_gpio/ Door strike + reed switch → IAccessPoint
+│   │   ├── arm_button_gpio/   Provisioning console arm button
 │   │   └── feedback_led/      LED patterns → IFeedback
-│   └── services/
-│       ├── event_bus/         FreeRTOS queue-backed pub/sub
-│       ├── heartbeat_service/ Periodic health telemetry
-│       ├── wifi_mgr/          WiFi STA with auto-reconnect
-│       ├── server_comm/       Event bus ↔ server bridge (HTTP/gRPC + protobuf)
-│       └── grpc_client/       HTTP/2+TLS client via nghttp2
+│   ├── services/
+│   │   ├── event_bus/         FreeRTOS queue-backed pub/sub
+│   │   ├── heartbeat_service/ Periodic health telemetry
+│   │   ├── wifi_mgr/          WiFi STA management
+│   │   ├── wifi_reconnect/    Exponential-backoff reconnect task
+│   │   ├── net_info/          Network details for heartbeats
+│   │   ├── server_comm/       Event bus ↔ server bridge (gRPC + protobuf)
+│   │   └── grpc_client/       HTTP/2+TLS client via nghttp2
+│   └── test/                  Unit, component/integration and hardware test tiers
 │
 ├── proto/                     Protobuf definitions (single source of truth)
 │   ├── portunus/v1/portunus.proto
-│   └── nanopb/portunus.options
+│   ├── nanopb/portunus.options
+│   └── testdata/hmac_vectors.txt   Golden HMAC vectors shared by server and firmware
 │
 ├── scripts/
 │   ├── generate_certs.sh      Private CA + server TLS cert generation
 │   ├── proto_gen.py           Protobuf code generation (Go + Nanopb)
+│   ├── assert_secure_build.sh Refuses firmware images that are not deployable
+│   ├── deploy_server.sh       Server deploy to the Pi (with deploy_remote.sh)
+│   ├── server_smoke.sh        Server TLS boot smoke test (task ci:server:smoke)
+│   ├── stop_local_servers.sh  Stops servers left running from this checkout
+│   ├── firmware_compile_db.py Compile database for firmware clang-tidy
 │   └── hw_test.py             On-target hardware test runner (bench board)
 │
 ├── docs/                      Project documentation
@@ -189,7 +209,7 @@ Portunus/
 | [Security](docs/security.md) | Threat model, defense layers, TLS/HMAC details, hardening checklist |
 | [API reference](docs/api.md) | HTTP and gRPC endpoint documentation (device + admin) |
 | [Troubleshooting](docs/troubleshooting.md) | Common errors and fixes for server, firmware, connectivity, and auth |
-| [Project plan](project_plan.md) | Phased roadmap, design decisions, hardware specs |
+| [IEC 62443 gap analysis](docs/iec62443_gap_analysis.md) | Security assessment against the Purdue model and IEC 62443 SL2, with the hardening roadmap |
 
 ---
 

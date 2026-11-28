@@ -31,10 +31,11 @@ is the same:
 There is also a third secret that lives entirely on the server:
 
 3. **`PORTUNUS_CREDENTIAL_HASH_SECRET`** (server-only — not shared with firmware)
-   - Credentials are stored as `HMAC-SHA256(secret, credential_id)` rather than bare SHA-256.
+   - Credentials are stored as `HMAC-SHA256(secret, raw_uid_bytes)` rather than bare SHA-256, computed by `HashCredentialID` on every path.
    - This prevents offline dictionary attacks against a stolen database.
    - Required in `prod` mode. Generate with `openssl rand -hex 32`.
-   - The PROVISIONING_CONSOLE firmware variant hashes credentials on-device with bare SHA-256 before transmitting; the server re-hashes with its HMAC key on receipt. Neither raw credential IDs nor on-device hashes are stored.
+   - The PROVISIONING_CONSOLE firmware sends the raw UID bytes over TLS; the server hashes them with this key, exactly as the door lookup does. Raw UIDs are never stored.
+   - Permanent once any card is enrolled: changing it makes every stored hash stop matching.
 
 ## What this document covers
 
@@ -90,13 +91,13 @@ For a typical Portunus LAN deployment, use the repo-provided certificate
 script:
 
 ```bash
-task certs:generate -- --ip 192.168.1.100
+task certs:generate -- --ip 192.168.1.100 --san DNS:localhost --san IP:127.0.0.1
 ```
 
 You can also add a local DNS name:
 
 ```bash
-task certs:generate -- --ip 192.168.1.100 --dns portunus.local
+task certs:generate -- --ip 192.168.1.100 --dns portunus.local --san DNS:localhost --san IP:127.0.0.1
 ```
 
 This uses `scripts/generate_certs.sh`, which:
@@ -259,7 +260,7 @@ openssl rand -hex 32   # generate
 export PORTUNUS_CREDENTIAL_HASH_SECRET="<your-64-char-hex-secret>"
 ```
 
-This variable is required in `prod` mode — the server will refuse to start without it. In `dev` mode it is optional; when absent, credential IDs are still hashed but without a key (bare SHA-256).
+This variable is required in `prod`: the server refuses to start without it. In the `local` and `ci` profiles the server also refuses to start without it unless `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true` is set, in which case credential IDs are hashed without a key (bare SHA-256). Those hashes do not match keyed ones, so never enroll real cards that way.
 
 Keep this value secret and consistent: changing it invalidates all stored credential hashes and requires re-registration of every credential.
 
@@ -300,7 +301,7 @@ Request timeouts and reconnect backoff are Kconfig, under **Network Configuratio
 From the repo root:
 
 ```bash
-task certs:generate -- --ip 192.168.1.100
+task certs:generate -- --ip 192.168.1.100 --san DNS:localhost --san IP:127.0.0.1
 ```
 
 ### 5.2 Generate an HMAC secret
@@ -382,7 +383,6 @@ Rotating the CA itself (`--new-ca`) changes `access_module/certs/ca_cert.pem`: e
 - fallback to ESP-IDF certificate bundle for public CAs
 - HMAC signing in firmware and verification in the Go server
 - keyed HMAC-SHA256 credential hashing on the server (`PORTUNUS_CREDENTIAL_HASH_SECRET`)
-- on-device SHA-256 hashing of credentials in PROVISIONING_CONSOLE firmware before transmission
 - gRPC transport (the only one current firmware uses) with the same trust material
 - certificate generation script that guards the CA (`--sign-only` / `--new-ca`)
 - device identity and HMAC secret in NVS, not in the firmware image
