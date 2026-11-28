@@ -35,18 +35,24 @@ Everything is driven by [Task](https://taskfile.dev) targets in `Taskfile.yml`. 
 
 | Job | Task(s) | Catches |
 |---|---|---|
-| Server | `ci:server`, `tidy:server:check`, `build:server:arm64`, `vuln:server` | vet, gofmt, tests with the race detector, TLS boot smoke, untidy `go.mod`, a CGo dependency that breaks the Pi build, known vulnerabilities reachable from server code |
+| Server | `ci:server` (vet, fmt, `lint:server`, race tests, `ci:server:smoke`, `fuzz:server`, `sbom:server`), `tidy:server:check`, `build:server:arm64`, `vuln:server` | vet and gofmt findings, golangci-lint + gosec findings, test failures under the race detector, a server that does not boot with TLS and gRPC, crashes or 5xx found by 30 s of fuzzing per target, untidy `go.mod`, a CGo dependency that breaks the Pi build, known vulnerabilities reachable from server code. Uploads the server SBOM as artifact `sbom-server`. |
 | Proto drift | `proto:check` | generated Go or Nanopb code that does not match `portunus.proto` (including new, uncommitted generated files) |
 | Firmware | `firmware:compile:ci` | firmware that does not compile |
 | Firmware unit tests | `test:firmware:unit` (native, ASan+UBSan, 32-bit) | unit-tier failures, memory errors, ILP32 data-model bugs |
-| Firmware component + integration tests | `test:firmware:component`, `test:firmware:integration`, `test:firmware:hardware:compile` | component/integration failures on the IDF linux target; hardware-tier apps that no longer compile |
-| Firmware compile (prod profile) | `firmware:compile:prod` | a prod image that does not compile, or whose compiled config is not deployable (dev mode, skipped cert verification, TLS/HMAC off, CA not pinned) |
+| Firmware component + integration tests | `test:firmware:component` (ends with `lint:firmware`), `test:firmware:integration`, `test:firmware:hardware:compile` | component/integration failures on the IDF linux target; clang-tidy findings (bugprone, clang-analyzer, CERT) in the first-party sources those builds compile; hardware-tier apps that no longer compile |
+| Firmware compile (prod profile) | `firmware:compile:prod` (ends with `sbom:firmware`) | a prod image that does not compile, or whose compiled config is not deployable (dev mode, skipped cert verification, TLS/HMAC off, CA not pinned, no panicking watchdog on the FSM task, logs above WARN). Uploads the firmware SBOM as artifact `sbom-firmware`. |
 
 Pinning, so CI results are reproducible:
 
 - Actions are pinned to commit SHAs, the `espressif/idf` image to a digest, Task to an exact version, and the runner to `ubuntu-24.04`. Dependabot (`.github/dependabot.yml`) proposes action and Go module updates. Bump the IDF image digest by hand when moving ESP-IDF.
 - The protoc plugins are `tool` directives in `server/go.mod`, built by `proto_gen.py` with the Go toolchain `go.mod` names. protoc itself must match the version recorded in the committed stubs (3.21.12, what Ubuntu 24.04 and Debian trixie ship). A Dependabot bump of a plugin changes generated code: run `task proto:gen` on that branch and commit the result.
 - The Server job uses the current stable Go, so tests, vet and govulncheck see the standard library the server is actually built with. Keep the dev machine's Go current too: release binaries are built there.
+- Tool versions that Dependabot cannot see are pinned as Taskfile vars: `CYCLONEDX_GOMOD_VERSION`, `ESP_IDF_SBOM_VERSION`, `GOLANGCI_LINT_VERSION` and `CLANG_TIDY_VERSION` (plus govulncheck's `@version` in `vuln:server`). Bump them deliberately.
+
+Supply-chain checks outside CI:
+
+- `task sbom:firmware:check` checks the firmware SBOM against the NVD (keyless NVD access allows 5 requests per 30 s, so it is not in CI). `access_module/sbom/portunus.openvex.json` records CVEs assessed as not affecting the image, each with its justification; review it whenever a component is bumped.
+- `task fuzz:server FUZZTIME=10m` runs longer fuzzing locally. A crasher lands in the package's `testdata/fuzz/`; commit it so the normal test run replays it.
 
 ---
 
@@ -224,4 +230,8 @@ One CA serves every environment: give the dev machine and the Pi each their own 
 | `task firmware:nvs:gen` / `:nvs:flash` | Build and write the device-config NVS image |
 | `task firmware:flash-monitor` | Flash the app and open the serial monitor |
 | `task certs:generate -- ...` | First CA, `--sign-only` server cert, or `--new-ca` rotation |
+| `task lint:server` / `task lint:firmware` | golangci-lint + gosec / clang-tidy (firmware needs the component tier built) |
+| `task fuzz:server [FUZZTIME=30s]` | Fuzz the device-facing parsers and endpoints |
+| `task sbom:server` / `task sbom:firmware` | CycloneDX SBOMs of the Pi server binary / prod firmware image |
+| `task sbom:firmware:check` | Firmware CVE check against the NVD, with the VEX file applied |
 | `task release` | Clean tree only: validate, build prod firmware, deploy the server |

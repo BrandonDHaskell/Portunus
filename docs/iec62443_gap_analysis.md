@@ -11,6 +11,23 @@ SL2 means protection against intentional violation using simple means, low resou
 
 ---
 
+## Progress since the baseline
+
+Sections 1 to 3 describe the code at the baseline above and are kept as the record of the assessment. Status as of November 28, 2026:
+
+| Item | Status | Where |
+|---|---|---|
+| R0.1 security.md refresh (G11) | Done | #116, #124 |
+| R0.2 prod firmware hardening (G9; G2 partial) | Done: WARN logs, panicking task watchdog on the FSM task, `assert_secure_build.sh` checks. USB console and JTAG stay open by decision (bench diagnostics); watchdog trip not yet confirmed on the bench | #118 |
+| R0.3 SBOMs (G7) | Done: server and firmware CycloneDX SBOMs uploaded from CI; on-demand firmware CVE check with a VEX file | #119 |
+| R0.4 fuzzing (G7) | Done for the server: credential parser, HMAC projections, replay store, device endpoints. No firmware parser fuzzing yet | #120 |
+| R0.5 static analysis (G7) | Done: golangci-lint + gosec on the server; clang-tidy on the 15 firmware sources the component tier compiles (drivers, `grpc_client.cpp`, `wifi_mgr`, `main` not covered) | #121 |
+| R0.6 host hardening (G8 partial) | Done in the docs: hardened systemd unit (exposure 8.3 to 1.1) and per-port nftables rules. Not yet applied and checked on the Pi | #122 |
+| Dependency CVEs | ESP-IDF moved from v5.5.1 to v5.5.6, clearing 11 applicable mbedTLS CVEs; the firmware CVE check now reports none | #117 |
+| P1, P2, D1 | Not started | |
+
+---
+
 ## 1. Purdue level map
 
 ```
