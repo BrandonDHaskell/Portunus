@@ -25,7 +25,7 @@ If this is your first time, start with the development quickstart to confirm you
 | USB cable | For flashing and serial monitor |
 | Server machine | Raspberry Pi 5 or any Debian/Ubuntu Linux host |
 
-Individual hardware features can be disabled in `menuconfig` if you want to bench-test without a fully wired door. See the [firmware wiring reference](setup_firmware.md#default-wiring-values-currently-reflected-in-kconfig).
+Individual hardware features can be disabled in `menuconfig` if you want to bench-test without a fully wired door. See the [firmware wiring reference](setup_firmware.md#wiring-reference).
 
 ### Software (development machine)
 

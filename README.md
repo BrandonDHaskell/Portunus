@@ -224,7 +224,7 @@ Portunus/
 | Status indicator | LED |
 | Server | Raspberry Pi 5 (or any Debian Linux host) |
 
-See [Firmware setup — Wiring reference](docs/setup_firmware.md#wiring-reference) for pin assignments and wiring diagrams.
+See [Firmware setup: Wiring reference](docs/setup_firmware.md#wiring-reference) for the default pin assignments and polarities.
 
 ---
 

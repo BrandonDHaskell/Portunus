@@ -421,9 +421,9 @@ The current Kconfig file also exposes:
 
 ---
 
-## Default wiring values currently reflected in Kconfig
+## Wiring reference
 
-These are the current default GPIO assignments from `Kconfig.projbuild`.
+These are the default GPIO assignments from `main/Kconfig.projbuild`; change them in `menuconfig`.
 
 ### MFRC522
 
@@ -442,8 +442,9 @@ These are the current default GPIO assignments from `Kconfig.projbuild`.
 | Door strike | 5 |
 | Reed switch | 6 |
 | Status LED | 7 |
+| Arm button (provisioning console only) | 8 |
 
-The reed switch defaults to an internal-pullup style configuration, and the strike defaults to active-high unless changed in `menuconfig`.
+Default polarities: the strike is active-high (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=n`), the reed switch is normally open (`PORTUNUS_REED_SWITCH_NC=n`), the LED is active-high, and the arm button is active-low with the internal pull-up (`PORTUNUS_ARM_BUTTON_ACTIVE_LOW=y`).
 
 ---
 
