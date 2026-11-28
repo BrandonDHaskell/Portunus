@@ -63,12 +63,27 @@ task --version
 
 ### 3. Start the server in local mode
 
+The firmware only talks gRPC over TLS, so even the dev server needs a certificate and its gRPC listener. Create the private CA and a server certificate once (use your machine's LAN IP; the files are gitignored), then start the server:
+
 ```bash
+task certs:generate -- --ip 192.168.1.100 --san DNS:localhost --san IP:127.0.0.1
+
 cd server
-PORTUNUS_ENV=local PORTUNUS_ALLOW_ALL=true go run ./cmd/portunus-server
+PORTUNUS_ENV=local \
+PORTUNUS_ALLOW_ALL=true \
+PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true \
+PORTUNUS_GRPC_ADDR=:50051 \
+PORTUNUS_TLS_CERT_FILE=../certs/server.pem \
+PORTUNUS_TLS_KEY_FILE=../certs/server.key \
+PORTUNUS_KNOWN_MODULES=door-001-dev \
+go run ./cmd/portunus-server
 ```
 
-The server starts on `:8080`. It seeds a default `door-001` module automatically and grants all credential checks. **Leave this terminal open.**
+- `PORTUNUS_ALLOW_ALL=true` grants every card and skips credential matching entirely; it is a demo switch, never a test of real access control.
+- `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true` lets the server start without `PORTUNUS_CREDENTIAL_HASH_SECRET`. Without one of the two, startup fails.
+- `PORTUNUS_KNOWN_MODULES` pre-registers `door-001-dev`, the module ID dev firmware uses when it has no NVS config. Without it, local mode seeds `door-001`.
+
+The admin UI and API are on HTTPS `:8080`, gRPC on `:50051`. **Leave this terminal open.**
 
 On startup, the server prints a randomly generated admin password:
 
@@ -85,10 +100,10 @@ FIRST RUN — initial admin account created
 The server blocks all admin operations until the password is changed. Open a browser and navigate to:
 
 ```
-http://localhost:8080/admin/ui/change-password
+https://localhost:8080/admin/ui/change-password
 ```
 
-Log in with `admin` and the printed password, then set a new one. See [Change the bootstrap password](setup_server.md#change-the-bootstrap-password) for the API alternative.
+Your browser does not trust the private CA yet: accept the warning, or import `certs/ca.pem`. Log in with `admin` and the printed password, then set a new one. See [Change the bootstrap password](setup_server.md#change-the-bootstrap-password) for the API alternative.
 
 ### 5. Install ESP-IDF
 
@@ -96,13 +111,13 @@ Follow [Install ESP-IDF](setup_firmware.md#install-esp-idf) in the firmware setu
 
 ```bash
 mkdir -p ~/esp && cd ~/esp
-git clone --recursive https://github.com/espressif/esp-idf.git
+git clone -b v5.5.6 --recursive https://github.com/espressif/esp-idf.git
 cd esp-idf
 ./install.sh esp32s3
 . ./export.sh
 ```
 
-Return to the repo root when done:
+`v5.5.6` is the version CI builds with (`.github/workflows/ci.yml`). Return to the repo root when done:
 
 ```bash
 cd ~/path/to/Portunus
@@ -114,20 +129,15 @@ cd ~/path/to/Portunus
 task firmware:menuconfig
 ```
 
-Set the following at minimum under **Portunus Configuration**:
+Under **Portunus Configuration**, set **Module Variant** to `ACCESS_POINT` and, if your wiring differs from the defaults, the pin and polarity options. Save and exit.
 
-| Setting | Value | Menu location |
-|---|---|---|
-| Module variant | `ACCESS_POINT` | Module Variant |
-| `PORTUNUS_MODULE_ID` | `door-001` | Network Configuration |
-| `PORTUNUS_WIFI_SSID` | your WiFi SSID | Network Configuration |
-| `PORTUNUS_WIFI_PASSWORD` | your WiFi password | Network Configuration |
-| `PORTUNUS_SERVER_HOST` | your server's LAN IP | Network Configuration |
-| `PORTUNUS_SERVER_PORT` | `8080` | Network Configuration |
-| `PORTUNUS_USE_TLS` | disabled | Security Configuration |
-| `PORTUNUS_HMAC_ENABLED` | disabled | Security Configuration |
+The module ID, WiFi credentials and server address are not menuconfig options: they live in NVS (see [Device configuration and secrets](setup_firmware.md#device-configuration-and-secrets-nvs)). A dev image with no NVS config falls back to the `CONFIG_PORTUNUS_DEV_*` values in `access_module/sdkconfig.defaults.dev`. The quickest dev setup is to write NVS:
 
-Save and exit menuconfig.
+```bash
+cp access_module/nvs_config.example.csv access_module/nvs_config.csv
+```
+
+Set `module_id` to `door-001-dev`, your WiFi `wifi_ssid` and `wifi_psk`, `server_host` to your machine's LAN IP and `grpc_port` to `50051`. The dev profile has HMAC off, so `hmac_secret` is not used. The file is gitignored; never commit it.
 
 ### 7. Build and flash
 
@@ -137,25 +147,20 @@ Connect the ESP32-S3 over USB. Find its serial port:
 ls /dev/ttyACM* /dev/ttyUSB* 2>/dev/null
 ```
 
-Then build and flash:
+Then build the dev profile, write NVS, and flash:
 
 ```bash
+task firmware:build:dev
+task firmware:nvs:gen
+task firmware:nvs:flash
 task firmware:flash-monitor
 ```
 
-The monitor output will show the startup sequence. With WiFi enabled, you should see a successful connection and heartbeat messages reaching the server.
+The dev profile uses TLS without verifying the server certificate and logs an insecure-build warning at boot. The monitor shows the WiFi connection, the gRPC connection to your server, and heartbeats.
 
 ### 8. Verify
 
-On the server terminal, look for incoming heartbeat messages from `door-001`. To confirm via the API:
-
-```bash
-curl -s http://localhost:8080/v1/heartbeat \
-  -H "Content-Type: application/json" \
-  -d '{"module_id": "door-001", "firmware_version": "test", "uptime_s": 0}' | jq .
-```
-
-A response of `"known": true` confirms the module is communicating with the server. Tap an RFID card — the server will grant access because `PORTUNUS_ALLOW_ALL=true`.
+On the server terminal, look for heartbeats from `door-001-dev`. Tap an RFID card: the server grants it because `PORTUNUS_ALLOW_ALL=true`. To check the module's state through the admin API instead, log in and list modules as in [Register an access module](setup_server.md#register-an-access-module).
 
 ---
 
@@ -218,7 +223,7 @@ No secret belongs here. The HMAC secret goes in the server environment and in ea
 Generate a CA and server certificate for your server's LAN IP. Do this once: every module pins this CA. If the IP changes later, reissue only the server cert with `--sign-only` (see [Reissuing the server certificate](setup_server.md#reissuing-the-server-certificate-without-rotating-the-ca)).
 
 ```bash
-task certs:generate -- --ip 192.168.1.100            # add --dns portunus.local if you have one
+task certs:generate -- --ip 192.168.1.100 --san DNS:localhost --san IP:127.0.0.1   # add --dns portunus.local if you have one
 ```
 
 This writes `certs/ca.pem`, `certs/server.pem`, `certs/server.key`, and copies the CA into `access_module/certs/ca_cert.pem` for firmware embedding. For the full file list and TLS modes, see [TLS certificate setup](setup_server.md#tls-certificate-setup) and [Shared secrets setup](shared_secrets_setup.md).
@@ -263,8 +268,10 @@ Follow [Install Go](setup_server.md#install-go) and [Install Task](setup_server.
 You need your server's LAN IP before this step. Generate certs as described in [Post-Clone Setup › TLS certificates](#tls-certificates):
 
 ```bash
-task certs:generate -- --ip 192.168.1.100
+task certs:generate -- --ip 192.168.1.100 --san DNS:localhost --san IP:127.0.0.1
 ```
+
+The `localhost` entries let the `curl https://localhost:8443` checks below verify the certificate when run on the server.
 
 ### 4. Generate secrets
 

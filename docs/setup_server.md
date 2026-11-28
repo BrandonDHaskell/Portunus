@@ -119,7 +119,6 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_DB_PATH` | `./data/portunus.db` | Path to the SQLite database file. The parent directory is created automatically. |
 | `PORTUNUS_KNOWN_MODULES` | *(empty)* | Comma-separated module IDs to pre-register in local mode (e.g. `door-001,door-002`). Only used when `PORTUNUS_ENV=local`. |
 | `PORTUNUS_ALLOW_ALL` | `false` | When `true`, all credentials are granted access. **Dev/testing only.** |
-| `PORTUNUS_ALLOWED_CREDENTIAL_IDS` | *(empty)* | Comma-separated raw credential IDs for the legacy env-var allowlist. Superseded by the DB-backed member + authorization path. |
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat records older than this are pruned automatically. Set to `0` to keep forever. |
 | `PORTUNUS_PRUNE_INTERVAL_HOURS` | `6` | How often the background heartbeat pruner runs. |
 | `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the background member expiry sweep runs. |
@@ -130,10 +129,12 @@ For local development with no TLS and no auth enforcement, you can run with just
 
 ```bash
 cd server
-PORTUNUS_ENV=local PORTUNUS_ALLOW_ALL=true go run ./cmd/portunus-server
+PORTUNUS_ENV=local PORTUNUS_ALLOW_ALL=true PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true go run ./cmd/portunus-server
 ```
 
-This starts the server on `:8080` with plain HTTP, seeds a default `door-001` module, and grants all credential checks. The database is created at `./data/portunus.db`.
+This starts the server on `:8080` with plain HTTP, seeds a default `door-001` module, and grants all credential checks. The database is created at `./data/portunus.db`. `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true` is required when no `PORTUNUS_CREDENTIAL_HASH_SECRET` is set, or startup fails; set a real secret instead when testing credential matching.
+
+This server has no gRPC listener, so firmware cannot connect to it: the firmware only speaks gRPC over TLS. For a module, add `PORTUNUS_GRPC_ADDR=:50051` and the TLS cert and key, as in [Getting started, step 3](getting_started.md#3-start-the-server-in-local-mode).
 
 ### Production example
 
@@ -187,11 +188,13 @@ Production deployments should always use TLS. The repo includes a script that ge
 
 ```bash
 # From the repo root:
-task certs:generate -- --ip 192.168.1.100
+task certs:generate -- --ip 192.168.1.100 --san DNS:localhost --san IP:127.0.0.1
 
 # Or with a DNS name:
-task certs:generate -- --ip 192.168.1.100 --dns portunus.local
+task certs:generate -- --ip 192.168.1.100 --dns portunus.local --san DNS:localhost --san IP:127.0.0.1
 ```
+
+The server certificate covers only the names you pass. `--ip` is the address modules and other hosts use; the two `--san` entries let `curl --cacert certs/ca.pem https://localhost:8443/...` verify when you run the examples in this guide on the server itself. Leave them out if you never call the server through `localhost`.
 
 This creates the following files in `certs/`:
 
@@ -524,15 +527,40 @@ curl -s -c /tmp/portunus-cookies.txt \
   -d '{"username": "admin", "password": "<password from server output>"}' | jq .
 ```
 
-Register a credential (using the saved cookie):
+Enroll a card (using the saved cookie). Credentials belong to members: create a member, attach the card's UID, approve the member, then grant it a module. The server hashes the UID; you never send a hash.
 
 ```bash
+# 1. Create a member; note the "uuid" in the response
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/credentials \
+  -X POST https://localhost:8443/admin/v1/members \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{"credential_id": "04:A3:2B:1C", "tag": "Brandon front-door key"}' | jq .
+  -d '{}' | jq .
+
+# 2. Attach the card's UID (colon-separated hex, as the reader reports it)
+curl -s -b /tmp/portunus-cookies.txt \
+  -X POST https://localhost:8443/admin/v1/members/<member-uuid>/credential \
+  --cacert certs/ca.pem \
+  -H "Content-Type: application/json" \
+  -d '{"credential_id": "04:A3:2B:1C"}' | jq .
+
+# 3. Approve the member; a new member stays pending until approved.
+#    inactivity_limit_days is required; expires_at (RFC 3339) is optional.
+curl -s -b /tmp/portunus-cookies.txt \
+  -X POST https://localhost:8443/admin/v1/members/<member-uuid>/approve \
+  --cacert certs/ca.pem \
+  -H "Content-Type: application/json" \
+  -d '{"inactivity_limit_days": 90}' | jq .
+
+# 4. Allow that member through a module
+curl -s -b /tmp/portunus-cookies.txt \
+  -X POST https://localhost:8443/admin/v1/modules/front-door/authorizations \
+  --cacert certs/ca.pem \
+  -H "Content-Type: application/json" \
+  -d '{"member_uuid": "<member-uuid>"}' | jq .
 ```
+
+The admin UI does the same under **Members**. A card captured by a provisioning console instead arrives as a pending member that you approve.
 
 List modules:
 
@@ -583,15 +611,15 @@ See [docs/api.md](api.md) for the full endpoint reference.
 
 ## Register an access module
 
-Before an ESP32 module can receive access decisions from the server, it must be registered (commissioned). The server rejects heartbeats and access requests from unregistered modules with `unknown_module`.
+Before an ESP32 module can receive access decisions from the server, it must be registered (commissioned). Access requests from an unregistered module are denied with `unknown_module`; its heartbeats are accepted but answered with `"known": false`.
 
 ### Local mode — automatic
 
-When `PORTUNUS_ENV=local`, the server auto-seeds a module with `module_id: door-001` on startup. If your firmware's `CONFIG_PORTUNUS_MODULE_ID` is set to `door-001`, no manual registration is needed during development.
+When `PORTUNUS_ENV=local`, the server auto-seeds a module with `module_id: door-001` on startup, or the comma-separated IDs in `PORTUNUS_KNOWN_MODULES`. If the module's NVS `module_id` matches (a dev image without NVS uses `CONFIG_PORTUNUS_DEV_MODULE_ID`, default `door-001-dev`), no manual registration is needed during development.
 
 ### Production mode — manual registration required
 
-In production, all modules must be registered via the admin API. The `module_id` in the request **must exactly match** `CONFIG_PORTUNUS_MODULE_ID` as configured in the firmware's `menuconfig`.
+In production, all modules must be registered via the admin API. The `module_id` in the request **must exactly match** the `module_id` key in the module's NVS config (`access_module/nvs_config.csv`, written with `task firmware:nvs:gen` and `task firmware:nvs:flash`).
 
 Log in and obtain a session cookie first (see [First-run admin credentials](#first-run-admin-credentials) above), then:
 
@@ -609,7 +637,7 @@ curl -s -b /tmp/portunus-cookies.txt \
 
 | Field | Description | Must match |
 |---|---|---|
-| `module_id` | Unique identifier for this device | `CONFIG_PORTUNUS_MODULE_ID` in firmware menuconfig |
+| `module_id` | Unique identifier for this device | the `module_id` key in the module's NVS config |
 | `door_id` | Logical door identifier (used for authorizations) | Any string you choose |
 | `display_name` | Human-readable label shown in the admin UI | Any string you choose |
 

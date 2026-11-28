@@ -28,15 +28,12 @@ The current firmware includes:
 - **WiFi station manager** with reconnect behavior
 - **Heartbeat service** that publishes periodic health telemetry
 - **Server communication service** that forwards heartbeat and access requests to the Portunus server
-- **Two transport options** for module-to-server communication:
-  - HTTP/1.1 + protobuf (default path)
-  - gRPC over HTTP/2 + TLS (optional, build-time selectable)
+- **gRPC over HTTP/2 + TLS** for module-to-server communication (the only transport)
 - **TLS support** with either:
   - a private CA embedded in firmware for LAN deployments, or
   - the ESP-IDF certificate bundle for publicly trusted certificates
-- **HMAC-SHA256 request signing** for application-layer authentication
-
-This firmware is no longer just a reader + HTTP bridge. The system FSM, GPIO access point, feedback driver, and optional gRPC path are all implemented in this snapshot.
+- **HMAC-SHA256 request signing** for application-layer authentication, with a nonce and timestamp on every access request and verification of the server's signed decision
+- **Device configuration in NVS** (module ID, WiFi, server address, HMAC secret), separate from the firmware image
 
 ---
 
@@ -55,13 +52,16 @@ core/system_fsm/             Top-level runtime controller
   └── coordinates feedback
 
 components/                  Shared headers and generated code
+  ├── portunus_clock/        Clock injected into the FSM
   ├── portunus_config/       Kconfig-backed configuration headers
   ├── portunus_interfaces/   Hardware abstraction interfaces
+  ├── portunus_nvs/          Device config read from NVS at boot
   ├── portunus_proto/        Nanopb-generated protobuf types
   └── portunus_types/        Shared event/types/error/state definitions
 
 drivers/                     Concrete hardware implementations
   ├── access_point_gpio/     Door strike + reed switch
+  ├── arm_button_gpio/       Provisioning console arm button
   ├── feedback_led/          Status LED feedback
   └── reader_mfrc522/        RFID reader
 
@@ -69,8 +69,10 @@ services/                    Infrastructure services
   ├── event_bus/             Publish/subscribe bus
   ├── grpc_client/           Lightweight unary gRPC client
   ├── heartbeat_service/     Periodic health publisher
+  ├── net_info/              Network details for heartbeats
   ├── server_comm/           Event bus ↔ server bridge
-  └── wifi_mgr/              WiFi STA manager
+  ├── wifi_mgr/              WiFi STA manager
+  └── wifi_reconnect/        Exponential-backoff reconnect task
 ```
 
 ### Runtime ownership model
@@ -141,8 +143,7 @@ access_module/
 │   └── wifi_mgr/
 │
 └── scripts/
-    ├── clean.py
-    └── proto_gen.py
+    └── clean.py
 ```
 
 ---
@@ -322,20 +323,14 @@ Portunus Configuration
   - LED
 - **Security Configuration**
   - TLS enable/disable
-  - TLS port
   - skip verification (dev only)
   - custom CA pinning
   - HMAC signing
-  - HMAC secret
-  - gRPC transport enable/disable
-  - gRPC server port
-- **Network Configuration**
-  - module identifier
-  - WiFi SSID/password
-  - connect timeout
-  - reconnect interval
-  - server host/port
-  - request timeout
+- **Network Configuration** (timing only)
+  - WiFi connect timeout and reconnect interval
+  - server request timeout and reconnect backoff
+
+The module ID, WiFi credentials, server host, gRPC port and HMAC secret are not Kconfig options: they are read at boot from the `portunus` NVS namespace (`components/portunus_nvs`). Write them with `task firmware:nvs:gen` and `task firmware:nvs:flash` from `access_module/nvs_config.csv` (copy `nvs_config.example.csv`). A prod image halts without them; a dev image falls back to the `CONFIG_PORTUNUS_DEV_*` values.
 - **SPI Pin Assignments (MFRC522)**
 - **Door Hardware Pin Assignments**
 - **Door Configuration**
@@ -357,42 +352,27 @@ Feature flags matter in the current implementation. Disabled hardware is not con
 
 ## Server communication
 
-The current firmware supports two transport paths.
+The firmware talks to the server over gRPC (HTTP/2 + TLS) using the lightweight `services/grpc_client` (nghttp2 + esp-tls). There is no transport option.
 
-### 1. HTTP/1.1 + protobuf (default)
+- unary RPCs only: `SendHeartbeat`, `RequestAccess`, `ProvisionCredential`
+- persistent TLS + HTTP/2 connection with keep-alive and exponential-backoff reconnect
+- protobuf messages encoded with Nanopb inside gRPC framing
+- HMAC signature over a canonical projection of the request, sent as `x-portunus-sig` metadata
+- the server's access decision arrives signed in the `x-portunus-sig` trailer; a missing or wrong signature is treated as a deny
 
-This is the original and currently default communication path.
-
-Requests sent by the access module:
-
-- `POST /v1/heartbeat`
-- `POST /v1/access_request`
-
-The request and response bodies are protobuf messages encoded with Nanopb.
-
-### 2. gRPC over HTTP/2 + TLS (optional)
-
-When `CONFIG_PORTUNUS_USE_GRPC=y`, the firmware uses the lightweight `grpc_client` service and calls the Portunus gRPC service instead of the HTTP endpoints.
-
-Current design characteristics:
-
-- unary RPCs only
-- persistent TLS + HTTP/2 connection reuse
-- same protobuf messages carried inside gRPC framing
-- HMAC signature attached as metadata
-- requires TLS
+The server also serves the same messages over HTTP/1.1 (`POST /v1/heartbeat`, `/v1/access_request`, `/v1/provision_credential`), but current firmware does not use that path.
 
 ### Current `server_comm` role
 
 `services/server_comm/` is the bridge between the local firmware runtime and the server. It:
 
 - subscribes to `EVENT_HEARTBEAT`
-- subscribes to `EVENT_CREDENTIAL_READ`
+- subscribes to `EVENT_CREDENTIAL_READ` (ACCESS_POINT) or `EVENT_PROVISION_REQUEST` (PROVISIONING_CONSOLE)
 - forwards those events to the server
 - decodes the server response
 - publishes `EVENT_ACCESS_GRANTED` or `EVENT_ACCESS_DENIED` back to the event bus
 
-The network I/O happens on its own FreeRTOS task so the event bus dispatcher is not blocked by HTTP or gRPC round trips.
+The network I/O happens on its own FreeRTOS task so the event bus dispatcher is not blocked by gRPC round trips. The heartbeat response also sets the module clock, which the access request timestamps depend on.
 
 ---
 
@@ -439,12 +419,6 @@ From the repository root:
 
 ```bash
 task proto:gen
-```
-
-Or from inside `access_module/`:
-
-```bash
-python scripts/proto_gen.py
 ```
 
 The generated Nanopb sources are committed under:

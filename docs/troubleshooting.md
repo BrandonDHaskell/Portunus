@@ -193,7 +193,7 @@ idf.py -p /dev/ttyACM0 -b 115200 monitor
 
 **ESP32 does not connect to WiFi**
 
-1. Confirm `PORTUNUS_WIFI_SSID` and `PORTUNUS_WIFI_PASSWORD` are set correctly in `menuconfig`. Passwords are case-sensitive.
+1. Confirm the `wifi_ssid` and `wifi_psk` keys in the module's NVS config (`access_module/nvs_config.csv`, written with `task firmware:nvs:gen` and `task firmware:nvs:flash`). Passwords are case-sensitive. A dev image with no NVS config uses `CONFIG_PORTUNUS_DEV_WIFI_SSID` and `CONFIG_PORTUNUS_DEV_WIFI_PSK` instead.
 2. The ESP32-S3 supports 2.4 GHz WiFi only — it will not connect to a 5 GHz-only network.
 3. Check the monitor output for a specific WiFi error code. A `WIFI_REASON_AUTH_FAIL` means a wrong password; `WIFI_REASON_NO_AP_FOUND` means the SSID is not visible from the board's location.
 
@@ -201,14 +201,11 @@ idf.py -p /dev/ttyACM0 -b 115200 monitor
 
 **ESP32 is on WiFi but cannot reach the server**
 
-1. Confirm `PORTUNUS_SERVER_HOST` is set to the server's LAN IP address, not `localhost` or `127.0.0.1`.
-2. Verify the server is listening on all interfaces. A bind address of `:8080` listens on all interfaces; `127.0.0.1:8080` listens on loopback only (unreachable from the ESP32).
-3. Check whether a firewall is blocking the port. On Debian:
-   ```bash
-   sudo ufw allow 8443/tcp   # or whichever port you're using
-   sudo ufw status
-   ```
-4. Ping the server from another device on the same LAN to confirm basic reachability.
+1. Confirm the NVS `server_host` is the server's LAN IP address (not `localhost` or `127.0.0.1`) and `grpc_port` matches the server's `PORTUNUS_GRPC_ADDR` (default `50051`). The module only connects over gRPC with TLS, so the server must have `PORTUNUS_GRPC_ADDR` and its TLS cert and key set.
+2. Verify the server listens on all interfaces. A bind address of `:50051` listens on all interfaces; `127.0.0.1:50051` listens on loopback only (unreachable from the ESP32).
+3. Check whether a firewall is blocking the gRPC port from the module's network: `sudo nft list ruleset` (see [Firewall: one conduit per port](setup_server.md#firewall-one-conduit-per-port)).
+4. The server does not log TLS handshake or firewall failures for modules; the reason appears on the module's serial monitor.
+5. Ping the server from another device on the same LAN to confirm basic reachability.
 
 ---
 
@@ -270,14 +267,16 @@ See [Change the bootstrap password](setup_server.md#change-the-bootstrap-passwor
 Work through these in order:
 
 1. The module is not commissioned — check `"known"` in the heartbeat response (see [Heartbeat shows `"known": false`](#heartbeat-shows-known-false)).
-2. The credential has not been registered — register it via `POST /admin/v1/credentials` or the admin UI.
-3. The member the credential belongs to has no authorization for this module — add one via `POST /admin/v1/modules/{module_id}/authorizations`.
-4. The member's authorization has expired — check the `expires_at` field in the authorization record.
-5. In dev mode, set `PORTUNUS_ALLOW_ALL=true` to grant everything while debugging setup.
+2. The card is not attached to any member (`credential_not_found`): attach it with `POST /admin/v1/members/{member_uuid}/credential` or in the admin UI under **Members**.
+3. The member has not been approved (`member_pending`): approve it with `POST /admin/v1/members/{member_uuid}/approve` or in the admin UI.
+4. The member has no authorization for this module (`credential_not_authorized`): add one with `POST /admin/v1/modules/{module_id}/authorizations`.
+5. The member is disabled, suspended, expired or archived, or the authorization was revoked or has expired: the `reason` in the access response names which.
+6. The credential-hash secret changed after the card was enrolled: every stored hash then stops matching, and the card must be enrolled again.
+7. While debugging setup only, `PORTUNUS_ALLOW_ALL=true` grants everything; it bypasses credential matching, so a pass with it proves nothing about real access control.
 
 ---
 
-**`unknown_module` in access or heartbeat responses**
+**`unknown_module` in access responses**
 
 The `module_id` sent by the firmware is not registered in the server database. This is the same root cause as `"known": false` — see [Heartbeat shows `"known": false`](#heartbeat-shows-known-false).
 
@@ -288,7 +287,7 @@ The `module_id` sent by the firmware is not registered in the server database. T
 The reed switch is reporting that the door is already closed. Check:
 
 1. `PORTUNUS_ENABLE_REED_SWITCH` — if enabled, the firmware re-locks as soon as it sees the door close.
-2. The reed switch wiring and the `PORTUNUS_REED_SWITCH_NORMALLY_CLOSED` setting in `menuconfig` — an inverted configuration makes the door appear perpetually closed.
+2. The reed switch wiring and the `PORTUNUS_REED_SWITCH_NC` setting in `menuconfig`: an inverted configuration makes the door appear perpetually closed.
 3. Disable the reed switch in `menuconfig` for bench testing without a physical door.
 
 ---
@@ -325,10 +324,10 @@ When using curl, pass `-b /tmp/portunus-cookies.txt` on every subsequent admin r
 
 gRPC is disabled by default. Enable it by setting `PORTUNUS_GRPC_ADDR=:50051` in the server environment. The server starts a gRPC listener on that address alongside the HTTP server.
 
-gRPC also requires TLS — `PORTUNUS_TLS_CERT_FILE` and `PORTUNUS_TLS_KEY_FILE` must be set. The firmware must be built with `CONFIG_PORTUNUS_USE_GRPC=y` and `CONFIG_PORTUNUS_USE_TLS=y`.
+Modules need it with TLS: set `PORTUNUS_TLS_CERT_FILE` and `PORTUNUS_TLS_KEY_FILE`. Current firmware always uses gRPC over TLS; there is no firmware option to enable it.
 
 ---
 
 **gRPC HMAC verification fails**
 
-The gRPC path signs the raw protobuf message body and attaches the signature as request metadata. The same `PORTUNUS_HMAC_SECRET` is used for both HTTP and gRPC — confirm the values match on both sides (see [`missing_signature` / HTTP 401](#missing_signature--http-401-on-device-requests) above).
+The gRPC path signs a canonical projection of the request fields (for example `access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}`), not the protobuf bytes, and sends the signature as `x-portunus-sig` metadata. The HTTP path signs the raw body instead. The same `PORTUNUS_HMAC_SECRET` is used for both HTTP and gRPC: confirm the values match on both sides (see [`missing_signature` / HTTP 401](#missing_signature--http-401-on-device-requests) above).
