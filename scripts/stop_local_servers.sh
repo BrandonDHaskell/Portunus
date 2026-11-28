@@ -6,8 +6,10 @@
 # outlives its task if that task is killed (a timeout, a closed terminal,
 # SIGKILL). The next run then finds the ports taken, or worse, its health
 # check is answered by the stale build. Only processes owned by this user
-# whose executable is one of this checkout's server builds, or a `go run`
-# build of portunus-server, are touched.
+# are touched, and only if their executable is one of this checkout's server
+# builds, or is named portunus-server and runs from inside this checkout (a
+# `go run` build: since Go 1.24 its binary is cached under GOCACHE, so the
+# path alone says nothing about where it came from).
 #
 # Usage: scripts/stop_local_servers.sh   (from anywhere in the checkout)
 set -euo pipefail
@@ -15,12 +17,14 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)
 
 ours() {
-    local exe=${1% (deleted)}
+    local exe=${1% (deleted)} cwd=$2
     case "$exe" in
         "$ROOT"/server/bin/portunus-server*) return 0 ;;
         "$ROOT"/access_module/test/hardware/build/hw-server) return 0 ;;
-        */go-build*/exe/portunus-server) return 0 ;;
     esac
+    if [[ "${exe##*/}" == portunus-server ]]; then
+        case "$cwd" in "$ROOT" | "$ROOT"/*) return 0 ;; esac
+    fi
     return 1
 }
 
@@ -28,7 +32,8 @@ pids=()
 for d in /proc/[0-9]*; do
     [[ -O "$d" ]] || continue
     exe=$(readlink "$d/exe" 2>/dev/null) || continue
-    if ours "$exe"; then
+    cwd=$(readlink "$d/cwd" 2>/dev/null) || cwd=""
+    if ours "$exe" "$cwd"; then
         pids+=("${d#/proc/}")
         echo "stopping stale server: pid ${d#/proc/} ($exe)"
     fi
