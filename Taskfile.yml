@@ -175,6 +175,12 @@ tasks:
       - go clean ./...
       - rm -rf bin coverage.out
 
+  docs:check:
+    desc: "Fail when the docs drift from the code: links, env vars, task names, API routes, DB schema, decision reasons"
+    cmds:
+      # Standard library only, so it runs on the bare Server CI runner.
+      - python3 -I scripts/docs_check.py
+
   lint:server:
     desc: Run golangci-lint (defaults plus gosec, see server/.golangci.yml)
     dir: "{{.SERVER_DIR}}"
@@ -756,6 +762,7 @@ tasks:
     cmds:
       - task: vet:server
       - task: fmt:server
+      - task: docs:check
       - task: lint:server
       - task: test:server:race
       - task: ci:server:smoke
