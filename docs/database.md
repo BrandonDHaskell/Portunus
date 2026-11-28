@@ -8,7 +8,7 @@ Current-state reference for the Portunus server database: schema, migrations, wr
 
 ## Overview
 
-The Portunus server currently uses **SQLite** as its only persistent datastore. The Go server opens the database through the pure-Go `modernc.org/sqlite` driver, creates the parent directory if needed, applies embedded migrations on startup, and in `dev` mode seeds a starter door plus at least one commissioned module.
+The Portunus server currently uses **SQLite** as its only persistent datastore. The Go server opens the database through the pure-Go `modernc.org/sqlite` driver, creates the parent directory if needed, applies embedded migrations on startup, and in the `local` profile seeds a starter door plus at least one commissioned module (`door-001`, or the IDs in `PORTUNUS_KNOWN_MODULES`).
 
 Default database path:
 
@@ -139,6 +139,10 @@ Append-only heartbeat history from access modules.
 | `strike_unlocked` | INTEGER | nullable, CHECK 0/1 | **Present in schema but not currently written by `HeartbeatStore.UpsertHeartbeat()`** |
 | `ip` | TEXT | nullable | Reported IP string |
 | `free_heap_bytes` | INTEGER | nullable | Added in migration `0003` |
+| `door_closed` | INTEGER | nullable, CHECK 0/1 | Reed switch state; NULL when not reported. Added in migration `0029` |
+| `reader_ok` | INTEGER | nullable, CHECK 0/1 | Credential reader health; NULL when not reported. Added in `0029` |
+| `strike_ok` | INTEGER | nullable, CHECK 0/1 | Door strike health; NULL when not reported. Added in `0029` |
+| `dropped_events` | INTEGER | nullable | Events the module lost to a full queue since boot. Added in `0029` |
 
 #### What the current heartbeat path actually stores
 
@@ -196,7 +200,7 @@ Maps roles to named permission constants. Added in migration `0005`.
 | `permission` | TEXT | NOT NULL | Named permission constant |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 
-Primary key is `(role_id, permission)`. The `admin` role holds 28 active permissions (seeded by migration `0010`; updated by migrations `0016`, `0019`, `0022`, `0023`, and `0026`).
+Primary key is `(role_id, permission)`. The `admin` role holds 29 permissions, `operator` 12 and `viewer` 8 (seeded by migration `0010`; updated by migrations `0016`, `0019`, `0022`, `0023`, `0026`, `0027` and `0028`). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
 
 ---
 
@@ -355,11 +359,13 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 | `credential_not_found` | No `member_access` row has this credential hash |
 | `member_<status>` | Member status is not `active` (e.g. `member_suspended`, `member_expired`, `member_archived`) |
 | `member_disabled` | Member `enabled=0` |
-| `module_not_authorized` | No active `module_authorizations` row for this member + module |
+| `member_pending` | Member not yet approved (`provisioning_status = 'pending_authorization'`) |
+| `member_not_provisioned` | Any other non-active provisioning status |
+| `credential_not_authorized` | No `module_authorizations` row for this member + module |
 | `authorization_revoked` | Authorization row exists but `revoked_at_ms` is set |
 | `authorization_expired` | Authorization `expires_at_ms` is in the past |
-| `credential_allowed` | Access granted — member active and module authorized |
-| `member_lookup_error` | Database error during member or authorization lookup |
+| `credential_allowed` | Access granted: member active and approved, module authorized |
+| `member_lookup_error`, `module_lookup_error` | Database error during the member or module lookup; the request fails with an error instead of a decision |
 | `service_misconfigured` | `AccessService` not fully wired; `Validate()` was not called before serving traffic |
 
 ---
@@ -509,6 +515,8 @@ If a migration fails, the transaction is rolled back and server startup fails.
 | `0025` | `0025_admin_users_superuser.sql` | Adds `expires_at_ms` and `member_uuid` to `admin_users` with a partial UNIQUE index on `member_uuid` |
 | `0026` | `0026_scoped_module_auth_permissions.sql` | Splits `module_auth.grant` → `grant_any` (admin) + `grant_held` (operator); splits `module_auth.revoke` symmetrically |
 | `0027` | `0027_reseed_role_permissions.sql` | Compensating migration: re-seeds all `role_permissions` rows wiped by migration `0024`. Root cause: `PRAGMA foreign_keys = OFF` is silently ignored inside a transaction (SQLite constraint), so `DROP TABLE roles` in `0024` executed with FK enforcement on and cascade-deleted all `role_permissions` rows. Seeds admin (28), operator (11), and viewer (8) permissions using `INSERT OR IGNORE` for idempotency. |
+| `0028` | `0028_seed_member_edit_permission.sql` | Seeds `member.edit` for `admin` and `operator` (bringing them to 29 and 12), so member policy fields can be edited after activation. |
+| `0029` | `0029_heartbeat_health.sql` | Adds `door_closed`, `reader_ok`, `strike_ok` and `dropped_events` to `module_heartbeats` for the heartbeat health fields (proto fields 4 and 9 to 11). |
 
 ### Current compatibility note
 

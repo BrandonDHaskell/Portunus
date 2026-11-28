@@ -19,22 +19,18 @@ The standard door-control module. Provides:
 - WiFi station connectivity
 - periodic heartbeat publishing
 - access-request submission to the Portunus server
-- two transport modes:
-  - **HTTP/1.1 + protobuf** (default)
-  - **gRPC over HTTP/2 + TLS** (optional)
-- TLS support
-- HMAC-SHA256 request signing
+- gRPC over HTTP/2 + TLS to the server (the only transport; there is no Kconfig choice)
+- HMAC-SHA256 request signing, and verification of the server's signed access decision
 - a central `SystemFSM` that coordinates credential flow, access decisions, unlock timing, door-state handling, and feedback
 
 ### PROVISIONING_CONSOLE
 
-A single-scan credential capture console. No door-strike hardware required. Provides:
+A single-scan credential capture console (the PEU). No door-strike hardware required. Provides:
 
 - MFRC522 RFID credential reading over SPI
+- an optional arm button that wakes the console and arms it for one capture
 - WiFi station connectivity
-- a `ProvisioningFSM` that implements the capture enrollment flow: read one credential, hash on-device, submit to the server; an admin approves the resulting pending request via the console
-- on-device SHA-256 hashing of the credential (via mbedTLS) before transmission
-- `POST /v1/provision_credential` submission to the Portunus server
+- a `ProvisioningFSM` that captures one card per arming and sends its raw UID bytes to the server (`ProvisionCredential` over gRPC); the server hashes the UID with the same `HashCredentialID` the door lookup uses and creates a `pending_authorization` member, which an admin approves in the console
 - HMAC-SHA256 request signing
 
 ---
@@ -56,9 +52,12 @@ access_module/
 │   ├── CMakeLists.txt
 │   ├── Kconfig.projbuild
 │   └── main.cpp
+├── nvs_config.example.csv     (copy to nvs_config.csv, gitignored)
 ├── components/
+│   ├── portunus_clock/
 │   ├── portunus_config/
 │   ├── portunus_interfaces/
+│   ├── portunus_nvs/
 │   ├── portunus_proto/
 │   └── portunus_types/
 ├── core/
@@ -66,17 +65,20 @@ access_module/
 │   └── provisioning_fsm/
 ├── drivers/
 │   ├── access_point_gpio/
+│   ├── arm_button_gpio/
 │   ├── feedback_led/
 │   └── reader_mfrc522/
 ├── services/
 │   ├── event_bus/
 │   ├── grpc_client/
 │   ├── heartbeat_service/
+│   ├── net_info/
 │   ├── server_comm/
-│   └── wifi_mgr/
+│   ├── wifi_mgr/
+│   └── wifi_reconnect/
+├── test/                      unit, component/integration and hardware tiers
 └── scripts/
-    ├── clean.py
-    └── proto_gen.py
+    └── clean.py
 ```
 
 `main/main.cpp` is the composition root. It initializes the platform, constructs the enabled drivers and services, and starts either `SystemFSM` (ACCESS_POINT) or `ProvisioningFSM` (PROVISIONING_CONSOLE) depending on the `PORTUNUS_MODULE_TYPE` Kconfig choice.
@@ -347,15 +349,15 @@ The top-level variant choice selects which firmware role this module performs. S
 | Option | Value | Notes |
 |---|---|---|
 | `PORTUNUS_MODULE_TYPE_ACCESS_POINT` | choice | Default — standard door-control module using `SystemFSM` |
-| `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` | choice | Two-scan enrollment console using `ProvisioningFSM` |
+| `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` | choice | Single-scan capture console (PEU) using `ProvisioningFSM` |
 
-When `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` is selected, a **Provisioning Console Settings** submenu becomes visible:
+When `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` is selected, a **Provisioning Console Settings (PEU)** submenu becomes visible:
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `PORTUNUS_PROVISION_TIMEOUT_MS` | int | `30000` | How long (ms) the console waits for the new credential after the operator scan before returning to idle. Range: 5000–120000. |
-| `PORTUNUS_OPERATOR_UUID` | string | `""` | UUID of the `member_access` record authorized to use this console. Must match a record with the `credential.provision_guest` permission on the server. Generate with `uuidgen`. |
-| `PORTUNUS_DEFAULT_ROLE_ID` | string | `"guest"` | `role_id` sent in every `ProvisionCredentialRequest`. Must match an existing role on the server. Common values: `guest`, `member`. |
+| `PORTUNUS_PROVISION_TIMEOUT_MS` | int | `30000` | How long (ms) the console waits for the server's answer to a capture before showing the error pattern and returning to Idle (or Armed without an arm button). Range: 5000 to 120000. |
+
+The arm button (`PORTUNUS_ENABLE_ARM_BUTTON` and its pin and idle/arm timeouts) is configured in the same menu tree. The console needs no operator identity or role: who may approve a capture is decided on the server.
 
 ### Feature Toggles
 
@@ -452,7 +454,7 @@ The current repo supports LAN TLS pinning with a private CA.
 Generate certificates from the repo root:
 
 ```bash
-task certs:generate -- --ip 192.168.1.100
+task certs:generate -- --ip 192.168.1.100 --san DNS:localhost --san IP:127.0.0.1
 ```
 
 That script:
@@ -590,36 +592,26 @@ On a healthy build with WiFi enabled, the common startup sequence is:
 
 ### PROVISIONING_CONSOLE runtime behavior
 
-- scan 1 (operator): `ProvisioningFSM` checks the credential UID against `PORTUNUS_OPERATOR_UUID`; on match, transitions to `AWAITING_CREDENTIAL`
-- scan 2 (new credential): the FSM SHA-256-hashes the credential on-device, publishes `EVENT_PROVISION_REQUEST`, and transitions to `SENDING`
-- `server_comm` subscribes to `EVENT_PROVISION_REQUEST` and posts a `ProvisionCredentialRequest` to `POST /v1/provision_credential`
-- on `EVENT_PROVISION_SUCCESS` or `EVENT_PROVISION_FAILED`, the FSM returns to `IDLE`
-- if no second scan arrives within `PORTUNUS_PROVISION_TIMEOUT_MS`, the FSM also returns to `IDLE`
+States: `SLEEP`, `IDLE`, `ARMED`, `CAPTURE_SEND`, `RESULT` (see `core/provisioning_fsm/include/provisioning_fsm.hpp`).
+
+- the arm button wakes the console from `SLEEP` to `IDLE`, and a press in `IDLE` arms it (`ARMED`); a second press cancels
+- a card tap in `ARMED` publishes `EVENT_PROVISION_REQUEST` with the raw UID bytes and moves to `CAPTURE_SEND`
+- `server_comm` sends a `ProvisionCredential` gRPC call and publishes `EVENT_PROVISION_SUCCESS` or `EVENT_PROVISION_FAILED`
+- the FSM shows the result (`RESULT`), then returns to `IDLE`; with no answer within `PORTUNUS_PROVISION_TIMEOUT_MS` it shows the error pattern instead
+- without an arm button (`PORTUNUS_ENABLE_ARM_BUTTON=n`) the console boots straight into `ARMED` and returns there after every result
 
 ---
 
 ## Current transport behavior
 
-### Default path: HTTP/1.1 + protobuf
+`server_comm` subscribes to events, encodes protobuf messages with Nanopb, and sends them to the server over gRPC (HTTP/2 + TLS, `services/grpc_client`), then republishes the decision or result as events. Which events it subscribes to depends on the compiled variant:
 
-This is the current default mode.
-
-`server_comm` subscribes to events, encodes protobuf messages with Nanopb, posts them to the server, decodes the protobuf response, and republishes decision events to the event bus. Which events it subscribes to depends on the compiled variant:
-
-| Variant | Event subscription | Server endpoint |
+| Variant | Event subscription | gRPC call |
 |---|---|---|
-| ACCESS_POINT | `EVENT_CREDENTIAL_READ` | `POST /v1/access_request` |
-| PROVISIONING_CONSOLE | `EVENT_PROVISION_REQUEST` | `POST /v1/provision_credential` |
+| ACCESS_POINT | `EVENT_CREDENTIAL_READ` | `RequestAccess` |
+| PROVISIONING_CONSOLE | `EVENT_PROVISION_REQUEST` | `ProvisionCredential` |
 
-Both variants also subscribe to heartbeat events when `PORTUNUS_ENABLE_HEARTBEAT=y`.
-
-### Optional path: gRPC over HTTP/2 + TLS
-
-This path is implemented and selected through Kconfig.
-
-Use it only when the server is also configured with its gRPC listener.
-
-The firmware still uses the same underlying protobuf message contract; what changes is the transport layer.
+Both variants also send `SendHeartbeat` when `PORTUNUS_ENABLE_HEARTBEAT=y`; the heartbeat response also sets the module clock. The server must run its gRPC listener (`PORTUNUS_GRPC_ADDR`) with TLS. The server's HTTP/1.1 device endpoints still exist for other clients, but current firmware does not use them.
 
 ---
 
@@ -635,10 +627,7 @@ task proto:gen:go
 task proto:gen:nanopb
 ```
 
-The repo includes:
-
-- a root generator script: `scripts/proto_gen.py`
-- a firmware-local helper: `access_module/scripts/proto_gen.py`
+The generator is `scripts/proto_gen.py` at the repo root; the tasks above call it.
 
 For day-to-day firmware building, you do **not** need to regenerate protobuf files unless the contract changed.
 
@@ -650,8 +639,10 @@ To keep this guide aligned with the current repo state, the following should be 
 
 - a completed secure-boot workflow in the firmware setup process
 - a completed flash-encryption workflow in the firmware setup process
-- encrypted on-device storage for HMAC secrets
-- the `POST /v1/provision_credential` server endpoint (called by PROVISIONING_CONSOLE firmware but not yet implemented on the server side)
+- encrypted NVS for the HMAC secret and WiFi credentials (they are stored unencrypted today)
+- over-the-air updates (the partition table has a single factory app)
+
+See the roadmap in [IEC 62443 gap analysis](iec62443_gap_analysis.md).
 
 Those may exist as design intent elsewhere, but they are not part of the current, ready-to-run firmware setup path in this snapshot.
 
@@ -662,15 +653,13 @@ Those may exist as design intent elsewhere, but they are not part of the current
 For the current repo state, the most accurate firmware workflow is:
 
 1. install and source ESP-IDF
-2. run `task firmware:menuconfig`
-3. under **Module Variant**, select the target variant (ACCESS_POINT or PROVISIONING_CONSOLE)
-4. if PROVISIONING_CONSOLE: set `PORTUNUS_OPERATOR_UUID` and `PORTUNUS_DEFAULT_ROLE_ID` under **Provisioning Console Settings**
-5. set WiFi, **module ID** (`PORTUNUS_MODULE_ID`), server host, TLS, and HMAC options — note the module ID for the next step
-6. if using private-CA TLS, run `task certs:generate -- --ip <SERVER_IP>`
-7. build with `task firmware:build` (or `task firmware:build:dev` / `task firmware:build:prod` for overlay builds)
-8. flash with `task firmware:flash-monitor`
-9. **register the module on the server** — the server will reject all requests from an unregistered module with `unknown_module`; see [Register an access module](setup_server.md#register-an-access-module) in the server setup guide (dev mode with `door-001` is pre-registered automatically)
-10. verify that the server is reachable and that heartbeat and request messages succeed
+2. run `task firmware:menuconfig` and, under **Module Variant**, select ACCESS_POINT or PROVISIONING_CONSOLE; set pins and hardware toggles as needed
+3. for a prod image, create the private CA once with `task certs:generate -- --ip <SERVER_IP>` (it pins `access_module/certs/ca_cert.pem` into the firmware)
+4. build with an explicit profile: `task firmware:build:prod` or `task firmware:build:dev` (never rely on the current `sdkconfig`)
+5. write the device config: copy `nvs_config.example.csv` to `nvs_config.csv`, fill in `module_id`, WiFi, `server_host`, `grpc_port` and `hmac_secret`, then `task firmware:nvs:gen` and `task firmware:nvs:flash` (see [Device configuration and secrets](#device-configuration-and-secrets-nvs)); note the module ID
+6. flash with `task firmware:flash-monitor`
+7. **register the module on the server** with that module ID: an unregistered module gets `unknown_module`; see [Register an access module](setup_server.md#register-an-access-module) (the local server profile pre-registers `door-001`, or the IDs in `PORTUNUS_KNOWN_MODULES`)
+8. verify on the serial monitor that the gRPC connection, heartbeats and access requests succeed
 
 ---
 

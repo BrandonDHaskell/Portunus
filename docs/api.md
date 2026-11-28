@@ -1,11 +1,11 @@
-# Portunus — API Reference
+# Portunus: API Reference
 
 ## Overview
 
-The Portunus server exposes two groups of HTTP endpoints:
+The Portunus server exposes:
 
-- **Device API** (`/v1/*`) — used by ESP32 access modules for heartbeats and access requests. Authenticated via HMAC-SHA256 request signing. Accepts both JSON and protobuf (`application/x-protobuf`).
-- **Admin API** (`/admin/v1/*`) — used by administrators to manage modules, doors, members, and authorizations. Authenticated via session cookie. JSON only.
+- **Device API** over gRPC (`PortunusService`, see [gRPC API](#grpc-api)), which is what current firmware uses, and the same three operations over HTTP/1.1 (`/v1/*`). Authenticated with HMAC-SHA256 request signing. The HTTP endpoints accept JSON or protobuf (`application/x-protobuf`).
+- **Admin API** (`/admin/v1/*`): used by administrators to manage modules, doors, members, and authorizations. Authenticated via session cookie. JSON only.
 
 An **Admin UI** is also available at `/admin/ui/` for browser-based management.
 
@@ -15,7 +15,9 @@ An **Admin UI** is also available at `/admin/ui/` for browser-based management.
 
 ### Device endpoints (HMAC)
 
-Every `POST` to `/v1/*` must include an `X-Portunus-Sig` header containing `HMAC-SHA256(secret, request_body)` hex-encoded. The server rejects requests with missing or invalid signatures with HTTP 401.
+When `PORTUNUS_HMAC_SECRET` is set (always in `prod`), every `POST` to `/v1/*` must include an `X-Portunus-Sig` header containing `HMAC-SHA256(secret, request_body)` hex-encoded. The server rejects requests with missing or invalid signatures with HTTP 401.
+
+Access requests must also carry a 16-byte `nonce` and a `requested_at` timestamp. The server rejects a reused nonce, or a timestamp missing or more than 60 seconds from its clock, with HTTP 401 (`missing_nonce` or `replay`). It signs its decision: the response carries `X-Portunus-Sig` over `access_resp|{module_id}|{credential_id}|{nonce_hex}|{1 or 0}`, and firmware treats a missing or wrong signature as a deny. See [Security: request authentication](security.md#request-authentication-with-hmac-sha256).
 
 Set the shared secret via `PORTUNUS_HMAC_SECRET` on the server and the `hmac_secret` NVS key on each module (see [Firmware setup: Device configuration and secrets](setup_firmware.md#device-configuration-and-secrets-nvs)).
 
@@ -43,9 +45,15 @@ Periodic health check from an access module.
   "free_heap_bytes": 180000,
   "sequence": 42,
   "ip": "192.168.1.50",
-  "rssi_dbm": -45
+  "rssi_dbm": -45,
+  "door_closed": true,
+  "reader_ok": true,
+  "strike_ok": true,
+  "dropped_events": 0
 }
 ```
+
+`door_closed`, `reader_ok` and `strike_ok` are optional (omitted when the module lacks that hardware); `dropped_events` counts events lost to a full queue since boot.
 
 **Response (200):**
 
@@ -62,7 +70,7 @@ Periodic health check from an access module.
 
 ### POST /v1/access_request
 
-Credential tap event — the module sends the credential UID and receives a grant/deny decision.
+Credential tap event: the module sends the credential UID and receives a grant/deny decision.
 
 **Request body:**
 
@@ -71,11 +79,14 @@ Credential tap event — the module sends the credential UID and receives a gran
   "module_id": "door-001",
   "credential_id": "04:A3:2B:1C",
   "door_closed": true,
-  "requested_at": "2026-03-23T12:00:00Z"
+  "requested_at": "2026-03-23T12:00:00Z",
+  "nonce": "q83vEjRWeJCrze8SNFZ4kA=="
 }
 ```
 
-**Response (200 — known module, access granted):**
+`nonce` is 16 random bytes (base64 in JSON, raw bytes in protobuf) and, like `requested_at`, is required when HMAC is enabled.
+
+**Response (200, known module, access granted):**
 
 ```json
 {
@@ -88,20 +99,20 @@ Credential tap event — the module sends the credential UID and receives a gran
 }
 ```
 
-**Response (200 — known module, access denied):**
+**Response (200, known module, access denied):**
 
 ```json
 {
   "ok": true,
   "known": true,
   "granted": false,
-  "reason": "module_not_authorized",
+  "reason": "credential_not_authorized",
   "module_id": "door-001",
   "server_time": "2026-03-23T12:00:00Z"
 }
 ```
 
-**Response (403 — unknown module):**
+**Response (403, unknown module):**
 
 ```json
 {
@@ -119,26 +130,48 @@ Credential tap event — the module sends the credential UID and receives a gran
 1. If the module is not commissioned/enabled → deny with `unknown_module`.
 2. If `PORTUNUS_ALLOW_ALL=true` → grant with `allow_all`.
 3. Member access + module authorization path (production, when member stores are configured):
-   - Hash the credential ID, look up the member in `member_access`.
+   - Parse the colon-separated UID; if malformed → deny with `invalid_credential_format`.
+   - Hash the raw UID bytes (`HashCredentialID`), look up the member in `member_access`.
    - If not found → deny with `credential_not_found`.
-   - If member status is not `active` → deny with `member_<status>` (e.g. `member_archived`).
+   - If member status is not `active` → deny with `member_<status>` (`member_suspended`, `member_expired`, `member_archived`).
    - If member `enabled=false` → deny with `member_disabled`.
-   - Look up an active authorization for this member and module.
-   - If none found → deny with `module_not_authorized`.
+   - If the member is still awaiting approval → deny with `member_pending` (`member_not_provisioned` for any other non-active provisioning state).
+   - Look up the authorization for this member and module.
+   - If none found → deny with `credential_not_authorized`.
    - If authorization is revoked → deny with `authorization_revoked`.
    - If authorization is expired → deny with `authorization_expired`.
    - Otherwise → grant with `credential_allowed`.
+
+A store failure during the lookup returns an error (HTTP 500 / gRPC `Internal`), never a grant.
 
 ### POST /v1/provision_credential
 
 Used by PROVISIONING_CONSOLE firmware variant to enroll a new credential on the server (capture path).
 
-The firmware sends:
-- **`credential_uid`** (proto field 5) — the SHA-256 hash of the new member's raw UID bytes, computed on-device by mbedTLS before transmission.
+The firmware sends `module_id` and **`credential_uid`** (proto field 5): the raw UID bytes of the new member's card. The module must be a commissioned provisioning console (`module_type` `provisioning_enrollment_unit`).
 
-The server applies `HMAC-SHA256(PORTUNUS_CREDENTIAL_HASH_SECRET, credential_uid)` before storing and creates a `member_access` row with `provisioning_status = 'pending_authorization'`. An admin must approve the pending row via the console to activate the member.
+The server hashes the UID with `HashCredentialID` (the same keyed HMAC-SHA256 the door lookup uses) and creates a `member_access` row with `provisioning_status = 'pending_authorization'`. An admin approves it with [`POST /admin/v1/members/{member_uuid}/approve`](#post-adminv1membersmember_uuidapprove) or in the console.
 
-`operator_credential_uid` (proto field 6) is reserved; it was used by the retired two-scan path and is ignored by the server.
+Fields 1, 3, 4, 6 and 7 (`operator_uuid`, `credential_hash`, `role_id`, `operator_credential_uid`, `provision_mode`) are reserved; they belonged to the retired two-scan flow.
+
+---
+
+## gRPC API
+
+Current firmware uses this API, not the HTTP device endpoints. Enable it with `PORTUNUS_GRPC_ADDR` (for example `:50051`); it uses the same TLS cert and key as HTTPS (firmware requires TLS). Service `portunus.v1.PortunusService` (`proto/portunus/v1/portunus.proto`):
+
+| RPC | Request | Response | Same as |
+|---|---|---|---|
+| `SendHeartbeat` | `HeartbeatRequest` | `HeartbeatResponse` | `POST /v1/heartbeat` |
+| `RequestAccess` | `AccessRequest` | `AccessResponse` | `POST /v1/access_request` |
+| `ProvisionCredential` | `ProvisionCredentialRequest` | `ProvisionCredentialResponse` | `POST /v1/provision_credential` |
+
+The messages carry the same fields as the HTTP bodies above; both transports call the same service layer, so decisions and reasons are identical.
+
+- **Request signing:** when HMAC is enabled, each call carries `x-portunus-sig` metadata: hex `HMAC-SHA256(secret, projection)`, where the projection is `heartbeat|{module_id}|{sequence}`, `access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}` or `provision|{module_id}|{hex(credential_uid)}`. The golden vectors in `proto/testdata/hmac_vectors.txt` pin these formats on both sides.
+- **Response signing:** `RequestAccess` returns the decision signature in the `x-portunus-sig` trailer, over the same `access_resp|...` projection as HTTP.
+- **Errors:** a missing or bad signature, a missing nonce or a replayed request returns `Unauthenticated`; a malformed `module_id`, `credential_id` or `credential_uid` returns `InvalidArgument`; `ProvisionCredential` from an unregistered module returns `NotFound`; store failures return `Internal`.
+- **Reflection** is enabled only outside the `prod` profile.
 
 ---
 
@@ -348,7 +381,7 @@ Delete a door. Modules referencing this door will have their `door_id` set to NU
 
 ### Members
 
-Members represent physical people enrolled in the access system. A member has a role, a lifecycle status, and optionally a credential (RFID UID hash) and per-module authorizations.
+Members represent physical people enrolled in the access system. A member has a lifecycle status, optionally a credential (RFID UID hash), and per-module authorizations; members have no role (roles apply only to admin console accounts).
 
 Member records are created in two ways:
 - **Admin-provisioned:** `POST /admin/v1/members` creates the member directly.
@@ -366,13 +399,13 @@ List all members.
   "members": [
     {
       "uuid": "550e8400-e29b-41d4-a716-446655440000",
-      "role_id": "member",
       "credential_hash": "a1b2c3d4e5f6ab78…",
       "status": "active",
       "enabled": true,
       "provisioning_status": "active",
       "expires_at": "2027-01-01T00:00:00Z",
       "inactivity_limit_days": 90,
+      "activated_at": "2026-03-02T09:00:00Z",
       "last_access_at": "2026-04-20T08:30:00Z",
       "created_at": "2026-03-01T00:00:00Z",
       "created_by_uuid": "admin-uuid"
@@ -381,7 +414,7 @@ List all members.
 }
 ```
 
-`credential_hash` is an 8-byte (16 hex character) prefix followed by `…` — enough to cross-reference without exposing the full hash.
+`credential_hash` is an 8-byte (16 hex character) prefix followed by `…`: enough to cross-reference without exposing the full hash. Archived members also carry `archived_at` and `archived_by_uuid`.
 
 #### GET /admin/v1/members/pending
 
@@ -406,13 +439,12 @@ Get a single member record.
 
 #### POST /admin/v1/members
 
-Provision a new member. Creates the member with `provisioning_status: active`.
+Create a new member. The member starts with `provisioning_status: pending_authorization` and opens no door until it is approved (see [approve](#post-adminv1membersmember_uuidapprove)). Both request fields are optional; send `{}` for none.
 
 **Request:**
 
 ```json
 {
-  "role_id": "member",
   "expires_at": "2027-01-01T00:00:00Z",
   "inactivity_limit_days": 90
 }
@@ -427,16 +459,15 @@ Provision a new member. Creates the member with `provisioning_status: active`.
   "ok": true,
   "member": {
     "uuid": "550e8400-e29b-41d4-a716-446655440000",
-    "role_id": "member",
     "status": "active",
     "enabled": true,
-    "provisioning_status": "active",
+    "provisioning_status": "pending_authorization",
     "created_at": "2026-04-22T10:00:00Z"
   }
 }
 ```
 
-**Response (400):** `role_id` is required or the specified role does not exist.
+**Response (400):** invalid JSON or `expires_at` not RFC 3339.
 
 #### POST /admin/v1/members/{member_uuid}/credential
 
@@ -460,21 +491,25 @@ Attach a credential to a member by supplying the raw RFID UID. The server hashes
 
 **Response (409):** The credential is already assigned to another member (active, pending, or inactive — the specific conflict is described in the error code).
 
-#### PUT /admin/v1/members/{member_uuid}/role
+#### POST /admin/v1/members/{member_uuid}/approve
 
-Change a member's role.
+Approve a pending member (created by the admin API or captured by a provisioning console). Approval applies the expiry and inactivity policy and sets `activated_at`; only then can the member be granted module authorizations and open doors.
 
 **Request:**
 
 ```json
-{ "role_id": "keyholder" }
+{ "inactivity_limit_days": 90, "expires_at": "2027-01-01T00:00:00Z" }
 ```
+
+`inactivity_limit_days` is required; `expires_at` (RFC 3339) is optional.
 
 **Response (200):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-...", "role_id": "keyholder" }
+{ "ok": true, "member_uuid": "550e8400-..." }
 ```
+
+**Response (400):** `missing_inactivity_limit` or `invalid_expires_at`. **Response (404):** member not found. **Response (409):** `not_pending`, the member is not awaiting approval.
 
 #### POST /admin/v1/members/{member_uuid}/disable
 
@@ -570,6 +605,26 @@ List all module authorizations for a member.
 
 ---
 
+### System health
+
+#### GET /admin/v1/health
+
+Requires a session. Reports whether access-event audit writes are failing and which modules recently failed request signing.
+
+**Response (200):**
+
+```json
+{
+  "ok": true,
+  "audit": { "consecutive_failures": 0, "total_failures": 0, "last_success": "2026-11-28T12:00:00Z" },
+  "device_auth_failures": []
+}
+```
+
+`ok` is `false` while audit writes are failing (decisions are still served; audit writes are best-effort). `device_auth_failures` lists modules whose requests had a missing or invalid signature, most recent first; the module IDs are as claimed by the unauthenticated requests. The usual cause is an NVS `hmac_secret` that no longer matches `PORTUNUS_HMAC_SECRET`.
+
+---
+
 ### Admin User Badge Link
 
 An admin user may be linked to a member identity via `member_uuid` in `admin_users`. This link is used to resolve grant scope for `module_auth.grant_held`; it does not involve RFID badge registration on the admin account itself.
@@ -580,7 +635,6 @@ An admin user may be linked to a member identity via `member_uuid` in `admin_use
 
 | Variable | Default | Description |
 |---|---|---|
-| `PORTUNUS_HTTP_ADDR` | `:8080` | Listen address |
 | `PORTUNUS_ENV` | `local` | Server profile: `local`, `ci` or `prod` (`dev` is rejected) |
 | `PORTUNUS_HTTP_ADDR` | `:8080` | HTTP listen address |
 | `PORTUNUS_DB_PATH` | `./data/portunus.db` | SQLite database path |
@@ -606,24 +660,35 @@ the `ALLOW_*` switches accept only `true`, `false`, `1` or `0` (case-insensitive
 ## Quick Start (local mode)
 
 ```bash
-# Start the server
-PORTUNUS_ENV=local PORTUNUS_ALLOW_ALL=true go run ./cmd/portunus-server
+# Start the server (from server/)
+PORTUNUS_ENV=local PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true go run ./cmd/portunus-server
 ```
 
-The server seeds a default `door-001` module and `door_main` door on startup.
+The server seeds a default `door-001` module and `door_main` door, and creates an `admin` account with a random password written to `initial-admin-password.txt` next to the database (`./data/` by default). The password must be changed before any other admin call works.
 
 ```bash
-# Log in and save the session cookie
+# Log in, change the bootstrap password, log in again
 curl -s -c cookies.txt -X POST http://localhost:8080/admin/v1/login \
   -H "Content-Type: application/json" \
-  -d '{"username": "admin", "password": "admin"}' | jq .
-
-# Register a module
-curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/modules \
+  -d '{"username": "admin", "password": "<from initial-admin-password.txt>"}' | jq .
+curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/change-password \
   -H "Content-Type: application/json" \
-  -d '{"module_id": "door-001", "door_id": "door_main", "display_name": "Workshop"}' | jq .
+  -d '{"current_password": "<from initial-admin-password.txt>", "new_password": "<new>"}' | jq .
+curl -s -c cookies.txt -X POST http://localhost:8080/admin/v1/login \
+  -H "Content-Type: application/json" \
+  -d '{"username": "admin", "password": "<new>"}' | jq .
 
-# Simulate an access request (no HMAC in dev)
+# Enroll a card: create a member, attach the UID, approve, grant door-001
+UUID=$(curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members \
+  -H "Content-Type: application/json" -d '{}' | jq -r .member.uuid)
+curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members/$UUID/credential \
+  -H "Content-Type: application/json" -d '{"credential_id": "04:A3:2B:1C"}' | jq .
+curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members/$UUID/approve \
+  -H "Content-Type: application/json" -d '{"inactivity_limit_days": 90}' | jq .
+curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/modules/door-001/authorizations \
+  -H "Content-Type: application/json" -d "{\"member_uuid\": \"$UUID\"}" | jq .
+
+# Simulate the door's access request (no HMAC in local mode): granted, credential_allowed
 curl -s -X POST http://localhost:8080/v1/access_request \
   -H "Content-Type: application/json" \
   -d '{"module_id": "door-001", "credential_id": "04:A3:2B:1C"}' | jq .
