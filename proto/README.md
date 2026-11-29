@@ -4,24 +4,21 @@ This directory contains the shared Protocol Buffers contract for the current
 Portunus system.
 
 The `.proto` file is the single source of truth for the message schema used
-between the **Go server** and the **ESP32 access module**. In the current
-project, that contract is used in two ways:
+between the **Go server** and the **ESP32 access module**. The server serves
+the same messages two ways:
 
-1. **HTTP/1.1 + TLS + protobuf**
-   - The firmware encodes messages with **Nanopb**.
-   - The server accepts `application/x-protobuf` on the device endpoints.
-   - Requests are protected with the `X-Portunus-Sig` HMAC header when HMAC is
-     enabled on the server.
-
-2. **gRPC over HTTP/2 + TLS**
+1. **gRPC over HTTP/2 + TLS** (what current firmware uses)
    - The `.proto` includes the canonical `PortunusService` RPC service.
-   - The server exposes an optional gRPC listener.
-   - The firmware can use the lightweight `grpc_client` service when built with
-     `CONFIG_PORTUNUS_USE_GRPC=y`.
+   - The firmware's lightweight `grpc_client` service calls it; there is no
+     firmware option for another transport.
+   - Requests are signed over a canonical projection of their fields
+     (`x-portunus-sig` metadata), and access decisions come back signed.
 
-The important point is that **both transport paths use the same protobuf
-messages**. That keeps the server and firmware aligned even though the project
-currently supports both a direct HTTP/protobuf path and an optional gRPC path.
+2. **HTTP/1.1 + TLS + protobuf** (kept for other clients and tools)
+   - The server accepts `application/x-protobuf` (or JSON) on the device
+     endpoints, signed with the `X-Portunus-Sig` header over the raw body.
+
+Both paths use the same protobuf messages and the same server service layer.
 
 ## Directory layout
 
@@ -32,6 +29,8 @@ proto/
 ├── portunus/
 │   └── v1/
 │       └── portunus.proto
+├── testdata/
+│   └── hmac_vectors.txt
 └── README.md
 ```
 
@@ -43,6 +42,10 @@ proto/
 - `nanopb/portunus.options`
   - Provides fixed-size string limits for Nanopb so the ESP32 firmware can use
     static buffers instead of dynamic allocation.
+- `testdata/hmac_vectors.txt`
+  - Golden HMAC vectors for every signed projection (requests and the access
+    decision). The Go server and the firmware unit tests both check against
+    it, so a format change must update the vectors and both sides together.
 
 ## Current contract
 
@@ -68,8 +71,8 @@ The current schema defines six messages, one enum, and one service:
   - `RequestAccess`
   - `ProvisionCredential`
 
-These RPCs are the canonical service contract even when the firmware uses the
-HTTP/protobuf fallback.
+These RPCs are the canonical service contract; the HTTP device endpoints carry
+the same messages.
 
 ## How the current codebase uses this contract
 
@@ -94,7 +97,7 @@ In the current implementation:
   - `POST /v1/heartbeat`
   - `POST /v1/access_request`
   - `POST /v1/provision_credential` (PROVISIONING_CONSOLE firmware variant only)
-- the **gRPC API** optionally exposes:
+- the **gRPC API** (enabled with `PORTUNUS_GRPC_ADDR`) exposes:
   - `/portunus.v1.PortunusService/SendHeartbeat`
   - `/portunus.v1.PortunusService/RequestAccess`
   - `/portunus.v1.PortunusService/ProvisionCredential`
@@ -110,8 +113,8 @@ access_module/components/portunus_proto/portunus/v1/
 That component is consumed by the access module services that serialize and
 parse device traffic:
 
-- `services/server_comm/` for HTTP/protobuf and transport selection
-- `services/grpc_client/` for the gRPC transport implementation
+- `services/server_comm/` for encoding, signing and decoding
+- `services/grpc_client/` for the gRPC transport (nghttp2 + esp-tls)
 
 In the standard access module firmware:
 
@@ -121,42 +124,25 @@ In the standard access module firmware:
 
 In the PROVISIONING_CONSOLE firmware variant:
 
-- provisioning results are encoded as `ProvisionCredentialRequest` and decoded as `ProvisionCredentialResponse`
+- card captures are encoded as `ProvisionCredentialRequest` and replies decoded as `ProvisionCredentialResponse`
 
 ## Current transport behavior
 
-### HTTP/protobuf path
-
-When gRPC is **not** enabled in firmware, the access module sends Nanopb-
-encoded protobuf payloads over HTTPS using the device routes documented above.
-
-Current behavior:
-
-- request body: raw protobuf bytes
-- content type: `application/x-protobuf`
-- authentication: `X-Portunus-Sig` HMAC header when enabled
-- response body: raw protobuf bytes
-
-This path is implemented by the firmware `server_comm` service and the server's
-HTTP handlers.
-
-### gRPC path
-
-When `CONFIG_PORTUNUS_USE_GRPC=y`, the access module uses the `grpc_client`
-service to call the RPC methods defined in `portunus.proto` over HTTP/2.
-
-Current behavior:
+The access module calls the RPC methods defined in `portunus.proto` with
+`grpc_client`:
 
 - transport: gRPC unary calls over HTTP/2 + TLS
 - service: `portunus.v1.PortunusService`
-- methods:
-  - `SendHeartbeat`
-  - `RequestAccess`
-  - `ProvisionCredential`
-- request/response payloads: the same protobuf message types used by the
-  HTTP/protobuf path
+- methods: `SendHeartbeat`, `RequestAccess`, `ProvisionCredential`
+- authentication: `x-portunus-sig` metadata, HMAC-SHA256 over a canonical
+  projection such as `access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}`
+- `RequestAccess` replies carry the server's signed decision in the
+  `x-portunus-sig` trailer
 
-The server's gRPC implementation lives in `server/internal/grpcapi/`.
+The server's gRPC implementation lives in `server/internal/grpcapi/`. Its HTTP
+device endpoints accept the same messages as raw protobuf bodies
+(`application/x-protobuf`) with an `X-Portunus-Sig` header over the body; they
+are implemented in `server/internal/httpapi/`.
 
 ## Generated code locations in this repo
 
@@ -229,6 +215,8 @@ is not the intended model for the access module.
 - `ip`
 - `free_heap_bytes`
 - `sequence`
+- optional `reader_ok` and `strike_ok`
+- `dropped_events`
 
 The current Go server converts that protobuf message into
 `server/internal/portunus/types.HeartbeatRequest` and persists the heartbeat
@@ -241,7 +229,11 @@ through the heartbeat service/store path.
 - `module_id`
 - `credential_id`
 - optional `door_closed`
-- optional `requested_at`
+- `requested_at` (RFC 3339; required when HMAC is enabled)
+- `nonce` (16 random bytes; required when HMAC is enabled)
+
+The server rejects a reused nonce or a timestamp more than 60 seconds off, and
+signs its decision over the nonce, so a captured grant cannot be replayed.
 
 The current Go server converts that protobuf message into
 `server/internal/portunus/types.AccessRequest` and evaluates it through the
@@ -250,26 +242,29 @@ access service.
 ### Provisioning
 
 `ProvisionCredentialRequest` is sent by the PROVISIONING_CONSOLE firmware
-variant after a successful two-scan flow.  Raw RFID UID bytes are sent for
-both scans; the server applies HMAC-SHA256 and resolves scan-1 to a
-`member_access` record, checking that the member's role carries the
-`member.provision` permission.  It carries:
+variant after one card capture (single scan, armed with the arm button). It
+carries:
 
-- `operator_credential_uid` (field 6) — raw RFID UID bytes from scan-1 (operator's badge). The server hashes this and resolves the operator against `member_access`, verifying the `member.provision` permission.
-- `module_id` — module ID of the provisioning console
-- `credential_uid` (field 5) — raw RFID UID bytes from scan-2 (new member card). The server computes HMAC-SHA256(secret, credential_uid) before storing.
-- `role_id` — role to assign to the new member (must already exist on the server)
+- `module_id`: the provisioning console's module ID; it must be commissioned
+  as a `provisioning_enrollment_unit`
+- `credential_uid` (field 5): the raw RFID UID bytes of the new member's card.
+  The server hashes them with `HashCredentialID` (keyed HMAC-SHA256), exactly
+  as the door lookup does, and never stores the raw UID.
 
-Fields 1 (`operator_uuid`) and 3 (`credential_hash`) are retired and reserved.
+Fields 1, 3, 4, 6 and 7 (`operator_uuid`, `credential_hash`, `role_id`,
+`operator_credential_uid`, `provision_mode`) are reserved: they belonged to
+the retired two-scan flow.
 
 The server responds with `ProvisionCredentialResponse`:
 
-- `member_uuid` — UUID of the newly created member record (non-empty on `SUCCESS` only)
-- `status` — `ProvisionStatus` enum value encoding the outcome
-- `detail` — human-readable string for duplicate or error cases (operator display)
+- `member_uuid`: UUID of the new pending member (set on `PENDING_CREATED`)
+- `status`: `ProvisionStatus` value encoding the outcome
+- `detail`: human-readable text for duplicate or error cases
 
-The `ProvisionStatus` enum covers: `SUCCESS`, `DUPLICATE_ACTIVE`,
-`DUPLICATE_INACTIVE`, `DUPLICATE_PENDING`, `UNAUTHORIZED`, and `INVALID_ROLE`.
+`ProvisionStatus` values in use: `PROVISION_STATUS_PENDING_CREATED` (a
+`pending_authorization` member was created for an admin to approve),
+`DUPLICATE_ACTIVE`, `DUPLICATE_INACTIVE`, `DUPLICATE_PENDING` and
+`UNAUTHORIZED`. `SUCCESS` (1) and `INVALID_ROLE` (6) are reserved.
 
 ## Compatibility rules
 
@@ -288,10 +283,9 @@ When updating the schema, follow these rules:
 If you are changing `portunus.proto`, think of it as changing the contract for
 all of the following at once:
 
-- the server HTTP protobuf endpoints
-- the server gRPC API
-- the firmware HTTP/protobuf path
-- the firmware gRPC path
+- the server gRPC API and HTTP protobuf endpoints
+- the firmware gRPC client
+- the signed projections and their golden vectors (`testdata/hmac_vectors.txt`)
 - the Nanopb memory layout used on the ESP32
 
 That makes this directory one of the most sensitive integration points in the

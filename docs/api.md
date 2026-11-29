@@ -261,9 +261,12 @@ Commission (register) an access module. If the module row already exists from a 
 {
   "module_id": "door-001",
   "door_id": "door_main",
-  "display_name": "Main entrance"
+  "display_name": "Main entrance",
+  "module_type": "access_control_unit"
 }
 ```
+
+`door_id` is required for every module, including provisioning consoles, and the door must already exist. `module_type` is `access_control_unit` (the default, a door) or `provisioning_enrollment_unit` (a provisioning console; `ProvisionCredential` accepts only those).
 
 **Response (201):**
 
@@ -274,6 +277,8 @@ Commission (register) an access module. If the module row already exists from a 
     "module_id": "door-001",
     "door_id": "door_main",
     "display_name": "Main entrance",
+    "module_type": "access_control_unit",
+    "status": "active",
     "enabled": true,
     "commissioned": true,
     "commissioned_at": "2026-03-23T12:00:00Z",
@@ -281,6 +286,8 @@ Commission (register) an access module. If the module row already exists from a 
   }
 }
 ```
+
+**Response (400):** `bad_json`, `missing_module_id`, `module_door_required` or `door_not_found`.
 
 #### GET /admin/v1/modules
 
@@ -296,6 +303,8 @@ List all modules.
       "module_id": "door-001",
       "door_id": "door_main",
       "display_name": "Main entrance",
+      "module_type": "access_control_unit",
+      "status": "active",
       "enabled": true,
       "commissioned": true,
       "commissioned_at": "2026-03-23T12:00:00Z",
@@ -308,6 +317,8 @@ List all modules.
   ]
 }
 ```
+
+`status` is `discovered` (seen in a heartbeat or request but never commissioned), `active` or `revoked`; revoked modules also carry `revoked_at`.
 
 #### GET /admin/v1/modules/{module_id}
 
@@ -327,6 +338,8 @@ Revoke a module (sets `enabled=0`, records `revoked_at`). The module will receiv
 { "ok": true, "module_id": "door-001", "status": "revoked" }
 ```
 
+**Response (404):** module not found.
+
 #### DELETE /admin/v1/modules/{module_id}
 
 Permanently delete a module and its associated heartbeat/access records (via CASCADE).
@@ -336,6 +349,8 @@ Permanently delete a module and its associated heartbeat/access records (via CAS
 ```json
 { "ok": true, "module_id": "door-001", "deleted": true }
 ```
+
+**Response (404):** module not found.
 
 ---
 
@@ -539,7 +554,7 @@ A module authorization grants a specific member access to a specific module. A m
 
 #### GET /admin/v1/modules/{module_id}/authorizations
 
-List all authorizations for a module (active and revoked).
+List all authorizations for a module (active and revoked). Optional fields (`expires_at`, `revoked_at`, `revoked_by_uuid`, `time_restriction`) are omitted when unset.
 
 **Response (200):**
 
@@ -554,8 +569,8 @@ List all authorizations for a module (active and revoked).
       "granted_at": "2026-03-01T00:00:00Z",
       "granted_by_uuid": "admin-uuid",
       "expires_at": "2027-01-01T00:00:00Z",
-      "revoked_at": null,
-      "time_restriction": null
+      "revoked_at": "2026-06-01T00:00:00Z",
+      "revoked_by_uuid": "admin-uuid"
     }
   ]
 }
@@ -575,7 +590,7 @@ Grant a member access to a module.
 }
 ```
 
-`expires_at` and `time_restriction` are optional. `granted_by_uuid` is filled automatically from the session if omitted.
+`expires_at` and `time_restriction` are optional. `granted_by_uuid` is filled automatically from the session. The member must be approved first. An admin holding only `module_auth.grant_held` (the `operator` role) can grant only modules its own linked member currently holds (see [Security: grant-scoping model](security.md#grant-scoping-model)).
 
 **Response (201):**
 
@@ -583,7 +598,7 @@ Grant a member access to a module.
 { "ok": true, "member_uuid": "550e8400-...", "module_id": "door-001" }
 ```
 
-**Response (409):** An active authorization already exists for this member and module.
+**Response (400):** `bad_json`, `missing_member_uuid` or `invalid_expires_at`. **Response (403):** `grant_out_of_scope`. **Response (404):** member or module not found. **Response (409):** `authorization_exists` (an active authorization already exists) or `member_not_approved`.
 
 #### DELETE /admin/v1/modules/{module_id}/authorizations/{member_uuid}
 
@@ -595,7 +610,7 @@ Revoke a member's access to a module. Records `revoked_at` and `revoked_by_uuid`
 { "ok": true, "member_uuid": "550e8400-...", "module_id": "door-001", "status": "revoked" }
 ```
 
-**Response (404):** No active authorization found for this member and module.
+**Response (403):** `grant_out_of_scope` (scoped revoke, as for grants). **Response (404):** No active authorization found for this member and module.
 
 #### GET /admin/v1/members/{member_uuid}/authorizations
 

@@ -1,4 +1,4 @@
-# Portunus — Hardware Drivers
+# Portunus: Hardware Drivers
 
 Each driver in this directory implements a Portunus interface from
 `components/portunus_interfaces/`.  The directory and file naming convention
@@ -7,6 +7,7 @@ uses the **interface name as a prefix** so that drivers sort by interface:
 | Directory              | Implements           | Hardware                          |
 |------------------------|----------------------|-----------------------------------|
 | `access_point_gpio/`   | `IAccessPoint`       | GPIO door strike + reed switch    |
+| `arm_button_gpio/`     | `IArm`               | GPIO arm button (provisioning console) |
 | `feedback_led/`        | `IFeedback`          | Single GPIO status LED            |
 | `reader_mfrc522/`      | `ICredentialReader`  | NXP MFRC522 SPI RFID reader      |
 
@@ -18,14 +19,16 @@ uses the **interface name as a prefix** so that drivers sort by interface:
 3. **Copy the structure** from an existing driver of the same interface type.
 4. **Implement the interface** in a class whose name matches the directory
    (e.g. `class ReaderPn532 : public ICredentialReader`).
-5. All **`.h` files go in `include/`**, all **`.cpp` files go in `src/`**.
+5. All **`.hpp` files go in `include/`**, all **`.cpp` files go in `src/`**.
    The public interface header and internal HAL headers coexist in
    `include/` — external code uses only the interface class.
 6. **Register the component** in `CMakeLists.txt` with `REQUIRES` pointing
    at `portunus_interfaces`, `portunus_config`, `portunus_types`, and any
    ESP-IDF peripheral drivers you need.
-7. **Wire it up** in `main/main.cpp` — construct your driver and pass it
-   to the `SystemFSM` constructor.  No other files need to change.
+7. **Wire it up** in `main/main.cpp`: construct your driver behind its
+   Kconfig toggle and pass it to the FSM constructor (`SystemFSM`, or
+   `ProvisioningFSM` for the provisioning console), or `nullptr` when the
+   hardware is disabled. No other files need to change.
 
 ## Component layout
 
@@ -33,12 +36,15 @@ uses the **interface name as a prefix** so that drivers sort by interface:
 reader_pn532/                   ← example new driver
 ├── CMakeLists.txt              ← REQUIRES portunus_interfaces, driver, ...
 ├── include/
-│   ├── reader_pn532.h          ← public: class ReaderPn532 : public ICredentialReader
-│   └── pn532_hal.h             ← internal: I²C HAL declarations
+│   ├── reader_pn532.hpp        ← public: class ReaderPn532 : public ICredentialReader
+│   └── pn532_hal.hpp           ← internal: I²C HAL declarations
 └── src/
     ├── reader_pn532.cpp         ← interface method implementations
     └── pn532_hal.cpp            ← internal: I²C register-level driver
 ```
 
-The build system auto-discovers new directories under `drivers/` — no
-edits to the root `CMakeLists.txt` are required.
+The build system finds new directories under `drivers/` through
+`EXTRA_COMPONENT_DIRS`, so the root `CMakeLists.txt` needs no edit. Add the
+component to `PRIV_REQUIRES` in `main/CMakeLists.txt`, which lists every driver
+`main.cpp` may construct; the Kconfig toggle decides at compile time whether
+`main.cpp` constructs it.
