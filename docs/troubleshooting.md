@@ -15,7 +15,7 @@ Common problems and their fixes, organized by area. Jump to the relevant section
 
 ## Server setup
 
-**`go: command not found` after install**
+### `go: command not found` after install
 
 The Go binary is at `/usr/local/go/bin/go`. Your shell profile does not have it on the PATH yet.
 
@@ -27,7 +27,7 @@ Add that line to `~/.bashrc` or `~/.profile` for persistence, then open a new te
 
 ---
 
-**`task: command not found`**
+### `task: command not found`
 
 Task installs to `$(go env GOPATH)/bin` (usually `~/go/bin`). Add it to your PATH:
 
@@ -39,7 +39,7 @@ Then verify with `task --version`.
 
 ---
 
-**Server refuses to start with `PORTUNUS_CREDENTIAL_HASH_SECRET` error**
+### Server refuses to start with `PORTUNUS_CREDENTIAL_HASH_SECRET` error
 
 In `prod` mode, `PORTUNUS_CREDENTIAL_HASH_SECRET` is required. The server will not start without it. Generate one and export it:
 
@@ -51,13 +51,13 @@ This variable is server-only and does not need to match anything in the firmware
 
 ---
 
-**`database is locked` errors**
+### `database is locked` errors
 
 Should not occur during normal operation because all writes are serialized through a single goroutine. If you see this, another process (e.g. a `sqlite3` CLI session) is holding a lock on the database file. Close the external connection and the error will clear.
 
 ---
 
-**Server starts but immediately exits with a migration error**
+### Server starts but immediately exits with a migration error
 
 A migration failed to apply. Check the full error output — it will name the failing migration and include the SQLite error. If the database file is new and the migration is failing on first run, delete the database file and let the server recreate it:
 
@@ -71,7 +71,7 @@ Do not do this on a database with live data.
 
 ## Firmware build
 
-**`idf.py: command not found`**
+### `idf.py: command not found`
 
 The ESP-IDF environment has not been sourced in this shell. Source it before running any `idf.py` or `task firmware:*` command:
 
@@ -83,7 +83,7 @@ If you installed ESP-IDF to a different path, adjust accordingly. You must repea
 
 ---
 
-**Build fails: `access_module/certs/ca_cert.pem` not found**
+### Build fails: `access_module/certs/ca_cert.pem` not found
 
 `PORTUNUS_TLS_USE_CUSTOM_CA` is enabled but the CA certificate has not been generated yet. From the repo root:
 
@@ -95,13 +95,13 @@ That script creates `certs/ca.pem` and copies it to `access_module/certs/ca_cert
 
 ---
 
-**`task firmware:build:prod` fails: `... is NOT a deployable image`**
+### `task firmware:build:prod` fails: `... is NOT a deployable image`
 
 `scripts/assert_secure_build.sh` found an insecure setting in the compiled `build/config/sdkconfig.h` (it lists which: dev mode, skipped cert verification, TLS or HMAC off, CA not pinned). The usual cause is a value carried over in `access_module/sdkconfig.defaults.local`, the saved per-device settings. Remove the offending line there and rebuild. The prod overlay sets every security option, so none of them belongs in `sdkconfig.defaults.local`.
 
 ---
 
-**Build fails with an ESP-IDF version error**
+### Build fails with an ESP-IDF version error
 
 The firmware targets ESP-IDF 5.x. Check your installed version:
 
@@ -122,7 +122,7 @@ git submodule update --init --recursive
 
 ---
 
-**Nanopb or protobuf errors during build**
+### Nanopb or protobuf errors during build
 
 The generated protobuf files are committed to the repo. You should not need to regenerate them unless you changed `proto/portunus/v1/portunus.proto`. If the build fails on protobuf-related files, ensure you have not accidentally modified the generated stubs. Reset them with:
 
@@ -134,7 +134,7 @@ git checkout -- access_module/components/portunus_proto/
 
 ## Flashing
 
-**No serial port found (`/dev/ttyACM*` or `/dev/ttyUSB*` missing)**
+### No serial port found (`/dev/ttyACM*` or `/dev/ttyUSB*` missing)
 
 The board is not detected. Try:
 
@@ -145,7 +145,7 @@ The board is not detected. Try:
 
 ---
 
-**`Permission denied` on the serial port**
+### `Permission denied` on the serial port
 
 Your user is not in the `dialout` group:
 
@@ -163,7 +163,7 @@ groups $USER
 
 ---
 
-**Flash fails: `A fatal error occurred: Failed to connect to ESP32-S3`**
+### Flash fails: `A fatal error occurred: Failed to connect to ESP32-S3`
 
 The board is not entering the bootloader. Try:
 
@@ -179,7 +179,7 @@ The board is not entering the bootloader. Try:
 
 ---
 
-**Monitor shows garbled output**
+### Monitor shows garbled output
 
 The serial monitor baud rate does not match the firmware. The ESP-IDF monitor default matches the firmware's configured `CONFIG_ESP_CONSOLE_UART_BAUDRATE` (typically 115200). If you changed this in `menuconfig`, pass the baud rate explicitly:
 
@@ -191,7 +191,7 @@ idf.py -p /dev/ttyACM0 -b 115200 monitor
 
 ## WiFi and connectivity
 
-**ESP32 does not connect to WiFi**
+### ESP32 does not connect to WiFi
 
 1. Confirm the `wifi_ssid` and `wifi_psk` keys in the module's NVS config (`access_module/nvs_config.csv`, written with `task firmware:nvs:gen` and `task firmware:nvs:flash`). Passwords are case-sensitive. A dev image with no NVS config uses `CONFIG_PORTUNUS_DEV_WIFI_SSID` and `CONFIG_PORTUNUS_DEV_WIFI_PSK` instead.
 2. The ESP32-S3 supports 2.4 GHz WiFi only — it will not connect to a 5 GHz-only network.
@@ -199,7 +199,7 @@ idf.py -p /dev/ttyACM0 -b 115200 monitor
 
 ---
 
-**ESP32 is on WiFi but cannot reach the server**
+### ESP32 is on WiFi but cannot reach the server
 
 1. Confirm the NVS `server_host` is the server's LAN IP address (not `localhost` or `127.0.0.1`) and `grpc_port` matches the server's `PORTUNUS_GRPC_ADDR` (default `50051`). The module only connects over gRPC with TLS, so the server must have `PORTUNUS_GRPC_ADDR` and its TLS cert and key set.
 2. Verify the server listens on all interfaces. A bind address of `:50051` listens on all interfaces; `127.0.0.1:50051` listens on loopback only (unreachable from the ESP32).
@@ -209,7 +209,7 @@ idf.py -p /dev/ttyACM0 -b 115200 monitor
 
 ---
 
-**Heartbeat shows `"known": false`**
+### Heartbeat shows `"known": false`
 
 The module has reached the server but is not commissioned. In production mode, register the module before it can receive access decisions:
 
@@ -227,7 +227,7 @@ See [Register an access module](setup_server.md#register-an-access-module). In d
 
 ## Authentication and security
 
-**`missing_signature` / HTTP 401 on device requests**
+### `missing_signature` / HTTP 401 on device requests
 
 The server has `PORTUNUS_HMAC_SECRET` set but the device request is missing or has an invalid `X-Portunus-Sig` header. Check:
 
@@ -237,7 +237,7 @@ The server has `PORTUNUS_HMAC_SECRET` set but the device request is missing or h
 
 ---
 
-**TLS connection fails / `mbedtls` errors in the monitor**
+### TLS connection fails / `mbedtls` errors in the monitor
 
 1. **Custom CA mismatch**: the CA cert embedded in the firmware does not match the CA that signed the server's certificate. If `certs/ca.pem` is still the CA the server cert came from, rebuild and reflash the firmware so `access_module/certs/ca_cert.pem` is embedded again. If the server cert was signed by a different CA, reissue it from the CA the modules pin (`task certs:generate -- --sign-only --ip <SERVER_IP>`) rather than rotating the CA, which would mean reflashing every module.
 
@@ -247,7 +247,7 @@ The server has `PORTUNUS_HMAC_SECRET` set but the device request is missing or h
 
 ---
 
-**Admin API returns HTTP 403 on every request after login**
+### Admin API returns HTTP 403 on every request after login
 
 The bootstrap admin account has `must_change_pw` set. The server blocks all admin operations until the password is changed. Change it via the web UI or API:
 
@@ -262,7 +262,7 @@ See [Change the bootstrap password](setup_server.md#change-the-bootstrap-passwor
 
 ## Access decisions
 
-**All credential taps return `denied`**
+### All credential taps return `denied`
 
 Work through these in order:
 
@@ -276,13 +276,13 @@ Work through these in order:
 
 ---
 
-**`unknown_module` in access responses**
+### `unknown_module` in access responses
 
 The `module_id` sent by the firmware is not registered in the server database. This is the same root cause as `"known": false` — see [Heartbeat shows `"known": false`](#heartbeat-shows-known-false).
 
 ---
 
-**Door unlocks but re-locks immediately**
+### Door unlocks but re-locks immediately
 
 The reed switch is reporting that the door is already closed. Check:
 
@@ -294,7 +294,7 @@ The reed switch is reporting that the door is already closed. Check:
 
 ## Admin UI and API
 
-**Admin UI is unreachable at `/admin/ui/`**
+### Admin UI is unreachable at `/admin/ui/`
 
 1. Confirm the server is running and listening on the expected address/port.
 2. In dev mode the address is `http://localhost:8080/admin/ui/`.
@@ -302,7 +302,7 @@ The reed switch is reporting that the door is already closed. Check:
 
 ---
 
-**Session cookie not sent / admin requests return `401 Unauthorized`**
+### Session cookie not sent / admin requests return `401 Unauthorized`
 
 The session expires after 8 hours. Log in again:
 
@@ -320,7 +320,7 @@ When using curl, pass `-b /tmp/portunus-cookies.txt` on every subsequent admin r
 
 ## gRPC
 
-**gRPC not working / connection refused on port 50051**
+### gRPC not working / connection refused on port 50051
 
 gRPC is disabled by default. Enable it by setting `PORTUNUS_GRPC_ADDR=:50051` in the server environment. The server starts a gRPC listener on that address alongside the HTTP server.
 
@@ -328,6 +328,6 @@ Modules need it with TLS: set `PORTUNUS_TLS_CERT_FILE` and `PORTUNUS_TLS_KEY_FIL
 
 ---
 
-**gRPC HMAC verification fails**
+### gRPC HMAC verification fails
 
 The gRPC path signs a canonical projection of the request fields (for example `access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}`), not the protobuf bytes, and sends the signature as `x-portunus-sig` metadata. The HTTP path signs the raw body instead. The same `PORTUNUS_HMAC_SECRET` is used for both HTTP and gRPC: confirm the values match on both sides (see [`missing_signature` / HTTP 401](#missing_signature--http-401-on-device-requests) above).

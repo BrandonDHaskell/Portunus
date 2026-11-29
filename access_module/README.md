@@ -263,8 +263,9 @@ This is no longer a planned subsystem. It is part of the active runtime design.
 | Door strike | 5 |
 | Reed switch | 6 |
 | Status LED | 7 |
+| Arm button (provisioning console only) | 8 |
 
-All of these defaults are configurable through `idf.py menuconfig`.
+All of these defaults are configurable through `task firmware:menuconfig`; see [Wiring reference](../docs/setup_firmware.md#wiring-reference) for the default polarities.
 
 ---
 
