@@ -121,6 +121,65 @@ void test_backoff_large_bounds_do_not_overflow(void) {
     TEST_ASSERT_EQUAL_UINT32(300000, last);
 }
 
+static size_t decode(const char *in, char *out, size_t cap) {
+    return grpc_decode_message((const uint8_t *)in, strlen(in), out, cap);
+}
+
+/* WIRE-11: grpc-message is percent-decoded (gRPC spec encoding). */
+void test_decode_message_plain_and_percent(void) {
+    char out[64];
+    TEST_ASSERT_EQUAL_size_t(14, decode("unknown module", out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("unknown module", out);
+    decode("a%20b%3Ac%3a", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("a b:c:", out);
+}
+
+/* WIRE-12: a '%' without two hex digits is copied literally. */
+void test_decode_message_malformed_percent(void) {
+    char out[64];
+    decode("100%", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("100%", out);
+    decode("x%4", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("x%4", out);
+    decode("%zz%g1", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("%zz%g1", out);
+}
+
+/* WIRE-13: control and non-ASCII bytes cannot reach the log, raw or encoded. */
+void test_decode_message_sanitizes(void) {
+    char out[64];
+    decode("a%0Ab%1B[2Jc%7F%C3%A9", out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("a?b?[2Jc???", out);
+    const uint8_t raw[] = {'o', 'k', '\r', '\n', 0x00, 0xFF, '!'};
+    grpc_decode_message(raw, sizeof raw, out, sizeof out);
+    TEST_ASSERT_EQUAL_STRING("ok????!", out);
+}
+
+/* WIRE-14: truncation always leaves a NUL inside the buffer. */
+void test_decode_message_truncates(void) {
+    char out[6];
+    memset(out, 'X', sizeof out);
+    TEST_ASSERT_EQUAL_size_t(5, decode("abcdefgh", out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("abcde", out);
+    TEST_ASSERT_EQUAL_size_t(5, decode("%41%42%43%44%45%46", out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("ABCDE", out);
+    char one[1] = {'X'};
+    TEST_ASSERT_EQUAL_size_t(0, decode("abc", one, sizeof one));
+    TEST_ASSERT_EQUAL_CHAR('\0', one[0]);
+}
+
+/* WIRE-15: empty and null inputs yield an empty string, never a crash. */
+void test_decode_message_empty_and_null(void) {
+    char out[8] = "junk";
+    TEST_ASSERT_EQUAL_size_t(0, decode("", out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("", out);
+    strcpy(out, "junk");
+    TEST_ASSERT_EQUAL_size_t(0, grpc_decode_message(nullptr, 5, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("", out);
+    TEST_ASSERT_EQUAL_size_t(0, grpc_decode_message((const uint8_t *)"a", 1, nullptr, 8));
+    TEST_ASSERT_EQUAL_size_t(0, grpc_decode_message((const uint8_t *)"a", 1, out, 0));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_encode_decode_roundtrip);
@@ -133,5 +192,10 @@ int main(void) {
     RUN_TEST(test_backoff_doubles_and_caps);
     RUN_TEST(test_backoff_disabled_and_inverted_bounds);
     RUN_TEST(test_backoff_large_bounds_do_not_overflow);
+    RUN_TEST(test_decode_message_plain_and_percent);
+    RUN_TEST(test_decode_message_malformed_percent);
+    RUN_TEST(test_decode_message_sanitizes);
+    RUN_TEST(test_decode_message_truncates);
+    RUN_TEST(test_decode_message_empty_and_null);
     return UNITY_END();
 }

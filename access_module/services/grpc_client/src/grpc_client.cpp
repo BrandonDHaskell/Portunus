@@ -60,6 +60,8 @@ struct stream_state_t {
 
     /* gRPC trailers */
     int      grpc_status;        /**< Parsed grpc-status from trailers (-1 = not received). */
+    char     grpc_message[96];   /**< Decoded grpc-message trailer, or empty. Sized for
+                                      grpc-go decode errors; longer ones are truncated. */
     bool     headers_done;       /**< True after initial HEADERS frame received. */
     bool     stream_closed;      /**< True after stream is fully closed. */
     bool     got_error;          /**< True if an error occurred during the stream. */
@@ -169,6 +171,12 @@ static int cb_on_header(nghttp2_session *session,
         /* Unparsable status must never read as OK (fail closed). */
         const int st = grpc_parse_status(value, valuelen);
         ss->grpc_status = (st < 0) ? GRPC_STATUS_INTERNAL : st;
+    }
+
+    /* The status alone does not say why a call failed (status 13 covers
+     * both server faults and requests the server could not decode). */
+    if (namelen == 12 && memcmp(name, "grpc-message", 12) == 0) {
+        grpc_decode_message(value, valuelen, ss->grpc_message, sizeof(ss->grpc_message));
     }
 
     /* Capture the response HMAC signature trailer from the server. */
@@ -739,6 +747,7 @@ portunus_err_t grpc_client_unary_call(grpc_client_handle_t c,
     ss.resp_cap      = resp_cap;
     ss.resp_len      = 0;
     ss.grpc_status   = -1;
+    ss.grpc_message[0] = '\0';
     ss.headers_done  = false;
     ss.stream_closed = false;
     ss.got_error     = false;
@@ -785,6 +794,10 @@ portunus_err_t grpc_client_unary_call(grpc_client_handle_t c,
         *grpc_status = GRPC_STATUS_INTERNAL;
     } else {
         *grpc_status = ss.grpc_status;
+    }
+    if (*grpc_status != GRPC_STATUS_OK) {
+        ESP_LOGW(TAG, "%s -> grpc-status=%d message=\"%s\"",
+                 service_method, *grpc_status, ss.grpc_message);
     }
 
     /* Strip the 5-byte gRPC frame header from the response. */

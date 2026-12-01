@@ -54,6 +54,20 @@ grpc_frame_status_t grpc_frame_decode(const uint8_t *frame_buf, size_t frame_len
 int grpc_parse_status(const uint8_t *value, size_t len);
 
 /**
+ * @brief Decode a grpc-message trailer value into a printable C string.
+ *
+ * The gRPC spec percent-encodes grpc-message; this reverses that so the
+ * server's reason can be logged. Any byte outside printable ASCII is written
+ * as '?', so a broken or hostile server cannot inject newlines or terminal
+ * escapes into the serial log. A '%' not followed by two hex digits is copied
+ * literally. Output is truncated to fit and is always NUL-terminated when
+ * @p out_cap > 0.
+ *
+ * @return Characters written, excluding the terminating NUL.
+ */
+size_t grpc_decode_message(const uint8_t *value, size_t len, char *out, size_t out_cap);
+
+/**
  * @brief Advance the reconnect backoff after one failed connect.
  *
  * @param state_ms  Backoff state; 0 means no failure since the last success.

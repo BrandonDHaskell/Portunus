@@ -64,6 +64,40 @@ int grpc_parse_status(const uint8_t *value, size_t len)
     return v <= 16 ? v : -1;
 }
 
+static int hex_nibble(uint8_t c)
+{
+    if (c >= '0' && c <= '9') return c - '0';
+    if (c >= 'a' && c <= 'f') return c - 'a' + 10;
+    if (c >= 'A' && c <= 'F') return c - 'A' + 10;
+    return -1;
+}
+
+size_t grpc_decode_message(const uint8_t *value, size_t len, char *out, size_t out_cap)
+{
+    if (out == nullptr || out_cap == 0) {
+        return 0;
+    }
+    size_t n = 0;
+    if (value != nullptr) {
+        size_t i = 0;
+        while (i < len && n + 1 < out_cap) {
+            uint8_t b = value[i];
+            if (b == '%' && len - i >= 3) {
+                const int hi = hex_nibble(value[i + 1]);
+                const int lo = hex_nibble(value[i + 2]);
+                if (hi >= 0 && lo >= 0) {
+                    b = static_cast<uint8_t>((hi << 4) | lo);
+                    i += 2;
+                }
+            }
+            out[n++] = (b >= 0x20 && b < 0x7F) ? static_cast<char>(b) : '?';
+            ++i;
+        }
+    }
+    out[n] = '\0';
+    return n;
+}
+
 uint32_t grpc_backoff_on_failure(uint32_t *state_ms, uint32_t min_ms, uint32_t max_ms)
 {
     if (min_ms == 0) {
