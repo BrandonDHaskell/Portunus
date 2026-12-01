@@ -54,7 +54,7 @@ It is also used by the admin API for module, door, credential, member, and autho
 
 ### `doors`
 
-Represents physical door locations. A door can exist even if no module is assigned to it yet.
+Represents physical door locations, the thing members are granted access to. A door can exist even if no module is assigned to it yet. Doors are permanent: a door is retired, never deleted, and its ID is never reused (a `BEFORE DELETE` trigger aborts any delete; migration `0030`).
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
@@ -63,18 +63,21 @@ Represents physical door locations. A door can exist even if no module is assign
 | `location` | TEXT | nullable | Optional freeform location text |
 | `created_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `updated_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
+| `retired_at_ms` | INTEGER | nullable | Set when the door is retired; a trigger forbids clearing it. Added in `0030` |
+| `retired_by_uuid` | TEXT | nullable | Admin who retired the door. Added in `0030` |
 
 ---
 
 ### `modules`
 
-Represents access modules known to the server.
+Represents access modules known to the server. Modules are permanent: never deleted, a revoke is never undone, and a commissioned module keeps its door and type. Triggers added in migration `0030` abort any statement that would break those rules.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `module_id` | TEXT | PRIMARY KEY | Must match the device module ID |
-| `door_id` | TEXT | FK → `doors(door_id)` ON DELETE SET NULL | Optional door assignment |
-| `display_name` | TEXT | nullable | Admin-facing label |
+| `door_id` | TEXT | FK → `doors(door_id)` ON DELETE SET NULL | The door an access control unit opens, fixed at commissioning; NULL for a provisioning console or a discovered module |
+| `display_name` | TEXT | nullable | Admin-facing label, editable |
+| `location` | TEXT | nullable | Human-readable location of a provisioning console (which has no door), editable. Added in `0030` |
 | `enabled` | INTEGER | NOT NULL, default `1`, CHECK 0/1 | Used as part of the “known module” check |
 | `commissioned_at_ms` | INTEGER | nullable | Null means not commissioned |
 | `revoked_at_ms` | INTEGER | nullable | Null means not revoked |
@@ -91,7 +94,7 @@ Represents access modules known to the server.
 
 The current code uses two module creation paths:
 
-- **Admin commissioning path**: `AdminService.RegisterModule()` calls `CommissionModule()`, which inserts or promotes a module to `enabled=1` and sets `commissioned_at_ms`.
+- **Admin commissioning path**: `AdminService.CommissionModule()` calls the store's `CommissionModule()`, which promotes a discovered module (one that has reported in, never commissioned or revoked) to `enabled=1`, sets `commissioned_at_ms`, and fixes its `module_type` and `door_id`. There is no way to create a module by typing its ID.
 - **Auto-create path for unknown modules**: heartbeat and device “seen” updates call `ensureModule()`, which inserts a minimal row with `enabled=0` and no `commissioned_at_ms` if the module does not already exist.
 
 This means unknown modules are still represented in the database so that heartbeat rows and access audit rows can satisfy foreign key constraints.
@@ -118,7 +121,7 @@ The admin API derives a `status` field for every module from the same three colu
 
 - **`discovered`** — the server has seen a heartbeat from this module but an admin has not commissioned it. The device is not trusted; access requests are denied.
 - **`active`** — commissioned, enabled, and not revoked. The device is trusted and access decisions are made for its requests.
-- **`revoked`** — explicitly revoked by an admin. The device is not trusted regardless of the `enabled` flag.
+- **`revoked`** — explicitly revoked by an admin. The device is not trusted regardless of the `enabled` flag, permanently: the ID can never be commissioned again.
 
 This field is computed in `AdminService.deriveModuleStatus()` and returned in all module list and detail responses. It is not stored in the database.
 
@@ -176,7 +179,7 @@ So the schema is slightly ahead of the data actually being written.
 
 ### `roles`
 
-Defines named RBAC roles for admin console users. Physical access policy is expressed exclusively through `module_authorizations`, not through roles. Added in migration `0005`; shrunk to console-only in migration `0024`.
+Defines named RBAC roles for admin console users. Physical access policy is expressed exclusively through `door_authorizations`, not through roles. Added in migration `0005`; shrunk to console-only in migration `0024`.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
@@ -207,7 +210,7 @@ Primary key is `(role_id, permission)`. The `admin` role holds 29 permissions, `
 
 ### `member_access`
 
-Identity table for members. Members are roleless — what a member can open is expressed exclusively through `module_authorizations` grants. Added in migration `0006`; `role_id` removed and `activated_at_ms` added in migration `0023`.
+Identity table for members. Members are roleless — what a member can open is expressed exclusively through `door_authorizations` grants. Added in migration `0006`; `role_id` removed and `activated_at_ms` added in migration `0023`.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
@@ -234,23 +237,24 @@ Identity table for members. Members are roleless — what a member can open is e
 
 ---
 
-### `module_authorizations`
+### `door_authorizations`
 
-Records which members are authorized to access which modules. Default-deny: no row means no access regardless of member status. Added in migration `0007`.
+Records which members may open which physical doors. Access is granted to the door, never to a module, so replacing or revoking the module on a door leaves its grants untouched. Default-deny: no row means no access regardless of member status. Added in migration `0030`, which replaced `module_authorizations` (migration `0007`).
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `authorization_id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Row ID |
 | `member_uuid` | TEXT | NOT NULL, FK → `member_access(uuid)` ON DELETE CASCADE | Authorized member |
-| `module_id` | TEXT | NOT NULL, FK → `modules(module_id)` ON DELETE CASCADE | Target module |
+| `door_id` | TEXT | NOT NULL, FK → `doors(door_id)` | Target door (doors are never deleted) |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `granted_by_uuid` | TEXT | nullable | Admin UUID who created the grant |
 | `expires_at_ms` | INTEGER | nullable | Authorization-level expiry; null means no expiry |
 | `revoked_at_ms` | INTEGER | nullable | Set on soft-delete revocation; null means active |
 | `revoked_by_uuid` | TEXT | nullable | Admin UUID who revoked the grant |
-| `time_restriction` | TEXT | nullable | JSON policy for time-of-day restrictions; null means unrestricted |
 
-Revocation is a soft-delete: `revoked_at_ms` is set and the row is kept for audit history. A partial UNIQUE index on `(member_uuid, module_id) WHERE revoked_at_ms IS NULL` enforces one active grant per member per module while allowing historical revoked rows to accumulate.
+Revocation is a soft-delete: `revoked_at_ms` is set and the row is kept for audit history. A partial UNIQUE index on `(member_uuid, door_id) WHERE revoked_at_ms IS NULL` enforces one active grant per member per door while allowing historical revoked rows to accumulate. Retiring a door revokes all of its active grants in the same transaction.
+
+The old `time_restriction` column was never enforced, so it was not carried over. Migration `0030` moved each `module_authorizations` row to its module's door, kept one active grant per member and door (no expiry first, then the latest expiry), and recorded active grants that carried a `time_restriction` as revoked so none became unrestricted. Grants on modules without a door were dropped.
 
 ---
 
@@ -267,7 +271,7 @@ Server operator accounts. Passwords are bcrypt-hashed. Added in migration `0009`
 | `role_id` | TEXT | nullable, FK → `roles(role_id)` | RBAC role; existing users default to `admin` role on upgrade |
 | `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Disabled accounts cannot log in |
 | `expires_at_ms` | INTEGER | nullable | Account hard expiry; null means no expiry. Enforced at login and per-request session resolution. The last non-expired admin account is protected from expiry. |
-| `member_uuid` | TEXT | nullable, FK → `member_access(uuid)` ON DELETE SET NULL, UNIQUE | Links the console account to the admin's own badge identity. Used to resolve grant scope for `module_auth.grant_held`. |
+| `member_uuid` | TEXT | nullable, FK → `member_access(uuid)` ON DELETE SET NULL, UNIQUE | Links the console account to the admin's own badge identity. Used to resolve grant scope for `door_auth.grant_held`. |
 | `created_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `updated_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `last_login_at_ms` | INTEGER | nullable | Updated on successful login |
@@ -355,6 +359,9 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 | Reason | Condition |
 |---|---|
 | `unknown_module` | Module not found in registry or not commissioned |
+| `module_not_access_point` | The module is a provisioning console; only access control units open doors |
+| `module_unassigned` | The module has no door |
+| `door_retired` | The module's door is retired |
 | `allow_all` | `AllowAll=true` dev override |
 | `invalid_credential_format` | Credential ID did not parse as a colon-hex UID |
 | `credential_not_found` | No `member_access` row has this credential hash |
@@ -362,10 +369,10 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 | `member_disabled` | Member `enabled=0` |
 | `member_pending` | Member not yet approved (`provisioning_status = 'pending_authorization'`) |
 | `member_not_provisioned` | Any other non-active provisioning status |
-| `credential_not_authorized` | No `module_authorizations` row for this member + module |
+| `credential_not_authorized` | No `door_authorizations` row for this member + the module's door |
 | `authorization_revoked` | Authorization row exists but `revoked_at_ms` is set |
 | `authorization_expired` | Authorization `expires_at_ms` is in the past |
-| `credential_allowed` | Access granted: member active and approved, module authorized |
+| `credential_allowed` | Access granted: member active and approved, authorized on the module's door |
 | `member_lookup_error`, `module_lookup_error` | Database error during the member or module lookup; the request fails with an error instead of a decision |
 | `service_misconfigured` | `AccessService` not fully wired; `Validate()` was not called before serving traffic |
 
@@ -388,17 +395,11 @@ This table is created by `db.Migrate()` before versioned migrations are applied.
 
 Current foreign key behavior in the schema:
 
-- Deleting a `door` sets referencing `modules.door_id` to `NULL`
-- Deleting a `door` sets referencing `access_events.door_id` to `NULL`
-- Deleting a `module` cascades to `module_heartbeats`
-- Deleting a `module` cascades to `access_events`
-- Deleting a `module` cascades to `module_authorizations`
+- `modules` and `doors` rows are never deleted (`BEFORE DELETE` triggers abort it, migration `0030`), so their `ON DELETE` actions never fire: `module_heartbeats`, `access_events` and `door_authorizations` history is kept
 - Deleting a `role` cascades to `role_permissions`
-- Deleting a `member_access` row cascades to `module_authorizations`
+- Deleting a `member_access` row cascades to `door_authorizations`
 - Deleting a `member_access` row sets referencing `admin_users.member_uuid` to `NULL` (closes the admin's grant scope without blocking member lifecycle operations)
 - Deleting an `admin_users` row cascades to `sessions`
-
-This preserves audit history where practical while still allowing entities to be removed.
 
 ---
 
@@ -445,6 +446,16 @@ Replaced the `cards` indexes dropped with that table. Migration `0016` later dro
 | `uidx_module_auth_active_grant` | `module_authorizations` | `revoked_at_ms IS NULL` | `member_uuid, module_id` | Enforces one active grant per member per module (UNIQUE) |
 | `idx_module_auth_active` | `module_authorizations` | `revoked_at_ms IS NULL` | `module_id, member_uuid` | Fast access-check path: module + member, non-revoked only |
 | `idx_module_auth_expires` | `module_authorizations` | `revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Authorization expiry sweep |
+
+### Migration `0030` — door authorizations (partial indexes)
+
+| Index | Table | Partial condition | Columns | Purpose |
+|---|---|---|---|---|
+| `uidx_door_auth_active_grant` | `door_authorizations` | `revoked_at_ms IS NULL` | `member_uuid, door_id` | Enforces one active grant per member per door (UNIQUE) |
+| `idx_door_auth_active` | `door_authorizations` | `revoked_at_ms IS NULL` | `door_id, member_uuid` | Fast access-check path: door + member, non-revoked only |
+| `idx_door_auth_expires` | `door_authorizations` | `revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Authorization expiry sweep |
+
+The `0007` indexes above were dropped with `module_authorizations` in `0030`.
 
 ### Migration `0009` — sessions
 
@@ -518,6 +529,7 @@ If a migration fails, the transaction is rolled back and server startup fails.
 | `0027` | `0027_reseed_role_permissions.sql` | Compensating migration: re-seeds all `role_permissions` rows wiped by migration `0024`. Root cause: `PRAGMA foreign_keys = OFF` is silently ignored inside a transaction (SQLite constraint), so `DROP TABLE roles` in `0024` executed with FK enforcement on and cascade-deleted all `role_permissions` rows. Seeds admin (28), operator (11), and viewer (8) permissions using `INSERT OR IGNORE` for idempotency. |
 | `0028` | `0028_seed_member_edit_permission.sql` | Seeds `member.edit` for `admin` and `operator` (bringing them to 29 and 12), so member policy fields can be edited after activation. |
 | `0029` | `0029_heartbeat_health.sql` | Adds `door_closed`, `reader_ok`, `strike_ok` and `dropped_events` to `module_heartbeats` for the heartbeat health fields (proto fields 4 and 9 to 11). |
+| `0030` | `0030_door_access_model.sql` | Access is per door: replaces `module_authorizations` with `door_authorizations` (moving grants to each module's door), adds `doors.retired_at_ms`/`retired_by_uuid` and `modules.location`, moves provisioning consoles off doors, renames `module_auth.*` to `door_auth.*` and `door.delete` to `door.retire`, seeds `module.edit`, drops `module.delete`, and adds triggers that make modules and doors permanent. |
 
 ### Current compatibility note
 
@@ -574,7 +586,7 @@ Current local seeding does the following:
   - `door_id = 'door_main'`
   - `name = 'Main Door'`
   - `location = 'Dev'`
-- Creates at least one commissioned module assigned to `door_main`
+- Creates at least one commissioned module assigned to `door_main` (insert only: an existing row is never changed)
 - If `PORTUNUS_KNOWN_MODULES` is empty, it seeds a default module:
   - `door-001`
 

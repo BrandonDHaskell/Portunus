@@ -527,7 +527,7 @@ curl -s -c /tmp/portunus-cookies.txt \
   -d '{"username": "admin", "password": "<password from server output>"}' | jq .
 ```
 
-Enroll a card (using the saved cookie). Credentials belong to members: create a member, attach the card's UID, approve the member, then grant it a module. The server hashes the UID; you never send a hash.
+Enroll a card (using the saved cookie). Credentials belong to members: create a member, attach the card's UID, approve the member, then grant it a door. The server hashes the UID; you never send a hash.
 
 ```bash
 # 1. Create a member; note the "uuid" in the response
@@ -552,15 +552,15 @@ curl -s -b /tmp/portunus-cookies.txt \
   -H "Content-Type: application/json" \
   -d '{"inactivity_limit_days": 90}' | jq .
 
-# 4. Allow that member through a module
+# 4. Allow that member through a door (every module on it)
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/modules/front-door/authorizations \
+  -X POST https://localhost:8443/admin/v1/doors/door_main/authorizations \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
   -d '{"member_uuid": "<member-uuid>"}' | jq .
 ```
 
-The admin UI does the same under **Members**. A card captured by a provisioning console instead arrives as a pending member that you approve.
+The admin UI does the same under **Members** or on the door's page under **Doors**. A card captured by a provisioning console instead arrives as a pending member that you approve.
 
 List modules:
 
@@ -611,37 +611,37 @@ See [docs/api.md](api.md) for the full endpoint reference.
 
 ## Register an access module
 
-Before an ESP32 module can receive access decisions from the server, it must be registered (commissioned). Access requests from an unregistered module are denied with `unknown_module`; its heartbeats are accepted but answered with `"known": false`.
+Before an ESP32 module can receive access decisions from the server, it must be commissioned. A module that has not been commissioned is `discovered`: its access requests are denied with `unknown_module` and its heartbeats are answered with `"known": false`.
+
+Commissioning is permanent. An access control unit is bound to one door and a provisioning console to a location, and neither the door nor the type can change afterwards: members are granted doors, so moving a module would move who can open which door. To replace hardware, revoke the old module (permanent; its ID is never reused) and commission the new one on the same door. The door's grants are untouched.
 
 ### Local mode — automatic
 
 When `PORTUNUS_ENV=local`, the server auto-seeds a module with `module_id: door-001` on startup, or the comma-separated IDs in `PORTUNUS_KNOWN_MODULES`. If the module's NVS `module_id` matches (a dev image without NVS uses `CONFIG_PORTUNUS_DEV_MODULE_ID`, default `door-001-dev`), no manual registration is needed during development.
 
-### Production mode — manual registration required
+### Production mode — commission after first contact
 
-In production, all modules must be registered via the admin API. The `module_id` in the request **must exactly match** the `module_id` key in the module's NVS config (`access_module/nvs_config.csv`, written with `task firmware:nvs:gen` and `task firmware:nvs:flash`).
-
-Log in and obtain a session cookie first (see [First-run admin credentials](#first-run-admin-credentials) above), then:
+In production, every module is commissioned by an admin. Flash the module (its `module_id` comes from the NVS config, `access_module/nvs_config.csv`, written with `task firmware:nvs:gen` and `task firmware:nvs:flash`) and let it send one heartbeat: it then appears in the module list as `discovered`. Commission it from its page in the admin UI (**Modules**), or log in (see [First-run admin credentials](#first-run-admin-credentials) above) and:
 
 ```bash
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/modules \
+  -X POST https://localhost:8443/admin/v1/modules/door-001/commission \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
   -d '{
-    "module_id": "door-001",
     "door_id": "door_main",
     "display_name": "Main entrance"
   }' | jq .
 ```
 
-| Field | Description | Must match |
-|---|---|---|
-| `module_id` | Unique identifier for this device | the `module_id` key in the module's NVS config |
-| `door_id` | Logical door identifier (used for authorizations) | Any string you choose |
-| `display_name` | Human-readable label shown in the admin UI | Any string you choose |
+| Field | Description |
+|---|---|
+| `module_type` | `access_control_unit` (default, a door reader) or `provisioning_enrollment_unit` (an enrollment console) |
+| `door_id` | The door an access control unit opens; must exist and be in service. Not allowed for a provisioning console |
+| `location` | Where a provisioning console is (required for one) |
+| `display_name` | Human-readable label shown in the admin UI; editable later with `POST /admin/v1/modules/{module_id}/details` |
 
-Expected response (201):
+Expected response (200):
 
 ```json
 {
@@ -725,7 +725,7 @@ All server-related commands from the project `Taskfile.yml`:
 
 **"missing_signature" (HTTP 401) on device requests**: `PORTUNUS_HMAC_SECRET` is set on the server but the device is not sending the `X-Portunus-Sig` header, or the secrets don't match. Verify the module's NVS `hmac_secret` matches the server's `PORTUNUS_HMAC_SECRET` exactly (compare SHA-256 fingerprints, never the values).
 
-**"unknown_module" in access responses** — The module ID in the request is not registered in the database. In local mode, `PORTUNUS_KNOWN_MODULES` or the default `door-001` seeding handles this automatically. In production, register modules via the admin API: `POST /admin/v1/modules`.
+**"unknown_module" in access responses** — The module is not commissioned (or was revoked, which is permanent). In local mode, `PORTUNUS_KNOWN_MODULES` or the default `door-001` seeding handles this automatically. In production, commission the discovered module: `POST /admin/v1/modules/{module_id}/commission` or its page in the admin UI.
 
 **Server starts but ESP32 can't connect**: verify the server's listen address is `0.0.0.0` (or `:port` which listens on all interfaces), not `127.0.0.1`. Check that the firewall allows the port from the module's network: `sudo nft list table inet portunus` (see [Firewall: one conduit per port](#firewall-one-conduit-per-port)).
 
