@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -214,5 +215,43 @@ func TestDoorAuth_HeldGrantRecordsQualifyingAuthorization(t *testing.T) {
 	e, details := f.lastAudit(t)
 	if e.Result != "success" || details["qualifying_authorization_id"] != float64(opAuth.AuthorizationID) {
 		t.Fatalf("audit = %q %v, want success with qualifying_authorization_id %d", e.Result, details, opAuth.AuthorizationID)
+	}
+}
+
+// A retired door is permanent: a grant onto it is refused, audited, and
+// writes nothing. Unknown doors are refused too.
+func TestDoorAuth_GrantOntoRetiredDoorRefused(t *testing.T) {
+	ctx := context.Background()
+	conn, w := openSvcTestDB(t)
+	members := sqlitestore.NewMemberAccessStore(conn, w)
+	auth := sqlitestore.NewDoorAuthorizationStore(conn, w)
+	audit := sqlitestore.NewAuditStore(conn, w)
+	svc := service.NewDoorAuthorizationService(auth, members, audit)
+	admin := service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil, nil)
+
+	seedDoor(t, conn, "old-door")
+	if err := members.CreateMember(ctx, "target", "", store.ProvisioningStatusActive, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := admin.RetireDoor(ctx, "old-door", "adm"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.GrantAuthorization(ctx, anyActor(), "target", "old-door", nil); !errors.Is(err, service.ErrDoorRetired) {
+		t.Fatalf("grant onto retired door: got %v, want ErrDoorRetired", err)
+	}
+	entries, err := audit.ListAuditEntries(ctx, 1)
+	if err != nil || len(entries) != 1 {
+		t.Fatalf("ListAuditEntries: %v (n=%d)", err, len(entries))
+	}
+	if e := entries[0]; e.Action != "door_auth.granted" || e.Result != "failure" || e.ResourceID != "old-door" || !strings.Contains(e.Details, `"door_retired"`) {
+		t.Errorf("audit = %+v", e)
+	}
+	if recs, _ := svc.ListByDoor(ctx, "old-door"); len(recs) != 0 {
+		t.Errorf("a grant was written onto a retired door: %+v", recs)
+	}
+
+	if err := svc.GrantAuthorization(ctx, anyActor(), "target", "no-such-door", nil); !errors.Is(err, service.ErrDoorNotFound) {
+		t.Errorf("grant onto unknown door: got %v, want ErrDoorNotFound", err)
 	}
 }

@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"testing"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/db"
@@ -179,4 +180,43 @@ func withRegistry(t *testing.T, f doorFixture, trusted ...string) *service.Acces
 		t.Fatalf("Validate: %v", err)
 	}
 	return svc
+}
+
+// failingResolveStore fails the module-to-door lookup with a database error.
+type failingResolveStore struct{ store.DoorAuthorizationStore }
+
+func (failingResolveStore) ResolveModuleDoor(context.Context, string) (store.ModuleDoorBinding, error) {
+	return store.ModuleDoorBinding{}, errBoom
+}
+
+// A database error while finding the module's door fails closed: the request
+// errors (HTTP 500 / gRPC Internal), never a decision, and the audit trail
+// records module_lookup_error.
+func TestDoorAccess_DoorLookupErrorFailsClosed(t *testing.T) {
+	f := newDoorFixture(t)
+	f.commissionACU(t, "pm-0000000000f8", "front")
+
+	events := memory.NewAccessEventStore()
+	svc := service.NewAccessService(service.NewDeviceRegistry(sqlitestore.NewDeviceStore(f.conn, f.w)),
+		service.AccessPolicy{}, events)
+	svc.SetMemberAccessStore(sqlitestore.NewMemberAccessStore(f.conn, f.w))
+	svc.SetDoorAuthStore(failingResolveStore{sqlitestore.NewDoorAuthorizationStore(f.conn, f.w)})
+	svc.SetCredentialHashSecret(doorSecret)
+
+	resp, err := svc.Decide(context.Background(), types.AccessRequest{ModuleID: "pm-0000000000f8", CredentialID: "04:DD:EE:01"})
+	if !errors.Is(err, errBoom) || resp.Granted {
+		t.Fatalf("Decide = %+v, %v; want errBoom and no grant", resp, err)
+	}
+	got := events.Events()
+	if len(got) != 1 || got[0].Granted || got[0].Reason != "module_lookup_error" {
+		t.Fatalf("audit events = %+v, want one module_lookup_error deny", got)
+	}
+}
+
+// A module the registry trusts but that has no row in the database (a
+// registry and store out of step) is denied as unknown_module, not granted.
+func TestDoorAccess_TrustedButMissingModuleDenied(t *testing.T) {
+	f := newDoorFixture(t)
+	f.access = withRegistry(t, f, "pm-00000000beef")
+	wantDecision(t, f.tap(t, "pm-00000000beef"), false, "unknown_module")
 }

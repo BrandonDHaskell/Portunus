@@ -193,6 +193,34 @@ func TestUIDoors_CreateRetire(t *testing.T) {
 	f.expect404("/admin/ui/doors/ghost/retire", nil)
 }
 
+// Every refusal on the module and door pages reaches the admin as a specific
+// message, not the generic "Failed to ..." fallback.
+func TestUI_ModuleAndDoorRefusalMessages(t *testing.T) {
+	f := newUIFixture(t)
+	f.discover("pm-0000000000aa")
+	mod := "/admin/ui/modules/pm-0000000000aa"
+
+	f.expectFlash("/admin/ui/doors", url.Values{"door_id": {"old"}, "name": {"Old"}}, "/admin/ui/doors/old", "success", "registered")
+	f.expectFlash("/admin/ui/doors/old/retire", nil, "/admin/ui/doors/old", "success", "retired")
+
+	f.expectFlash(mod+"/commission", url.Values{"door_id": {"nowhere"}}, mod, "error", "no longer exists")
+	f.expectFlash(mod+"/commission", url.Values{"door_id": {"old"}}, mod, "error", "is retired")
+	f.expectFlash(mod+"/commission", url.Values{"module_type": {"toaster"}}, mod, "error", "Invalid module type")
+
+	f.expectFlash("/admin/ui/doors/old/authorizations", url.Values{"member_uuid": {f.member}}, "/admin/ui/doors/old", "error", "That door is retired")
+	front := "/admin/ui/doors/front"
+	f.expectFlash(front+"/authorizations", url.Values{"member_uuid": {"no-such"}}, front, "error", "Member not found")
+	f.expectFlash(front+"/authorizations", url.Values{"member_uuid": {""}}, front, "error", "Member and door are required")
+
+	// A held-scope operator with no linked member is out of scope.
+	held := f.sessionWith([]string{permissions.DoorAuthGrantHeld}, false)
+	resp := f.postForm(front+"/authorizations", url.Values{"member_uuid": {f.member}}, held)
+	resp.Body.Close()
+	if dest, msg, kind := flashOf(t, resp); dest != front || kind != "error" || !strings.Contains(msg, "does not currently hold access") {
+		t.Errorf("held grant out of scope: %s [%s] %q", dest, kind, msg)
+	}
+}
+
 // ── roles ────────────────────────────────────────────────────────────────────
 
 func TestUIRoles_Lifecycle(t *testing.T) {

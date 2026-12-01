@@ -213,6 +213,12 @@ func TestAdminREST_DoorAuthorizations(t *testing.T) {
 	if len(byDoor.Authorizations) != 1 || byDoor.Authorizations[0].RevokedAt == "" || byDoor.Authorizations[0].RevokedByUUID != h.adminUUID() {
 		t.Fatalf("after revoke: %+v", byDoor.Authorizations)
 	}
+
+	// A retired door takes no new grants and no new modules.
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/door-a/retire", nil, h.Admin), http.StatusOK, "")
+	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"member_uuid": m}, h.Admin), http.StatusConflict, "door_retired")
+	h.discover("pm-0000000000aa")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/modules/pm-0000000000aa/commission", map[string]string{"door_id": "door-a"}, h.Admin), http.StatusConflict, "door_retired")
 }
 
 func TestAdminREST_ModulesAndDoors(t *testing.T) {
