@@ -9,7 +9,7 @@ Named after the Roman god of keys and doors.
 ## How it works
 
 ```
- ┌────────────────┐                               ┌─────────────────────┐
+ ┌────────────────┐                               ┌──────────────────────┐
  │  Credential    │                               │  Admin Web UI / curl │
  │  tap           │                               │                      │
  └───────┬────────┘                               └──────────┬───────────┘

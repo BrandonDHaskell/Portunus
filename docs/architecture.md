@@ -65,7 +65,7 @@ The firmware follows a domain-driven layering strategy designed to separate hard
 │   ACCESS_POINT variant           │  │ (core/provisioning_fsm/)     │
 │   Owns card polling, unlock      │  │ PROVISIONING_CONSOLE variant │
 │   timing, reed switch, feedback. │  │ Two-scan enrollment flow.    │
-└──────┬──────────────┬────────────┘  └──────┬──────────────────────┘
+└──────┬──────────────┬────────────┘  └──────┬───────────────────────┘
        │              │                      │
        ▼              ▼                      ▼
   ICredential    IAccessPoint           ICredential
