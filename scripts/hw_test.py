@@ -311,10 +311,10 @@ class TestServer:
         return call
 
     def enroll(self) -> None:
-        """Door, module, member, credential and authorization, as an admin
-        would. The credential hash follows the canonical scheme
-        (HMAC-SHA256 over the raw UID bytes, keyed with the hash secret), so
-        a grant proves the firmware's lookup matches it (hazard #1)."""
+        """Door, module, member, credential and door authorization, as an
+        admin would. The credential is attached as the colon UID and hashed
+        by the server, the same function the door lookup uses, so a grant
+        proves the firmware's lookup matches it (hazard #1)."""
         pw_file = self.tmp / "initial-admin-password.txt"
         deadline = time.monotonic() + 10
         while not pw_file.exists() and time.monotonic() < deadline:
@@ -332,12 +332,35 @@ class TestServer:
         call("POST", "/admin/v1/login", {"username": "admin", "password": new_password})
 
         call("POST", "/admin/v1/doors", {"door_id": DOOR_ID, "name": "HW test door"})
-        call("POST", "/admin/v1/modules", {"module_id": MODULE_ID, "door_id": DOOR_ID,
-                                           "display_name": "HW test module"})
+        # A module is commissioned only after it has reported in, so announce
+        # it with one signed heartbeat, as the firmware would.
+        self._heartbeat()
+        call("POST", f"/admin/v1/modules/{MODULE_ID}/commission",
+             {"door_id": DOOR_ID, "display_name": "HW test module"})
         member = call("POST", "/admin/v1/members", {})["member"]["uuid"]
-        cred_hash = hmac.new(self.cred_secret.encode(), ENROLLED_UID, hashlib.sha256).hexdigest()
-        call("POST", f"/admin/v1/members/{member}/credential", {"credential_hash": cred_hash})
-        call("POST", f"/admin/v1/modules/{MODULE_ID}/authorizations", {"member_uuid": member})
+        # The colon UID the reader reports; the server hashes the raw bytes
+        # (HMAC-SHA256 keyed with the hash secret), as at the door.
+        uid = ":".join(f"{b:02X}" for b in ENROLLED_UID)
+        call("POST", f"/admin/v1/members/{member}/credential", {"credential_id": uid})
+        call("POST", f"/admin/v1/members/{member}/approve", {"inactivity_limit_days": 30})
+        call("POST", f"/admin/v1/doors/{DOOR_ID}/authorizations", {"member_uuid": member})
+
+    def _heartbeat(self) -> None:
+        """POST one HMAC-signed JSON heartbeat for MODULE_ID to the HTTP
+        device endpoint, which makes the server discover the module."""
+        body = json.dumps({"module_id": MODULE_ID, "sequence": 1}).encode()
+        sig = hmac.new(self.hmac_secret.encode(), body, hashlib.sha256).hexdigest()
+        ctx = ssl.create_default_context(cafile=str(CERTS / "ca_a.pem"))
+        req = urllib.request.Request(f"https://127.0.0.1:{ADMIN_PORT}/v1/heartbeat", data=body,
+                                     method="POST",
+                                     headers={"Content-Type": "application/json",
+                                              "X-Portunus-Sig": sig})
+        try:
+            with urllib.request.urlopen(req, timeout=10, context=ctx):
+                pass
+        except urllib.error.HTTPError as err:
+            detail = err.read().decode("utf-8", "replace")[:200]
+            raise RuntimeError(f"heartbeat: HTTP {err.code} {detail}") from None
 
 
 def default_server_ip() -> str:
