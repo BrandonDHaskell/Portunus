@@ -405,9 +405,11 @@ The firmware reads its deployment values at boot from the `portunus` NVS namespa
 
 - Wi-Fi SSID and password
 - HMAC shared secret
-- server host, gRPC port and module ID
+- server host and gRPC port
 
 They are not in Kconfig or the firmware image. NVS is **not encrypted** today, so anyone who can read the module's flash can read them. Treat `access_module/nvs_config.csv` and `build/nvs.bin` as secrets. A prod image halts if NVS is missing; only a dev image falls back to `CONFIG_PORTUNUS_DEV_*` values.
+
+The module ID is not stored: the firmware derives it from the chip's factory base MAC (`pm-` plus twelve hex digits), and the server commissions only IDs of that form. It is an identifier, not a credential: until per-device mTLS (gap analysis R1.2) binds it to a key, anyone with the HMAC secret can claim any ID.
 
 ### Not currently implemented as an active repo workflow
 

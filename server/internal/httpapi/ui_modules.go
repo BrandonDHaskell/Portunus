@@ -89,6 +89,8 @@ func (s *Server) activeDoors(r *http.Request) []types.DoorInfo {
 // moduleErrorMessage turns a module lifecycle error into UI text.
 func (s *Server) moduleErrorMessage(op string, err error) string {
 	switch {
+	case errors.Is(err, service.ErrModuleIDFormat):
+		return "Only modules that report a chip-derived ID (pm-…) can be commissioned. Update this module's firmware."
 	case errors.Is(err, service.ErrModuleDoorRequired):
 		return "Select a door for this access control unit."
 	case errors.Is(err, service.ErrModuleDoorNotAllowed):

@@ -63,7 +63,9 @@ SUMMARY = re.compile(r"^(\d+) Tests (\d+) Failures (\d+) Ignored")
 
 # Test identities for --net. ENROLLED_UID must match ENROLLED in
 # test/hardware/net/main/test_hw_net_main.cpp.
-MODULE_ID = "hw-test-01"
+# A well-formed module ID (the server commissions only "pm-" + 12 hex) with
+# the locally administered bit set, so it can never be a real chip.
+MODULE_ID = "pm-02000000beef"
 DOOR_ID = "hw-test-door"
 ENROLLED_UID = bytes([0x04, 0x48, 0x57, 0x54, 0x45, 0x53, 0x54])
 GRPC_PORT = 50051

@@ -204,7 +204,7 @@ Add `PORTUNUS_ADMIN_ADDR`. Admin routes move to their own `http.Server` and mux,
 *Accept:* an admin request to the device port gets a 404 in prod, and the boot smoke checks both.
 
 **R1.2 Per-device mTLS identity (G1).**
-- Issue a client cert per module from the existing CA, with `module_id` in a URI SAN, `spiffe`-style: `portunus://module/<id>`. Add `generate_certs.sh --module <id>`.
+- Issue a client cert per module from the existing CA, with `module_id` in a URI SAN, `spiffe`-style: `portunus://module/<id>`. Add `generate_certs.sh --module <id>`. The module ID is already hardware-derived (`pm-` plus the chip's factory MAC, and the server commissions only that form), so the SAN binds a key to one specific chip; `task firmware:module-id` gives the ID to issue for.
 - Store the cert and key in NVS, which moves to encrypted NVS once R1.4 lands.
 - The server sets `ClientAuth: tls.RequireAndVerifyClientCert` on the gRPC listener, and an interceptor rejects any request whose claimed `module_id` differs from the cert SAN.
 - Keep HMAC as a second factor during migration, then make it per-device (derived from the cert or provisioned per module) so the fleet-wide secret goes away.

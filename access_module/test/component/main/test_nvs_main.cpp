@@ -28,7 +28,6 @@ void tearDown(void) { nvs_flash_deinit(); }
 /* ── Provisioned values ───────────────────────────────────────────────────── */
 
 struct Values {
-    std::string module_id   = "test-module";
     std::string wifi_ssid   = "test-ssid";
     std::string wifi_psk    = "test-psk";
     std::string server_host = "10.0.0.2";
@@ -37,10 +36,10 @@ struct Values {
 };
 
 static const char *const KEYS[] = {
-    "module_id", "wifi_ssid", "wifi_psk", "server_host", "grpc_port", "hmac_secret",
+    "wifi_ssid", "wifi_psk", "server_host", "grpc_port", "hmac_secret",
 };
 
-/* Write every key except `skip` (nullptr writes all six). */
+/* Write every key except `skip` (nullptr writes all five). */
 static void provision(const Values &v, const char *skip = nullptr) {
     nvs_handle_t h;
     TEST_ASSERT_EQUAL(ESP_OK, nvs_open(PORTUNUS_NVS_NAMESPACE, NVS_READWRITE, &h));
@@ -48,7 +47,6 @@ static void provision(const Values &v, const char *skip = nullptr) {
         if (skip && strcmp(skip, key) == 0) return;
         TEST_ASSERT_EQUAL(ESP_OK, nvs_set_str(h, key, val.c_str()));
     };
-    put("module_id", v.module_id);
     put("wifi_ssid", v.wifi_ssid);
     put("wifi_psk", v.wifi_psk);
     put("server_host", v.server_host);
@@ -61,7 +59,8 @@ static void provision(const Values &v, const char *skip = nullptr) {
 }
 
 static void assert_loaded(const Values &v, const portunus_device_config_t &cfg) {
-    TEST_ASSERT_EQUAL_STRING(v.module_id.c_str(), cfg.module_id);
+    /* The module ID is never read from NVS; portunus_module_id() fills it. */
+    TEST_ASSERT_EQUAL_STRING("", cfg.module_id);
     TEST_ASSERT_EQUAL_STRING(v.wifi_ssid.c_str(), cfg.wifi_ssid);
     TEST_ASSERT_EQUAL_STRING(v.wifi_psk.c_str(), cfg.wifi_psk);
     TEST_ASSERT_EQUAL_STRING(v.server_host.c_str(), cfg.server_host);
@@ -71,7 +70,7 @@ static void assert_loaded(const Values &v, const portunus_device_config_t &cfg) 
 
 /* ── Tests ────────────────────────────────────────────────────────────────── */
 
-/* NVS-01: all six keys present load exactly, including the documented empty
+/* NVS-01: all five keys present load exactly, including the documented empty
  * values (open network, HMAC disabled) and strings that exactly fill their
  * buffers. */
 void test_all_keys_load_exactly(void) {
@@ -91,7 +90,6 @@ void test_all_keys_load_exactly(void) {
 
     reset_nvs();
     Values full;
-    full.module_id   = std::string(PORTUNUS_NVS_MODULE_ID_LEN - 1, 'm');
     full.wifi_ssid   = std::string(PORTUNUS_NVS_WIFI_SSID_LEN - 1, 's');
     full.wifi_psk    = std::string(PORTUNUS_NVS_WIFI_PSK_LEN - 1, 'p');
     full.server_host = std::string(PORTUNUS_NVS_SERVER_HOST_LEN - 1, 'h');
@@ -101,7 +99,7 @@ void test_all_keys_load_exactly(void) {
     assert_loaded(full, cfg);
 }
 
-/* NVS-02: each of the six keys missing on its own is ESP_ERR_NVS_NOT_FOUND. */
+/* NVS-02: each of the five keys missing on its own is ESP_ERR_NVS_NOT_FOUND. */
 void test_each_missing_key_not_found(void) {
     for (const char *key : KEYS) {
         reset_nvs();
@@ -115,7 +113,7 @@ void test_each_missing_key_not_found(void) {
  * ESP_ERR_NVS_INVALID_LENGTH, not a silently truncated value. */
 void test_oversize_string_invalid_length(void) {
     Values v;
-    v.module_id = std::string(PORTUNUS_NVS_MODULE_ID_LEN, 'm');   /* 33 chars */
+    v.wifi_ssid = std::string(PORTUNUS_NVS_WIFI_SSID_LEN, 's');   /* 33 chars */
     provision(v);
     portunus_device_config_t cfg;
     TEST_ASSERT_EQUAL(ESP_ERR_NVS_INVALID_LENGTH, portunus_nvs_load(&cfg));
@@ -170,6 +168,34 @@ void test_namespace_absent_propagates_open_error(void) {
     TEST_ASSERT_EQUAL(ESP_ERR_NVS_NOT_FOUND, portunus_nvs_load(&cfg));
 }
 
+/* NVS-06: a module_id left by older provisioning is ignored, never loaded:
+ * the module ID comes from the chip. */
+void test_legacy_module_id_ignored(void) {
+    provision(Values{});
+    nvs_handle_t h;
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_open(PORTUNUS_NVS_NAMESPACE, NVS_READWRITE, &h));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_set_str(h, "module_id", "door-001"));
+    TEST_ASSERT_EQUAL(ESP_OK, nvs_commit(h));
+    nvs_close(h);
+
+    portunus_device_config_t cfg;
+    memset(&cfg, 0xA5, sizeof cfg);
+    TEST_ASSERT_EQUAL(ESP_OK, portunus_nvs_load(&cfg));
+    assert_loaded(Values{}, cfg);
+}
+
+/* NVS-07: the module ID is "pm-" + the base MAC; on the linux target that is
+ * the fixed, locally administered test MAC 02:00:00:00:00:01. */
+void test_module_id_from_base_mac(void) {
+    char id[PORTUNUS_NVS_MODULE_ID_LEN];
+    TEST_ASSERT_EQUAL(ESP_OK, portunus_module_id(id, sizeof id));
+    TEST_ASSERT_EQUAL_STRING("pm-020000000001", id);
+
+    char small[8];
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, portunus_module_id(small, sizeof small));
+    TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, portunus_module_id(nullptr, 32));
+}
+
 extern "C" void app_main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_all_keys_load_exactly);
@@ -177,5 +203,7 @@ extern "C" void app_main(void) {
     RUN_TEST(test_oversize_string_invalid_length);
     RUN_TEST(test_out_unchanged_on_error);
     RUN_TEST(test_namespace_absent_propagates_open_error);
+    RUN_TEST(test_legacy_module_id_ignored);
+    RUN_TEST(test_module_id_from_base_mac);
     exit(UNITY_END());
 }

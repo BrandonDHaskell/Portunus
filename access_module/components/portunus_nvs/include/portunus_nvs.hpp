@@ -9,12 +9,15 @@
  * functions (wifi_mgr_init, server_comm_init).
  *
  * NVS keys written by the provisioning tool (firmware:nvs:gen + firmware:nvs:flash):
- *   module_id   — string, max 32 chars
  *   wifi_ssid   — string, max 32 chars
  *   wifi_psk    — string, max 64 chars  (empty string = open network)
  *   server_host — string, max 255 chars
  *   grpc_port   — u16
  *   hmac_secret — string, 64 hex chars  (empty string = HMAC disabled)
+ *
+ * The module ID is not configured: portunus_module_id() derives it from the
+ * chip's factory base MAC (module_id.hpp). A leftover "module_id" key from
+ * older provisioning is ignored with a warning.
  *
  * Partition layout note: the nvs_keys partition at 0x18000 is reserved for
  * NVS encryption keys when flash encryption is enabled (future).  Until then
@@ -23,6 +26,7 @@
 
 #pragma once
 
+#include <stddef.h>
 #include <stdint.h>
 #include "esp_err.h"
 
@@ -38,7 +42,7 @@ extern "C" {
 #define PORTUNUS_NVS_HMAC_SECRET_LEN 65   /* 64 hex chars + NUL */
 
 typedef struct {
-    char     module_id[PORTUNUS_NVS_MODULE_ID_LEN];
+    char     module_id[PORTUNUS_NVS_MODULE_ID_LEN];   /* filled by portunus_module_id() */
     char     wifi_ssid[PORTUNUS_NVS_WIFI_SSID_LEN];
     char     wifi_psk[PORTUNUS_NVS_WIFI_PSK_LEN];
     char     server_host[PORTUNUS_NVS_SERVER_HOST_LEN];
@@ -52,7 +56,8 @@ typedef struct {
  * nvs_flash_init() must have been called successfully before this function.
  * Not reentrant (it stages the values in a static buffer); call it once at
  * boot.
- * On success all fields of @p out are populated.  On error @p out is left
+ * On success every field of @p out except module_id is populated (module_id
+ * is cleared; fill it with portunus_module_id()).  On error @p out is left
  * unchanged so the caller can decide whether to use compile-time dev defaults
  * (PORTUNUS_ENV_DEV builds) or halt (production builds).
  *
@@ -62,6 +67,14 @@ typedef struct {
  *         Other esp_err_t         NVS open or read error.
  */
 esp_err_t portunus_nvs_load(portunus_device_config_t *out);
+
+/**
+ * @brief Write this module's ID ("pm-" + base MAC hex) into @p out.
+ *
+ * @return ESP_OK, ESP_ERR_INVALID_ARG if @p out is null or @p cap is below
+ *         PORTUNUS_MODULE_ID_LEN, or the eFuse read error.
+ */
+esp_err_t portunus_module_id(char *out, size_t cap);
 
 #ifdef __cplusplus
 }
