@@ -20,42 +20,94 @@ func NewModuleAdminStore(db *sql.DB, writer *dbpkg.Worker) *ModuleAdminStore {
 	return &ModuleAdminStore{db: db, writer: writer}
 }
 
-func (s *ModuleAdminStore) CommissionModule(ctx context.Context, moduleID, doorID, displayName string, moduleType store.ModuleType) error {
+// moduleLifecycle reads the commissioned/revoked state of one module inside a
+// transaction, mapping a missing row to ErrNotFound.
+func moduleLifecycle(ctx context.Context, tx *sql.Tx, moduleID string) (commissioned, revoked bool, err error) {
+	var commissionedMs, revokedMs sql.NullInt64
+	err = tx.QueryRowContext(ctx, `
+SELECT commissioned_at_ms, revoked_at_ms FROM modules WHERE module_id = ?;
+`, moduleID).Scan(&commissionedMs, &revokedMs)
+	if err == sql.ErrNoRows {
+		return false, false, store.ErrNotFound
+	}
+	if err != nil {
+		return false, false, fmt.Errorf("module lifecycle %s: %w", moduleID, err)
+	}
+	return commissionedMs.Valid, revokedMs.Valid, nil
+}
+
+func nullIfEmpty(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
+
+func (s *ModuleAdminStore) CommissionModule(ctx context.Context, moduleID, doorID string, details store.ModuleDetails, moduleType store.ModuleType) error {
 	moduleID = strings.TrimSpace(moduleID)
 	if moduleID == "" {
 		return fmt.Errorf("module_id is required")
 	}
-
 	now := time.Now().UTC().UnixMilli()
 
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		// Upsert: if the module was auto-created by ensureModule (disabled,
-		// uncommissioned), promote it. If new, create commissioned.
-		var doorIDVal any
-		if doorID != "" {
-			doorIDVal = doorID
+		commissioned, revoked, err := moduleLifecycle(ctx, tx, moduleID)
+		if err != nil {
+			return err
 		}
-
+		if revoked {
+			return store.ErrModuleRevoked
+		}
+		if commissioned {
+			return store.ErrModuleAlreadyCommissioned
+		}
 		if _, err := tx.ExecContext(ctx, `
-INSERT INTO modules(
-  module_id, door_id, display_name,
-  module_type, enabled, commissioned_at_ms,
-  created_at_ms, updated_at_ms
-) VALUES (?, ?, ?, ?, 1, ?, ?, ?)
-ON CONFLICT(module_id) DO UPDATE SET
-  door_id              = excluded.door_id,
-  display_name         = excluded.display_name,
-  module_type          = excluded.module_type,
-  enabled              = 1,
-  commissioned_at_ms   = COALESCE(modules.commissioned_at_ms, excluded.commissioned_at_ms),
-  revoked_at_ms        = NULL,
-  updated_at_ms        = excluded.updated_at_ms;
-`, moduleID, doorIDVal, displayName, string(moduleType), now, now, now); err != nil {
+UPDATE modules
+SET door_id            = ?,
+    display_name       = ?,
+    location           = ?,
+    module_type        = ?,
+    enabled            = 1,
+    commissioned_at_ms = ?,
+    updated_at_ms      = ?
+WHERE module_id = ?;
+`, nullIfEmpty(doorID), details.DisplayName, nullIfEmpty(details.Location), string(moduleType), now, now, moduleID); err != nil {
 			return fmt.Errorf("CommissionModule %s: %w", moduleID, err)
 		}
-
 		return nil
 	})
+}
+
+func (s *ModuleAdminStore) UpdateModuleDetails(ctx context.Context, moduleID string, details store.ModuleDetails) (store.ModuleDetails, error) {
+	moduleID = strings.TrimSpace(moduleID)
+	now := time.Now().UTC().UnixMilli()
+
+	var prev store.ModuleDetails
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var name, loc sql.NullString
+		var revokedMs sql.NullInt64
+		err := tx.QueryRowContext(ctx, `
+SELECT display_name, location, revoked_at_ms FROM modules WHERE module_id = ?;
+`, moduleID).Scan(&name, &loc, &revokedMs)
+		if err == sql.ErrNoRows {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("UpdateModuleDetails read: %w", err)
+		}
+		if revokedMs.Valid {
+			return store.ErrModuleRevoked
+		}
+		prev = store.ModuleDetails{DisplayName: name.String, Location: loc.String}
+		if _, err := tx.ExecContext(ctx, `
+UPDATE modules SET display_name = ?, location = ?, updated_at_ms = ?
+WHERE module_id = ?;
+`, details.DisplayName, nullIfEmpty(details.Location), now, moduleID); err != nil {
+			return fmt.Errorf("UpdateModuleDetails: %w", err)
+		}
+		return nil
+	})
+	return prev, err
 }
 
 func (s *ModuleAdminStore) RevokeModule(ctx context.Context, moduleID string) error {
@@ -63,60 +115,42 @@ func (s *ModuleAdminStore) RevokeModule(ctx context.Context, moduleID string) er
 	now := time.Now().UTC().UnixMilli()
 
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `
+		_, revoked, err := moduleLifecycle(ctx, tx, moduleID)
+		if err != nil {
+			return err
+		}
+		if revoked {
+			return store.ErrModuleRevoked
+		}
+		if _, err := tx.ExecContext(ctx, `
 UPDATE modules
 SET enabled       = 0,
     revoked_at_ms = ?,
     updated_at_ms = ?
 WHERE module_id = ?;
-`, now, now, moduleID)
-		if err != nil {
+`, now, now, moduleID); err != nil {
 			return fmt.Errorf("RevokeModule: %w", err)
 		}
-		n, _ := res.RowsAffected()
-		if n == 0 {
-			return store.ErrNotFound
-		}
 		return nil
 	})
 }
 
-func (s *ModuleAdminStore) DeleteModule(ctx context.Context, moduleID string) error {
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `
-DELETE FROM modules WHERE module_id = ?;
-`, moduleID)
-		if err != nil {
-			return fmt.Errorf("DeleteModule: %w", err)
-		}
-		n, _ := res.RowsAffected()
-		if n == 0 {
-			return store.ErrNotFound
-		}
-		return nil
-	})
-}
-
-func (s *ModuleAdminStore) GetModule(ctx context.Context, moduleID string) (*store.ModuleRecord, error) {
-	row := s.db.QueryRowContext(ctx, `
-SELECT module_id, door_id, display_name, module_type, enabled,
+const moduleSelectSQL = `
+SELECT module_id, door_id, display_name, location, module_type, enabled,
        commissioned_at_ms, revoked_at_ms, last_seen_at_ms,
        last_ip, last_fw_version, last_wifi_rssi, created_at_ms
-FROM modules
-WHERE module_id = ?;
-`, moduleID)
+FROM modules`
 
-	return scanModuleRow(row)
+func (s *ModuleAdminStore) GetModule(ctx context.Context, moduleID string) (*store.ModuleRecord, error) {
+	rec, err := scanModule(s.db.QueryRowContext(ctx, moduleSelectSQL+` WHERE module_id = ?;`, moduleID))
+	if err == sql.ErrNoRows {
+		return nil, nil
+	}
+	return rec, err
 }
 
 func (s *ModuleAdminStore) ListModules(ctx context.Context) ([]store.ModuleRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT module_id, door_id, display_name, module_type, enabled,
-       commissioned_at_ms, revoked_at_ms, last_seen_at_ms,
-       last_ip, last_fw_version, last_wifi_rssi, created_at_ms
-FROM modules
-ORDER BY created_at_ms DESC;
-`)
+	rows, err := s.db.QueryContext(ctx, moduleSelectSQL+` ORDER BY created_at_ms DESC;`)
 	if err != nil {
 		return nil, fmt.Errorf("ListModules: %w", err)
 	}
@@ -124,9 +158,9 @@ ORDER BY created_at_ms DESC;
 
 	var modules []store.ModuleRecord
 	for rows.Next() {
-		rec, err := scanModuleRows(rows)
+		rec, err := scanModule(rows)
 		if err != nil {
-			return nil, err
+			return nil, fmt.Errorf("ListModules scan: %w", err)
 		}
 		modules = append(modules, *rec)
 	}
@@ -137,49 +171,40 @@ func (s *ModuleAdminStore) RegisterDoor(ctx context.Context, doorID, name, locat
 	now := time.Now().UTC().UnixMilli()
 
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		if _, err := tx.ExecContext(ctx, `
+		// A plain insert: an ID that was ever used, even by a retired door,
+		// is never handed out again.
+		res, err := tx.ExecContext(ctx, `
 INSERT INTO doors(door_id, name, location, created_at_ms, updated_at_ms)
 VALUES (?, ?, ?, ?, ?)
-ON CONFLICT(door_id) DO UPDATE SET
-  name          = excluded.name,
-  location      = excluded.location,
-  updated_at_ms = excluded.updated_at_ms;
-`, doorID, name, location, now, now); err != nil {
+ON CONFLICT(door_id) DO NOTHING;
+`, doorID, name, location, now, now)
+		if err != nil {
 			return fmt.Errorf("RegisterDoor: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return store.ErrDoorIDTaken
 		}
 		return nil
 	})
 }
 
+const doorSelectSQL = `
+SELECT door_id, name, COALESCE(location,''), created_at_ms, retired_at_ms
+FROM doors`
+
 func (s *ModuleAdminStore) GetDoor(ctx context.Context, doorID string) (*store.DoorRecord, error) {
-	var (
-		id, name, loc string
-		createdMs     int64
-	)
-	err := s.db.QueryRowContext(ctx, `
-SELECT door_id, name, COALESCE(location,''), created_at_ms
-FROM doors WHERE door_id = ?;
-`, doorID).Scan(&id, &name, &loc, &createdMs)
+	rec, err := scanDoor(s.db.QueryRowContext(ctx, doorSelectSQL+` WHERE door_id = ?;`, doorID))
 	if err == sql.ErrNoRows {
 		return nil, store.ErrNotFound
 	}
 	if err != nil {
 		return nil, fmt.Errorf("GetDoor: %w", err)
 	}
-	return &store.DoorRecord{
-		DoorID:    id,
-		Name:      name,
-		Location:  loc,
-		CreatedAt: time.UnixMilli(createdMs).UTC(),
-	}, nil
+	return rec, nil
 }
 
 func (s *ModuleAdminStore) ListDoors(ctx context.Context) ([]store.DoorRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `
-SELECT door_id, name, location, created_at_ms
-FROM doors
-ORDER BY created_at_ms DESC;
-`)
+	rows, err := s.db.QueryContext(ctx, doorSelectSQL+` ORDER BY created_at_ms DESC;`)
 	if err != nil {
 		return nil, fmt.Errorf("ListDoors: %w", err)
 	}
@@ -187,85 +212,94 @@ ORDER BY created_at_ms DESC;
 
 	var doors []store.DoorRecord
 	for rows.Next() {
-		var (
-			doorID    string
-			name      string
-			location  sql.NullString
-			createdMs int64
-		)
-		if err := rows.Scan(&doorID, &name, &location, &createdMs); err != nil {
+		rec, err := scanDoor(rows)
+		if err != nil {
 			return nil, fmt.Errorf("ListDoors scan: %w", err)
 		}
-		doors = append(doors, store.DoorRecord{
-			DoorID:    doorID,
-			Name:      name,
-			Location:  location.String,
-			CreatedAt: time.UnixMilli(createdMs).UTC(),
-		})
+		doors = append(doors, *rec)
 	}
 	return doors, rows.Err()
 }
 
-func (s *ModuleAdminStore) DeleteDoor(ctx context.Context, doorID string) error {
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `
-DELETE FROM doors WHERE door_id = ?;
-`, doorID)
+func (s *ModuleAdminStore) RetireDoor(ctx context.Context, doorID, actorUUID string) (int, error) {
+	now := time.Now().UTC().UnixMilli()
+	var revokedGrants int
+
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var retiredMs sql.NullInt64
+		err := tx.QueryRowContext(ctx, `SELECT retired_at_ms FROM doors WHERE door_id = ?;`, doorID).Scan(&retiredMs)
+		if err == sql.ErrNoRows {
+			return store.ErrNotFound
+		}
 		if err != nil {
-			return fmt.Errorf("DeleteDoor: %w", err)
+			return fmt.Errorf("RetireDoor read: %w", err)
+		}
+		if retiredMs.Valid {
+			return store.ErrDoorRetired
+		}
+
+		var active int
+		if err := tx.QueryRowContext(ctx, `
+SELECT COUNT(*) FROM modules
+WHERE door_id = ? AND commissioned_at_ms IS NOT NULL AND revoked_at_ms IS NULL;
+`, doorID).Scan(&active); err != nil {
+			return fmt.Errorf("RetireDoor active modules: %w", err)
+		}
+		if active > 0 {
+			return store.ErrDoorHasActiveModules
+		}
+
+		res, err := tx.ExecContext(ctx, `
+UPDATE door_authorizations SET revoked_at_ms = ?, revoked_by_uuid = ?
+WHERE door_id = ? AND revoked_at_ms IS NULL;
+`, now, nullIfEmpty(actorUUID), doorID)
+		if err != nil {
+			return fmt.Errorf("RetireDoor revoke grants: %w", err)
 		}
 		n, _ := res.RowsAffected()
-		if n == 0 {
-			return store.ErrNotFound
+		revokedGrants = int(n)
+
+		if _, err := tx.ExecContext(ctx, `
+UPDATE doors SET retired_at_ms = ?, retired_by_uuid = ?, updated_at_ms = ?
+WHERE door_id = ?;
+`, now, nullIfEmpty(actorUUID), now, doorID); err != nil {
+			return fmt.Errorf("RetireDoor: %w", err)
 		}
 		return nil
 	})
+	return revokedGrants, err
 }
 
 // ── scan helpers ─────────────────────────────────────────────────────────────
 
-// scanModuleRow scans a single *sql.Row into a ModuleRecord.
-func scanModuleRow(row *sql.Row) (*store.ModuleRecord, error) {
+func scanDoor(row rowScanner) (*store.DoorRecord, error) {
 	var (
-		moduleID       string
-		doorID         sql.NullString
-		displayName    sql.NullString
-		moduleType     string
-		enabled        int
-		commissionedMs sql.NullInt64
-		revokedMs      sql.NullInt64
-		seenMs         sql.NullInt64
-		lastIP         sql.NullString
-		lastFW         sql.NullString
-		lastRSSI       sql.NullInt64
-		createdMs      int64
+		id, name, loc string
+		createdMs     int64
+		retiredMs     sql.NullInt64
 	)
-
-	err := row.Scan(
-		&moduleID, &doorID, &displayName, &moduleType, &enabled,
-		&commissionedMs, &revokedMs, &seenMs,
-		&lastIP, &lastFW, &lastRSSI, &createdMs,
-	)
-	if err == sql.ErrNoRows {
-		return nil, nil
+	if err := row.Scan(&id, &name, &loc, &createdMs, &retiredMs); err != nil {
+		return nil, err
 	}
-	if err != nil {
-		return nil, fmt.Errorf("scanModuleRow: %w", err)
+	rec := &store.DoorRecord{
+		DoorID:    id,
+		Name:      name,
+		Location:  loc,
+		CreatedAt: time.UnixMilli(createdMs).UTC(),
 	}
-
-	return buildModuleRecord(
-		moduleID, doorID, displayName, moduleType, enabled,
-		commissionedMs, revokedMs, seenMs,
-		lastIP, lastFW, lastRSSI, createdMs,
-	), nil
+	if retiredMs.Valid {
+		t := time.UnixMilli(retiredMs.Int64).UTC()
+		rec.RetiredAt = &t
+	}
+	return rec, nil
 }
 
-// scanModuleRows scans one row from a *sql.Rows cursor.
-func scanModuleRows(rows *sql.Rows) (*store.ModuleRecord, error) {
+func scanModule(row rowScanner) (*store.ModuleRecord, error) {
 	var (
 		moduleID       string
 		doorID         sql.NullString
 		displayName    sql.NullString
+		location       sql.NullString
 		moduleType     string
 		enabled        int
 		commissionedMs sql.NullInt64
@@ -276,37 +310,19 @@ func scanModuleRows(rows *sql.Rows) (*store.ModuleRecord, error) {
 		lastRSSI       sql.NullInt64
 		createdMs      int64
 	)
-
-	if err := rows.Scan(
-		&moduleID, &doorID, &displayName, &moduleType, &enabled,
+	if err := row.Scan(
+		&moduleID, &doorID, &displayName, &location, &moduleType, &enabled,
 		&commissionedMs, &revokedMs, &seenMs,
 		&lastIP, &lastFW, &lastRSSI, &createdMs,
 	); err != nil {
-		return nil, fmt.Errorf("scanModuleRows: %w", err)
+		return nil, err
 	}
 
-	return buildModuleRecord(
-		moduleID, doorID, displayName, moduleType, enabled,
-		commissionedMs, revokedMs, seenMs,
-		lastIP, lastFW, lastRSSI, createdMs,
-	), nil
-}
-
-func buildModuleRecord(
-	moduleID string,
-	doorID sql.NullString,
-	displayName sql.NullString,
-	moduleType string,
-	enabled int,
-	commissionedMs, revokedMs, seenMs sql.NullInt64,
-	lastIP, lastFW sql.NullString,
-	lastRSSI sql.NullInt64,
-	createdMs int64,
-) *store.ModuleRecord {
 	rec := &store.ModuleRecord{
 		ModuleID:      moduleID,
 		DoorID:        doorID.String,
 		DisplayName:   displayName.String,
+		Location:      location.String,
 		ModuleType:    store.ModuleType(moduleType),
 		Enabled:       enabled == 1,
 		CreatedAt:     time.UnixMilli(createdMs).UTC(),
@@ -329,5 +345,5 @@ func buildModuleRecord(
 		v := int(lastRSSI.Int64)
 		rec.LastWiFiRSSI = &v
 	}
-	return rec
+	return rec, nil
 }

@@ -20,7 +20,7 @@ In the current codebase, Portunus uses a layered security model:
 1. **TLS** protects traffic in transit when enabled.
 2. **HMAC-SHA256 request signing** authenticates device-originated requests when configured.
 3. **Module registry checks** ensure only commissioned, enabled, non-revoked modules are treated as known.
-4. **Credential and member policy checks** ensure only authorized credentials are granted access. The production path checks member status, enrollment state, and per-module authorization against `member_access` and `module_authorizations`, with default-deny and fail-closed behavior.
+4. **Credential and member policy checks** ensure only authorized credentials are granted access. The production path checks member status, enrollment state, and authorization on the module's door against `member_access` and `door_authorizations`, with default-deny and fail-closed behavior. Access is granted to doors, not modules, so replacing a module never moves anyone's access.
 5. **Session-based admin auth** protects the admin API through cookie-backed server-side sessions.
 
 A key detail in the current implementation: several controls are **configuration-dependent**. In the `local` profile the server can run without TLS, without HMAC enforcement, and (with `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true`) without a credential hash secret. The `prod` profile refuses to start unless TLS, `PORTUNUS_HMAC_SECRET` and `PORTUNUS_CREDENTIAL_HASH_SECRET` are all set and `PORTUNUS_ALLOW_ALL` is off (`config.Validate()`).
@@ -44,7 +44,8 @@ A key detail in the current implementation: several controls are **configuration
 | Admin session-cookie auth | Implemented | Login/logout/change-password endpoints; `portunus_session` cookie |
 | Module commissioning / enabled / revoked checks | Implemented | SQLite-backed `DeviceStore.IsKnown()` |
 | Keyed HMAC-SHA256 hashing of credential IDs | Implemented | Credential registration, access checks, audit events |
-| Member + module authorization access path | Implemented | Production access decision path since PR 4 |
+| Member + door authorization access path | Implemented | Production access decision path; per door since migration `0030` |
+| Permanent module and door identity | Implemented | Commissioned modules keep their door and type, revoke and retire are permanent, IDs are never reused; enforced in the service and by SQLite triggers (`0030`) |
 | Request body size limits | Implemented | HTTP API handlers |
 | Read-header timeout | Implemented | HTTP server |
 | Serialized SQLite writes | Implemented | DB worker |
@@ -235,15 +236,15 @@ Unknown modules are denied access, but the server still updates its last-seen ti
 
 ## Grant-scoping model
 
-Module authorization grants are controlled by two permission variants that differ in scope:
+Door access grants are controlled by two permission variants that differ in scope:
 
-### `module_auth.grant_any` / `module_auth.revoke_any`
+### `door_auth.grant_any` / `door_auth.revoke_any`
 
-Unscoped. An admin holding these permissions may grant or revoke any module authorization for any member, regardless of what the admin's own badge can open. The system `admin` role holds these permissions by genesis: granting into an empty database requires at least one unscoped actor.
+Unscoped. An admin holding these permissions may grant or revoke any door authorization for any member, regardless of what the admin's own badge can open. The system `admin` role holds these permissions by genesis: granting into an empty database requires at least one unscoped actor.
 
-### `module_auth.grant_held` / `module_auth.revoke_held`
+### `door_auth.grant_held` / `door_auth.revoke_held`
 
-Scoped to the modules the acting admin's linked member currently holds. An admin can only grant a module to a member if their own `member_uuid` link resolves to an `active`, `enabled` member who holds a non-revoked, non-expired `module_authorizations` row for that module. The `operator` role holds these permissions.
+Scoped to the doors the acting admin's linked member currently holds. An admin can only grant a door to a member if their own `member_uuid` link resolves to an `active`, `enabled` member who holds a non-revoked, non-expired `door_authorizations` row for that door. The `operator` role holds these permissions.
 
 ### Fail-closed properties
 
@@ -315,9 +316,9 @@ When an access request arrives:
 1. the server extracts the `credential_id` from the request
 2. parses the colon-separated UID and computes `HMAC-SHA256(secret, rawUID)`
 3. looks up the hash in `member_access`; verifies the member is active and enabled
-4. checks that the member holds a non-expired, non-revoked authorization for the requesting module in `module_authorizations`
+4. resolves the requesting module to its door (only an access control unit on a door in service qualifies) and checks that the member holds a non-expired, non-revoked authorization for that door in `door_authorizations`
 
-Access is default-deny at every step: a missing credential, inactive member, or missing/revoked module authorization all produce a denied result. If either store (`MemberAccessStore` or `ModuleAuthorizationStore`) is not wired at startup, `Validate()` returns a fatal error and the service never falls through to a less strict path.
+Access is default-deny at every step: a missing credential, inactive member, or missing/revoked door authorization all produce a denied result. If either store (`MemberAccessStore` or `DoorAuthorizationStore`) is not wired at startup, `Validate()` returns a fatal error and the service never falls through to a less strict path.
 
 ### Audit trail
 
@@ -328,8 +329,8 @@ Administrative changes are recorded in `audit_log` by the service layer, so the 
 | Area | Actions |
 |------|---------|
 | Members | `member.create`, `member.credential_attach`, `member.approve`, `member.policy_update`, `member.disable`, `member.enable`, `member.archive`, `member.expire` (system: hard deadline or inactivity), `member.capture` (PEU), `archive_stale_pending` (system) |
-| Modules and doors | `module.register`, `module.revoke`, `module.delete`, `door.register`, `door.delete` |
-| Door access | `module_auth.granted`, `module_auth.revoked` |
+| Modules and doors | `module.commission`, `module.update_details` (with the previous name and location), `module.revoke`, `door.register`, `door.retire` |
+| Door access | `door_auth.granted`, `door_auth.revoked` |
 | Console accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.enabled`, `admin_user.disabled`, `admin_user.expiry_set`, `admin_user.member_linked`, `admin_user.password_change` (revokes all sessions), `admin_user.logout` |
 
 Audit writes are best-effort: a failed write never blocks the action, matching the availability-first policy for access events. Credential hashes are never written to `audit_log`.
@@ -368,7 +369,7 @@ The `admin_users.must_change_pw` flag is set to `1` on new accounts. An account 
 
 Admin users are linked to RBAC roles via `admin_users.role_id`. The role controls which named permissions the account holds. An account with `enabled = 0` cannot log in regardless of credentials or session state.
 
-The admin role holds every permission defined in the `permissions` package, across module, door, admin-user, role, member, module-auth, and audit-log groups. The `permissions.All()` function is the single authoritative list. The grant/revoke permissions for module authorizations are scoped: `module_auth.grant_any` / `module_auth.revoke_any` are unscoped (held by `admin`); `module_auth.grant_held` / `module_auth.revoke_held` are scoped to modules the actor's linked member currently holds (held by `operator`).
+The admin role holds every permission defined in the `permissions` package, across module, door, admin-user, role, member, door-auth, and audit-log groups. The `permissions.All()` function is the single authoritative list. The grant/revoke permissions for door authorizations are scoped: `door_auth.grant_any` / `door_auth.revoke_any` are unscoped (held by `admin`); `door_auth.grant_held` / `door_auth.revoke_held` are scoped to doors the actor's linked member currently holds (held by `operator`).
 
 ### Admin web UI
 
@@ -482,7 +483,7 @@ For the current codebase, the strongest practical setup is:
 - leave `PORTUNUS_ALLOW_ALL` unset or `false`
 - commission modules through the admin API
 - change the bootstrap admin password on first login (enforced by `must_change_pw`)
-- enroll members and grant per-module authorizations through the admin API
+- enroll members and grant door access through the admin API
 
 ### Firmware
 

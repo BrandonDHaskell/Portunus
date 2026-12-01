@@ -89,7 +89,7 @@ func TestGrantToPendingMember_RefusedOverRESTAndUI(t *testing.T) {
 		t.Fatalf("CreateMember: %v", err)
 	}
 
-	resp := do(t, adminReq(t, http.MethodPost, h.TS.URL+"/admin/v1/modules/door-p/authorizations",
+	resp := do(t, adminReq(t, http.MethodPost, h.TS.URL+"/admin/v1/doors/door-p/authorizations",
 		map[string]string{"member_uuid": member}, h.Admin))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusConflict {
@@ -98,16 +98,16 @@ func TestGrantToPendingMember_RefusedOverRESTAndUI(t *testing.T) {
 
 	for _, path := range []string{
 		"/admin/ui/members/" + member + "/authorizations",
-		"/admin/ui/modules/door-p/authorizations",
+		"/admin/ui/doors/door-p/authorizations",
 	} {
-		resp := h.postForm(path, url.Values{"module_id": {"door-p"}, "member_uuid": {member}}, h.Admin)
+		resp := h.postForm(path, url.Values{"door_id": {"door-p"}, "member_uuid": {member}}, h.Admin)
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "approve") {
 			t.Errorf("UI grant %s: status %d location %q, want 303 with an approval flash", path, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 
-	if _, err := h.ModuleAuths.GetAuthorization(context.Background(), member, "door-p"); err == nil {
+	if _, err := h.DoorAuths.GetAuthorization(context.Background(), member, "door-p"); err == nil {
 		t.Fatal("an authorization was written for a pending member")
 	}
 }

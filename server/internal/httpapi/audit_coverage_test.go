@@ -44,27 +44,39 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 			form("/admin/ui/members/"+f.pending+"/approve", url.Values{"inactivity_limit_days": {"30"}})(f)
 		}, "member.approve", func(f uiFixture) string { return f.pending }},
 		{"ui revoke grant (member page)", func(f uiFixture) {
-			form("/admin/ui/members/"+f.member+"/authorizations/m-1/revoke", nil)(f)
-		}, "module_auth.revoked", fixed("m-1")},
-		{"ui grant (module page)", func(f uiFixture) {
-			form("/admin/ui/modules/m-1/authorizations", url.Values{"member_uuid": {f.member}})(f)
-		}, "module_auth.granted", fixed("m-1")},
-		{"ui revoke grant (module page)", func(f uiFixture) {
-			form("/admin/ui/modules/m-1/authorizations/"+f.member+"/revoke", nil)(f)
-		}, "module_auth.revoked", fixed("m-1")},
+			form("/admin/ui/members/"+f.member+"/authorizations/front/revoke", nil)(f)
+		}, "door_auth.revoked", fixed("front")},
+		{"ui grant (door page)", func(f uiFixture) {
+			form("/admin/ui/doors/front/authorizations", url.Values{"member_uuid": {f.member}})(f)
+		}, "door_auth.granted", fixed("front")},
+		{"ui revoke grant (door page)", func(f uiFixture) {
+			form("/admin/ui/doors/front/authorizations/"+f.member+"/revoke", nil)(f)
+		}, "door_auth.revoked", fixed("front")},
 		{"ui door create", form("/admin/ui/doors", url.Values{"door_id": {"side"}, "name": {"Side"}}), "door.register", fixed("side")},
-		{"ui module register", form("/admin/ui/modules", url.Values{"module_id": {"m-ui"}, "door_id": {"side"}}), "module.register", fixed("m-ui")},
+		{"ui module commission", func(f uiFixture) {
+			f.discover("m-ui")
+			form("/admin/ui/modules/m-ui/commission", url.Values{"door_id": {"side"}})(f)
+		}, "module.commission", fixed("m-ui")},
+		{"ui module details", form("/admin/ui/modules/m-ui/details", url.Values{"display_name": {"Side reader"}}), "module.update_details", fixed("m-ui")},
 		{"ui module revoke", form("/admin/ui/modules/m-ui/revoke", nil), "module.revoke", fixed("m-ui")},
-		{"ui module delete", form("/admin/ui/modules/m-ui/delete", nil), "module.delete", fixed("m-ui")},
-		{"ui door delete", form("/admin/ui/doors/side/delete", nil), "door.delete", fixed("side")},
+		{"ui door retire", form("/admin/ui/doors/side/retire", nil), "door.retire", fixed("side")},
 		{"ui member archive", func(f uiFixture) { form("/admin/ui/members/"+f.member+"/archive", nil)(f) }, "member.archive", member},
 
 		// REST
 		{"rest door register", rest(http.MethodPost, "/admin/v1/doors", map[string]string{"door_id": "back", "name": "Back"}), "door.register", fixed("back")},
-		{"rest module register", rest(http.MethodPost, "/admin/v1/modules", map[string]string{"module_id": "m-rest", "door_id": "back"}), "module.register", fixed("m-rest")},
+		{"rest module commission", func(f uiFixture) {
+			f.discover("m-rest")
+			rest(http.MethodPost, "/admin/v1/modules/m-rest/commission", map[string]string{"door_id": "back"})(f)
+		}, "module.commission", fixed("m-rest")},
+		{"rest module details", rest(http.MethodPost, "/admin/v1/modules/m-rest/details", map[string]string{"display_name": "Back reader"}), "module.update_details", fixed("m-rest")},
+		{"rest grant", func(f uiFixture) {
+			rest(http.MethodPost, "/admin/v1/doors/back/authorizations", map[string]string{"member_uuid": f.pending})(f)
+		}, "door_auth.granted", fixed("back")},
+		{"rest revoke grant", func(f uiFixture) {
+			rest(http.MethodDelete, "/admin/v1/doors/back/authorizations/"+f.pending, nil)(f)
+		}, "door_auth.revoked", fixed("back")},
 		{"rest module revoke", rest(http.MethodPost, "/admin/v1/modules/m-rest/revoke", nil), "module.revoke", fixed("m-rest")},
-		{"rest module delete", rest(http.MethodDelete, "/admin/v1/modules/m-rest", nil), "module.delete", fixed("m-rest")},
-		{"rest door delete", rest(http.MethodDelete, "/admin/v1/doors/back", nil), "door.delete", fixed("back")},
+		{"rest door retire", rest(http.MethodPost, "/admin/v1/doors/back/retire", nil), "door.retire", fixed("back")},
 	}
 
 	f := newUIFixture(t)

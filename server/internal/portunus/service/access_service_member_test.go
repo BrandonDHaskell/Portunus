@@ -1,6 +1,6 @@
 package service_test
 
-// Integration tests for the AccessService member_access + module_authorizations
+// Integration tests for the AccessService member_access + door_authorizations
 // decision path.  These tests use an in-memory SQLite
 // database with the production schema applied via the migration runner.
 
@@ -23,13 +23,29 @@ import (
 
 // ── test helpers ──────────────────────────────────────────────────────────────
 
-// seedModule inserts a minimal modules row to satisfy the FK constraint on
-// module_authorizations.module_id.
+// seedModule commissions an access control unit on a door of the same ID, so
+// a test can grant on "door-1" and tap at module "door-1". Tests that need
+// the two IDs apart use seedDoor and seedModuleOnDoor.
 func seedModule(t *testing.T, dbConn *sql.DB, moduleID string) {
 	t.Helper()
-	_, err := dbConn.Exec(`INSERT OR IGNORE INTO modules(module_id, enabled, created_at_ms, updated_at_ms) VALUES (?,1,0,0)`, moduleID)
-	if err != nil {
-		t.Fatalf("seedModule %q: %v", moduleID, err)
+	seedDoor(t, dbConn, moduleID)
+	seedModuleOnDoor(t, dbConn, moduleID, moduleID)
+}
+
+// seedDoor inserts a door row.
+func seedDoor(t *testing.T, dbConn *sql.DB, doorID string) {
+	t.Helper()
+	if _, err := dbConn.Exec(`INSERT OR IGNORE INTO doors(door_id, name, created_at_ms, updated_at_ms) VALUES (?,?,0,0)`, doorID, doorID); err != nil {
+		t.Fatalf("seedDoor %q: %v", doorID, err)
+	}
+}
+
+// seedModuleOnDoor inserts a commissioned access control unit bound to doorID.
+func seedModuleOnDoor(t *testing.T, dbConn *sql.DB, moduleID, doorID string) {
+	t.Helper()
+	if _, err := dbConn.Exec(`INSERT OR IGNORE INTO modules(module_id, door_id, module_type, enabled, commissioned_at_ms, created_at_ms, updated_at_ms)
+VALUES (?,?,'access_control_unit',1,1,0,0)`, moduleID, doorID); err != nil {
+		t.Fatalf("seedModuleOnDoor %q: %v", moduleID, err)
 	}
 }
 
@@ -60,12 +76,12 @@ func openSvcTestDB(t *testing.T) (*sql.DB, *db.Worker) {
 // ── access decision tests ─────────────────────────────────────────────────────
 
 // TestAccessService_MemberPath_Granted verifies end-to-end grant when member is
-// active, enabled, and has a non-revoked module authorization.
+// active, enabled, and has a non-revoked door authorization.
 func TestAccessService_MemberPath_Granted(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000001"
 	moduleID := "module-a"
@@ -80,7 +96,7 @@ func TestAccessService_MemberPath_Granted(t *testing.T) {
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil, ""); err != nil {
+	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -89,7 +105,7 @@ func TestAccessService_MemberPath_Granted(t *testing.T) {
 	eventStore := memory.NewAccessEventStore()
 	svc := service.NewAccessService(registry, service.AccessPolicy{}, eventStore)
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{
 		ModuleID:     moduleID,
@@ -110,7 +126,8 @@ func TestAccessService_MemberPath_NoAuthorization(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
+	seedModule(t, dbConn, "module-a")
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000002"
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x02}, nil)
@@ -121,12 +138,12 @@ func TestAccessService_MemberPath_NoAuthorization(t *testing.T) {
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	// No module authorization granted.
+	// No door authorization granted.
 
 	deviceStore := memory.NewDeviceStore([]string{"module-a"})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: "module-a", CredentialID: "04:01:00:02"})
 	if err != nil {
@@ -144,7 +161,7 @@ func TestAccessService_MemberPath_RevokedAuthorization(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000003"
 	moduleID := "module-a"
@@ -157,7 +174,7 @@ func TestAccessService_MemberPath_RevokedAuthorization(t *testing.T) {
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil, ""); err != nil {
+	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	if err := moStore.RevokeAuthorization(ctx, memberUUID, moduleID, ""); err != nil {
@@ -167,7 +184,7 @@ func TestAccessService_MemberPath_RevokedAuthorization(t *testing.T) {
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:03"})
 	if err != nil {
@@ -187,7 +204,7 @@ func TestAccessService_MemberPath_ExpiredAuthorization(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000004"
 	moduleID := "module-a"
@@ -202,14 +219,14 @@ func TestAccessService_MemberPath_ExpiredAuthorization(t *testing.T) {
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", &pastExpiry, ""); err != nil {
+	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", &pastExpiry); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:04"})
 	if err != nil {
@@ -227,7 +244,7 @@ func TestAccessService_MemberPath_ExpiredMember(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000005"
 	moduleID := "module-a"
@@ -240,7 +257,7 @@ func TestAccessService_MemberPath_ExpiredMember(t *testing.T) {
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil, ""); err != nil {
+	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	// Manually transition member to expired.
@@ -251,7 +268,7 @@ func TestAccessService_MemberPath_ExpiredMember(t *testing.T) {
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:05"})
 	if err != nil {
@@ -269,7 +286,7 @@ func TestAccessService_MemberPath_DisabledMember(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000006"
 	moduleID := "module-a"
@@ -282,7 +299,7 @@ func TestAccessService_MemberPath_DisabledMember(t *testing.T) {
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil, ""); err != nil {
+	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	if err := maStore.SetEnabled(ctx, memberUUID, false); err != nil {
@@ -292,7 +309,7 @@ func TestAccessService_MemberPath_DisabledMember(t *testing.T) {
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:06"})
 	if err != nil {
@@ -310,12 +327,13 @@ func TestAccessService_MemberPath_UnknownCredential(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
+	seedModule(t, dbConn, "module-a")
 
 	deviceStore := memory.NewDeviceStore([]string{"module-a"})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: "module-a", CredentialID: "04:FF:FF:FF"})
 	if err != nil {
@@ -335,7 +353,7 @@ func TestAccessService_MemberPath_UpdatesLastAccess(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000007"
 	moduleID := "module-a"
@@ -348,7 +366,7 @@ func TestAccessService_MemberPath_UpdatesLastAccess(t *testing.T) {
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil, ""); err != nil {
+	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -360,7 +378,7 @@ func TestAccessService_MemberPath_UpdatesLastAccess(t *testing.T) {
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:07"})
 	if err != nil {
@@ -571,7 +589,7 @@ func TestAccess_FirmwareEnrolledCredential_IsGranted(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 	moduleID := "module-prov"
 	memberUUID := "bbbbbbbb-0000-4000-8000-000000000001"
 	secret := []byte("test-hmac-secret")
@@ -589,14 +607,14 @@ func TestAccess_FirmwareEnrolledCredential_IsGranted(t *testing.T) {
 	if err := maStore.AttachCredential(ctx, memberUUID, enrolledHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil, ""); err != nil {
+	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 	svc.SetCredentialHashSecret(secret)
 
 	// ── Door side (mirrors system_fsm + server_comm credential_id encoding) ──
@@ -618,7 +636,7 @@ func TestAccess_FirmwareEnrolledCredential_IsGranted(t *testing.T) {
 // TestAccessService_FailOpen_UnauthorizedModuleIsDenied is the wiring regression
 // guard required by P1-1.  It constructs the service the same way main.go does
 // (both member-access and module-auth stores wired) and asserts that a member
-// whose credential IS enrolled but has NO module authorization is denied with
+// whose credential IS enrolled but has NO door authorization is denied with
 // reason "credential_not_authorized".
 //
 // If moduleAuthStore were ever accidentally removed from the wiring, the service
@@ -630,8 +648,9 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 	moduleID := "module-guard"
+	seedModule(t, dbConn, moduleID)
 	memberUUID := "cccccccc-0000-4000-8000-000000000001"
 
 	credHash := service.HashCredentialID([]byte{0x04, 0xBB, 0xCC, 0xDD}, nil)
@@ -647,7 +666,7 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 	if err := svc.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
@@ -660,7 +679,7 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 		t.Fatalf("Decide: %v", err)
 	}
 	if resp.Granted {
-		t.Error("enrolled member with no module authorization must not be granted")
+		t.Error("enrolled member with no door authorization must not be granted")
 	}
 	if resp.Reason != "credential_not_authorized" {
 		t.Errorf("expected reason=credential_not_authorized, got %q — wiring regression?", resp.Reason)
@@ -677,7 +696,7 @@ func TestAccessService_PendingMember_DeniedUntilApproved(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 	const moduleID, memberUUID = "module-pend", "ffffffff-0000-4000-8000-000000000001"
 	secret := []byte("pending-test-secret")
 
@@ -688,13 +707,13 @@ func TestAccessService_PendingMember_DeniedUntilApproved(t *testing.T) {
 	if err := maStore.AttachCredential(ctx, memberUUID, service.HashCredentialID([]byte{0x04, 0x11, 0x22, 0x33}, secret)); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil, ""); err != nil {
+	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
 	svc := service.NewAccessService(service.NewDeviceRegistry(memory.NewDeviceStore([]string{moduleID})), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
-	svc.SetModuleAuthStore(moStore)
+	svc.SetDoorAuthStore(moStore)
 	svc.SetCredentialHashSecret(secret)
 	tap := types.AccessRequest{ModuleID: moduleID, CredentialID: "04:11:22:33"}
 

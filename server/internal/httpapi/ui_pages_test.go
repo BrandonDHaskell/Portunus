@@ -31,10 +31,14 @@ func newUIFixture(t *testing.T) uiFixture {
 	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, display_name, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('m-1','front','Front reader',1,1,0,0)`); err != nil {
 		t.Fatalf("seed module: %v", err)
 	}
+	h.discover("m-new")
+	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, location, module_type, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('peu-1','Front desk','provisioning_enrollment_unit',1,1,0,0)`); err != nil {
+		t.Fatalf("seed PEU: %v", err)
+	}
 	f := uiFixture{harness: h, member: "eeeeeeee-0000-4000-8000-0000000000f1", pending: "eeeeeeee-0000-4000-8000-0000000000f2"}
 	h.seedActiveMember(f.member)
 	h.enroll(f.member, "04:A3:2B:1C")
-	h.grant(f.member, "m-1")
+	h.grant(f.member, "front")
 	h.decide("m-1", "04:A3:2B:1C") // one access event for the history table
 	if err := h.Members.CreateMember(ctx, f.pending, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
 		t.Fatal(err)
@@ -86,10 +90,14 @@ func TestUI_EveryPageRenders(t *testing.T) {
 		"/admin/ui/members/" + f.pending,
 		"/admin/ui/members/" + f.member + "/edit",
 		"/admin/ui/modules",
-		"/admin/ui/modules/new",
+		"/admin/ui/modules?all=1",
 		"/admin/ui/modules/m-1",
+		"/admin/ui/modules/m-new",
+		"/admin/ui/modules/peu-1",
 		"/admin/ui/doors",
+		"/admin/ui/doors?all=1",
 		"/admin/ui/doors/new",
+		"/admin/ui/doors/front",
 	}
 	for _, p := range pages {
 		t.Run(p, func(t *testing.T) {
@@ -121,6 +129,7 @@ func TestUI_DetailPagesForMissingRecords(t *testing.T) {
 		"/admin/ui/roles/no-such-role",
 		"/admin/ui/members/no-such-member",
 		"/admin/ui/modules/no-such-module",
+		"/admin/ui/doors/no-such-door",
 	} {
 		if resp, _ := f.getPage(p, f.Admin); resp.StatusCode != http.StatusNotFound {
 			t.Errorf("%s: status %d, want 404", p, resp.StatusCode)
@@ -159,24 +168,46 @@ func TestUI_FlashPreservesUnicode(t *testing.T) {
 	}
 }
 
-// The authorization tables must offer Revoke on active grants and the module
+// The authorization tables must offer Revoke on active grants and the door
 // page must offer its grant form. Both were silently cut off by template
 // errors before.
 func TestUI_DetailPagesOfferRevokeAndGrant(t *testing.T) {
 	f := newUIFixture(t)
 	_, member := f.getPage("/admin/ui/members/"+f.member, f.Admin)
-	if !strings.Contains(member, `action="/admin/ui/members/`+f.member+`/authorizations/m-1/revoke"`) {
+	if !strings.Contains(member, `action="/admin/ui/members/`+f.member+`/authorizations/front/revoke"`) {
 		t.Error("member page has no Revoke form for its active grant")
 	}
-	_, module := f.getPage("/admin/ui/modules/m-1", f.Admin)
-	if !strings.Contains(module, `action="/admin/ui/modules/m-1/authorizations/`+f.member+`/revoke"`) {
-		t.Error("module page has no Revoke form for its active grant")
+	_, door := f.getPage("/admin/ui/doors/front", f.Admin)
+	if !strings.Contains(door, `action="/admin/ui/doors/front/authorizations/`+f.member+`/revoke"`) {
+		t.Error("door page has no Revoke form for its active grant")
 	}
-	if !strings.Contains(module, `<option value="`+f.member+`">`) {
-		t.Error("module page grant form does not list the approved member")
+	if !strings.Contains(door, `<option value="`+f.member+`">`) {
+		t.Error("door page grant form does not list the approved member")
 	}
-	if strings.Contains(module, `<option value="`+f.pending+`">`) {
-		t.Error("module page grant form lists a pending (unapproved) member")
+	if strings.Contains(door, `<option value="`+f.pending+`">`) {
+		t.Error("door page grant form lists a pending (unapproved) member")
+	}
+	if !strings.Contains(door, `href="/admin/ui/modules/m-1"`) {
+		t.Error("door page does not list its module")
+	}
+}
+
+// A commissioned module's page offers no way to change its door or type, and
+// a discovered module's page offers commissioning.
+func TestUI_ModulePageBindingIsFixed(t *testing.T) {
+	f := newUIFixture(t)
+	_, active := f.getPage("/admin/ui/modules/m-1", f.Admin)
+	for _, forbidden := range []string{`/commission"`, `name="door_id"`, `name="module_type"`, `/delete"`} {
+		if strings.Contains(active, forbidden) {
+			t.Errorf("commissioned module page contains %s", forbidden)
+		}
+	}
+	if !strings.Contains(active, `action="/admin/ui/modules/m-1/details"`) || !strings.Contains(active, `action="/admin/ui/modules/m-1/revoke"`) {
+		t.Error("commissioned module page lacks the details or revoke form")
+	}
+	_, discovered := f.getPage("/admin/ui/modules/m-new", f.Admin)
+	if !strings.Contains(discovered, `action="/admin/ui/modules/m-new/commission"`) {
+		t.Error("discovered module page lacks the commission form")
 	}
 }
 
@@ -185,7 +216,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	f := newUIFixture(t)
 	ctx := context.Background()
 
-	if err := f.ModuleAuths.RevokeAuthorization(ctx, f.member, "m-1", ""); err != nil {
+	if err := f.DoorAuths.RevokeAuthorization(ctx, f.member, "front", ""); err != nil {
 		t.Fatal(err)
 	}
 	link := f.member
@@ -199,7 +230,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	if err := f.Members.UpdateMemberPolicy(ctx, f.member, &exp, intp(30)); err != nil {
 		t.Fatal(err)
 	}
-	pages := []string{"/admin/ui/members/" + f.member, "/admin/ui/modules/m-1", "/admin/ui/users/" + f.operatorUUID, "/admin/ui/users", "/admin/ui/members/" + f.member + "/edit"}
+	pages := []string{"/admin/ui/members/" + f.member, "/admin/ui/modules/m-1", "/admin/ui/doors/front", "/admin/ui/users/" + f.operatorUUID, "/admin/ui/users", "/admin/ui/members/" + f.member + "/edit"}
 
 	render := func(state string) {
 		for _, p := range pages {
@@ -214,10 +245,13 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	if err := f.Members.ArchiveMember(ctx, f.member, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Conn.Exec(`UPDATE modules SET revoked_at_ms = 1 WHERE module_id = 'm-1'`); err != nil {
+	if _, err := f.Conn.Exec(`UPDATE modules SET revoked_at_ms = 1, enabled = 0 WHERE module_id = 'm-1'`); err != nil {
 		t.Fatal(err)
 	}
-	render("archived member, revoked module")
+	if _, err := f.Conn.Exec(`UPDATE doors SET retired_at_ms = 1 WHERE door_id = 'front'`); err != nil {
+		t.Fatal(err)
+	}
+	render("archived member, revoked module, retired door")
 }
 
 func intp(n int) *int { return &n }

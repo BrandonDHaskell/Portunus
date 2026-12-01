@@ -104,13 +104,13 @@ func TestMigrate_ProducesSchemaWithForeignKeysIntact(t *testing.T) {
 	if rows.Next() {
 		t.Fatal("migrated schema has foreign key violations")
 	}
-	for _, table := range []string{"modules", "doors", "member_access", "module_authorizations", "access_events", "admin_users", "sessions", "roles", "role_permissions", "audit_log"} {
+	for _, table := range []string{"modules", "doors", "member_access", "door_authorizations", "access_events", "admin_users", "sessions", "roles", "role_permissions", "audit_log"} {
 		var n int
 		if err := conn.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, table).Scan(&n); err != nil || n != 1 {
 			t.Errorf("table %s missing after migration", table)
 		}
 	}
-	for _, gone := range []string{"credentials", "admin_user_credentials"} {
+	for _, gone := range []string{"credentials", "admin_user_credentials", "module_authorizations"} {
 		var n int
 		_ = conn.QueryRow(`SELECT COUNT(*) FROM sqlite_master WHERE type='table' AND name=?`, gone).Scan(&n)
 		if n != 0 {

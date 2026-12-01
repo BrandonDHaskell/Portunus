@@ -19,17 +19,27 @@ const (
 	ModuleStatusRevoked    ModuleStatus = "revoked"
 )
 
-type RegisterModuleRequest struct {
-	ModuleID    string `json:"module_id"`
+// CommissionModuleRequest commissions a discovered module. The module ID
+// comes from the route. An ACU needs a door; a PEU has no door and needs a
+// location instead. The door and type are fixed from then on.
+type CommissionModuleRequest struct {
 	DoorID      string `json:"door_id,omitempty"`
 	DisplayName string `json:"display_name,omitempty"`
+	Location    string `json:"location,omitempty"`
 	ModuleType  string `json:"module_type,omitempty"`
+}
+
+// UpdateModuleDetailsRequest changes the human-facing fields of a module.
+type UpdateModuleDetailsRequest struct {
+	DisplayName string `json:"display_name"`
+	Location    string `json:"location"`
 }
 
 type ModuleInfo struct {
 	ModuleID       string       `json:"module_id"`
 	DoorID         string       `json:"door_id,omitempty"`
 	DisplayName    string       `json:"display_name,omitempty"`
+	Location       string       `json:"location,omitempty"`
 	ModuleType     string       `json:"module_type"`
 	Status         ModuleStatus `json:"status"`
 	Enabled        bool         `json:"enabled"`
@@ -60,7 +70,16 @@ type DoorInfo struct {
 	DoorID    string `json:"door_id"`
 	Name      string `json:"name"`
 	Location  string `json:"location,omitempty"`
+	Retired   bool   `json:"retired"`
+	RetiredAt string `json:"retired_at,omitempty"`
 	CreatedAt string `json:"created_at"`
+}
+
+// RetireDoorResponse reports a permanent door retirement.
+type RetireDoorResponse struct {
+	OK            bool   `json:"ok"`
+	DoorID        string `json:"door_id"`
+	RevokedGrants int    `json:"revoked_grants"`
 }
 
 type ListDoorsResponse struct {

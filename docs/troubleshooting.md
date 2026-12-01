@@ -211,15 +211,17 @@ idf.py -p /dev/ttyACM0 -b 115200 monitor
 
 ### Heartbeat shows `"known": false`
 
-The module has reached the server but is not commissioned. In production mode, register the module before it can receive access decisions:
+The module has reached the server but is not commissioned (it is listed as `discovered`), or it was revoked, which is permanent. In production mode, commission it before it can receive access decisions:
 
 ```bash
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/modules \
+  -X POST https://localhost:8443/admin/v1/modules/<your-module-id>/commission \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{"module_id": "<your-module-id>", "door_id": "door_main", "display_name": "Main entrance"}' | jq .
+  -d '{"door_id": "door_main", "display_name": "Main entrance"}' | jq .
 ```
+
+A revoked module cannot be commissioned again: give the hardware a new module ID and commission that.
 
 See [Register an access module](setup_server.md#register-an-access-module). In dev mode, `door-001` is registered automatically on startup.
 
@@ -269,7 +271,7 @@ Work through these in order:
 1. The module is not commissioned — check `"known"` in the heartbeat response (see [Heartbeat shows `"known": false`](#heartbeat-shows-known-false)).
 2. The card is not attached to any member (`credential_not_found`): attach it with `POST /admin/v1/members/{member_uuid}/credential` or in the admin UI under **Members**.
 3. The member has not been approved (`member_pending`): approve it with `POST /admin/v1/members/{member_uuid}/approve` or in the admin UI.
-4. The member has no authorization for this module (`credential_not_authorized`): add one with `POST /admin/v1/modules/{module_id}/authorizations`.
+4. The member has no authorization for this module's door (`credential_not_authorized`): add one with `POST /admin/v1/doors/{door_id}/authorizations` or on the door's page in the admin UI. A provisioning console (`module_not_access_point`), a module with no door (`module_unassigned`) or a retired door (`door_retired`) never grants.
 5. The member is disabled, suspended, expired or archived, or the authorization was revoked or has expired: the `reason` in the access response names which.
 6. The credential-hash secret changed after the card was enrolled: every stored hash then stops matching, and the card must be enrolled again.
 7. While debugging setup only, `PORTUNUS_ALLOW_ALL=true` grants everything; it bypasses credential matching, so a pass with it proves nothing about real access control.

@@ -295,9 +295,9 @@ https://<server-ip>:8443/admin/ui/change-password
 
 Or via the API — see [Change the bootstrap password](setup_server.md#change-the-bootstrap-password).
 
-### 7. Register the access module
+### 7. Register the door
 
-Choose a module ID (e.g. `front-door`). This value must match `module_id` in the module's NVS config (step 9).
+Members are granted access to doors, so create the door the module will open. Choose a module ID too (e.g. `front-door`): it goes in the module's NVS config (step 9), and you commission the module onto the door once it first reports in (step 12).
 
 ```bash
 curl -s -c /tmp/portunus-cookies.txt \
@@ -307,13 +307,13 @@ curl -s -c /tmp/portunus-cookies.txt \
   -d '{"username": "admin", "password": "<your-password>"}' | jq .
 
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/modules \
+  -X POST https://localhost:8443/admin/v1/doors \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{"module_id": "front-door", "door_id": "door_main", "display_name": "Main entrance"}' | jq .
+  -d '{"door_id": "door_main", "name": "Main entrance"}' | jq .
 ```
 
-See [Register an access module](setup_server.md#register-an-access-module) for the full field reference.
+Door IDs are permanent: a door is retired, never deleted, and its ID is never reused.
 
 ### 8. Install ESP-IDF
 
@@ -369,7 +369,17 @@ curl -s -X POST https://localhost:8443/v1/heartbeat \
   -d "$BODY" | jq .
 ```
 
-`"known": true` in the response confirms the module is commissioned and communicating over a verified TLS connection with a signed request.
+The first heartbeat makes the module appear as `discovered` (`"known": false`). Commission it onto its door, from the module's page in the admin UI or with:
+
+```bash
+curl -s -b /tmp/portunus-cookies.txt \
+  -X POST https://localhost:8443/admin/v1/modules/front-door/commission \
+  --cacert certs/ca.pem \
+  -H "Content-Type: application/json" \
+  -d '{"door_id": "door_main", "display_name": "Main entrance"}' | jq .
+```
+
+The door and type are fixed from then on; see [Register an access module](setup_server.md#register-an-access-module). Afterwards `"known": true` in the heartbeat response confirms the module is commissioned and communicating over a verified TLS connection with a signed request.
 
 ---
 
@@ -378,9 +388,9 @@ curl -s -X POST https://localhost:8443/v1/heartbeat \
 With the system running:
 
 - **Enroll members and cards**: use the admin UI at `/admin/ui/`, a provisioning console module, or `POST /admin/v1/members/{member_uuid}/credential`
-- **Authorize members** — grant specific members access to specific modules via `POST /admin/v1/modules/{module_id}/authorizations`
+- **Authorize members** — grant specific members access to specific doors via `POST /admin/v1/doors/{door_id}/authorizations`
 - **Deploy to a Raspberry Pi**: see [Running as a systemd service](setup_server.md#running-as-a-systemd-service) and [CI/CD pipeline](ci_cd_pipeline.md)
-- **Add more modules**: repeat steps 7 and 9 to 12 with a new `module_id` for each additional door
+- **Add more modules**: repeat steps 9 to 12 with a new `module_id` (and step 7 for a new door). Several modules can share one door; a grant on the door covers all of them
 
 ---
 

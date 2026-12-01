@@ -104,65 +104,91 @@ func TestUIMembers_DisableEnableArchiveAtTheDoor(t *testing.T) {
 
 func TestUIMembers_GrantRevokeFromMemberPage(t *testing.T) {
 	f := newUIFixture(t)
-	if _, err := f.Conn.Exec(`INSERT INTO modules(module_id, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('m-2',1,1,0,0)`); err != nil {
-		t.Fatal(err)
-	}
+	f.seedKnownModule("side")
 	base := "/admin/ui/members/" + f.member
 
-	f.expectFlash(base+"/authorizations", url.Values{"module_id": {"m-2"}, "expires_at": {"soon"}}, base, "error", "Invalid expiry date")
-	f.expectFlash(base+"/authorizations", url.Values{"module_id": {"m-2"}}, base, "success", "granted")
-	if d := f.decide("m-2", "04:A3:2B:1C"); !d.Granted {
+	f.expectFlash(base+"/authorizations", url.Values{"door_id": {"side"}, "expires_at": {"soon"}}, base, "error", "Invalid expiry date")
+	f.expectFlash(base+"/authorizations", url.Values{"door_id": {"nowhere"}}, base, "error", "Door not found")
+	f.expectFlash(base+"/authorizations", url.Values{"door_id": {"side"}}, base, "success", "granted")
+	if d := f.decide("side", "04:A3:2B:1C"); !d.Granted {
 		t.Fatalf("UI grant not effective at the door: %+v", d)
 	}
-	f.expectFlash(base+"/authorizations", url.Values{"module_id": {"m-2"}}, base, "error", "already exists")
+	f.expectFlash(base+"/authorizations", url.Values{"door_id": {"side"}}, base, "error", "already exists")
 
-	f.expectFlash(base+"/authorizations/m-2/revoke", nil, base, "success", "revoked")
-	if d := f.decide("m-2", "04:A3:2B:1C"); d.Granted {
+	f.expectFlash(base+"/authorizations/side/revoke", nil, base, "success", "revoked")
+	if d := f.decide("side", "04:A3:2B:1C"); d.Granted {
 		t.Fatalf("UI revoke not effective at the door: %+v", d)
 	}
-	f.expectFlash(base+"/authorizations/m-2/revoke", nil, base, "error", "No active authorization")
+	f.expectFlash(base+"/authorizations/side/revoke", nil, base, "error", "No active authorization")
 }
 
 // ── modules and doors ────────────────────────────────────────────────────────
 
-func TestUIModules_RegisterRevokeDelete(t *testing.T) {
+func TestUIModules_CommissionDetailsRevoke(t *testing.T) {
 	f := newUIFixture(t)
+	f.discover("m-9")
+	f.discover("peu-9")
+	m9 := "/admin/ui/modules/m-9"
 
-	f.expectFlash("/admin/ui/modules", url.Values{"module_id": {"m-9"}}, "/admin/ui/modules/new", "error", "")
-	f.expectFlash("/admin/ui/modules", url.Values{"module_id": {"m-9"}, "door_id": {"front"}, "display_name": {"Side"}}, "/admin/ui/modules/m-9", "success", "registered")
+	f.expectFlash(m9+"/commission", url.Values{}, m9, "error", "Select a door")
+	f.expectFlash(m9+"/commission", url.Values{"door_id": {"front"}, "display_name": {"Side"}}, m9, "success", "commissioned")
+	f.expectFlash(m9+"/commission", url.Values{"door_id": {"front"}}, m9, "error", "already commissioned")
+	f.expect404("/admin/ui/modules/ghost/commission", url.Values{"door_id": {"front"}})
 
-	// Revoking a module takes it off the air: its taps are unknown_module.
+	peu := "/admin/ui/modules/peu-9"
+	f.expectFlash(peu+"/commission", url.Values{"module_type": {"provisioning_enrollment_unit"}, "door_id": {"front"}}, peu, "error", "has no door")
+	f.expectFlash(peu+"/commission", url.Values{"module_type": {"provisioning_enrollment_unit"}}, peu, "error", "Enter where")
+	f.expectFlash(peu+"/commission", url.Values{"module_type": {"provisioning_enrollment_unit"}, "location": {"Lobby"}}, peu, "success", "commissioned")
+	f.expectFlash(peu+"/details", url.Values{"display_name": {"Console"}, "location": {"Office"}}, peu, "success", "saved")
+	var name, loc string
+	if err := f.Conn.QueryRow(`SELECT display_name, location FROM modules WHERE module_id = 'peu-9'`).Scan(&name, &loc); err != nil || name != "Console" || loc != "Office" {
+		t.Fatalf("PEU after details = %q, %q, %v", name, loc, err)
+	}
+
+	// m-9 shares the door with m-1: the member's door grant works on both.
+	if d := f.decide("m-9", "04:A3:2B:1C"); !d.Granted {
+		t.Fatalf("second reader on the granted door: %+v", d)
+	}
+
+	// Revoking a module takes it off the air (its taps are unknown_module)
+	// and leaves the door's access untouched.
 	f.expectFlash("/admin/ui/modules/m-1/revoke", nil, "/admin/ui/modules/m-1", "success", "revoked")
 	if d := f.decide("m-1", "04:A3:2B:1C"); d.Granted || d.Reason != "unknown_module" {
 		t.Fatalf("revoked module still serving: %+v", d)
 	}
+	if d := f.decide("m-9", "04:A3:2B:1C"); !d.Granted {
+		t.Fatalf("revoking one module removed door access: %+v", d)
+	}
+	f.expectFlash("/admin/ui/modules/m-1/revoke", nil, "/admin/ui/modules/m-1", "error", "permanent")
+	f.expectFlash("/admin/ui/modules/m-1/details", url.Values{"display_name": {"x"}}, "/admin/ui/modules/m-1", "error", "permanent")
 	f.expect404("/admin/ui/modules/ghost/revoke", nil)
-
-	f.expectFlash("/admin/ui/modules/m-9/delete", nil, "/admin/ui/modules", "success", "deleted")
-	f.expect404("/admin/ui/modules/m-9/delete", nil)
 }
 
-func TestUIModules_GrantRevokeFromModulePage(t *testing.T) {
+func TestUIDoors_GrantRevokeFromDoorPage(t *testing.T) {
 	f := newUIFixture(t)
 	other := f.seedActiveMember("eeeeeeee-0000-4000-8000-0000000000f9")
 	f.enroll(other, "04:00:00:99")
-	base := "/admin/ui/modules/m-1"
+	base := "/admin/ui/doors/front"
 
 	f.expectFlash(base+"/authorizations", url.Values{"member_uuid": {other}, "expires_at": {"x"}}, base, "error", "Invalid expiry date")
 	f.expectFlash(base+"/authorizations", url.Values{"member_uuid": {other}}, base, "success", "granted")
 	if d := f.decide("m-1", "04:00:00:99"); !d.Granted {
-		t.Fatalf("module-page grant not effective: %+v", d)
+		t.Fatalf("door-page grant not effective: %+v", d)
 	}
 	f.expectFlash(base+"/authorizations/"+other+"/revoke", nil, base, "success", "revoked")
 	f.expectFlash(base+"/authorizations/"+other+"/revoke", nil, base, "error", "No active authorization")
 }
 
-func TestUIDoors_CreateDelete(t *testing.T) {
+func TestUIDoors_CreateRetire(t *testing.T) {
 	f := newUIFixture(t)
 	f.expectFlash("/admin/ui/doors", url.Values{"door_id": {"back"}}, "/admin/ui/doors/new", "error", "")
-	f.expectFlash("/admin/ui/doors", url.Values{"door_id": {"back"}, "name": {"Back Door"}, "location": {"alley"}}, "/admin/ui/doors", "success", "registered")
-	f.expectFlash("/admin/ui/doors/back/delete", nil, "/admin/ui/doors", "success", "deleted")
-	f.expect404("/admin/ui/doors/back/delete", nil)
+	f.expectFlash("/admin/ui/doors", url.Values{"door_id": {"back"}, "name": {"Back Door"}, "location": {"alley"}}, "/admin/ui/doors/back", "success", "registered")
+	f.expectFlash("/admin/ui/doors", url.Values{"door_id": {"back"}, "name": {"Again"}}, "/admin/ui/doors/new", "error", "never reused")
+
+	f.expectFlash("/admin/ui/doors/front/retire", nil, "/admin/ui/doors/front", "error", "Revoke this door")
+	f.expectFlash("/admin/ui/doors/back/retire", nil, "/admin/ui/doors/back", "success", "retired")
+	f.expectFlash("/admin/ui/doors/back/retire", nil, "/admin/ui/doors/back", "error", "already retired")
+	f.expect404("/admin/ui/doors/ghost/retire", nil)
 }
 
 // ── roles ────────────────────────────────────────────────────────────────────

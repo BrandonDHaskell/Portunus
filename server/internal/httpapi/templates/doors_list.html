@@ -2,14 +2,19 @@
 {{define "content"}}
 <div class="page-header">
   <h1>Doors</h1>
-  <a class="btn btn-primary" href="/admin/ui/doors/new">+ Register Door</a>
+  <div style="display:flex;gap:.5rem">
+    {{if .ShowAll}}<a class="btn btn-secondary" href="/admin/ui/doors">Hide retired</a>{{else}}<a class="btn btn-secondary" href="/admin/ui/doors?all=1">Show retired</a>{{end}}
+    <a class="btn btn-primary" href="/admin/ui/doors/new">+ Register Door</a>
+  </div>
 </div>
+<p class="text-muted">Members are granted access to doors. Retiring a door is permanent and its ID is never reused.</p>
 <table>
   <thead>
     <tr>
       <th>Door ID</th>
       <th>Name</th>
       <th>Location</th>
+      <th>Status</th>
       <th>Created</th>
       <th>Actions</th>
     </tr>
@@ -20,16 +25,14 @@
       <td class="font-mono" style="font-size:.85rem">{{.DoorID}}</td>
       <td>{{.Name}}</td>
       <td class="text-muted">{{if .Location}}{{.Location}}{{else}}<em>—</em>{{end}}</td>
+      <td>{{if .Retired}}<span class="badge badge-red">Retired</span>{{else}}<span class="badge badge-green">In service</span>{{end}}</td>
       <td class="text-muted" style="font-size:.85rem">{{.CreatedAt}}</td>
       <td>
-        <form method="POST" action="/admin/ui/doors/{{.DoorID}}/delete" style="display:inline">
-          <button class="btn btn-danger btn-sm" type="submit"
-            onclick="return confirm('Delete door {{.DoorID}}? Any modules assigned to it will become unassigned.')">Delete</button>
-        </form>
+        <a class="btn btn-secondary btn-sm" href="/admin/ui/doors/{{.DoorID}}">View</a>
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="5" class="text-muted" style="text-align:center;padding:2rem">No doors registered.</td></tr>
+    <tr><td colspan="6" class="text-muted" style="text-align:center;padding:2rem">No doors registered.</td></tr>
   {{end}}
   </tbody>
 </table>

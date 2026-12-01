@@ -10,12 +10,12 @@ const (
 	ModuleGet      = "module.get"
 	ModuleRegister = "module.register"
 	ModuleRevoke   = "module.revoke"
-	ModuleDelete   = "module.delete"
+	ModuleEdit     = "module.edit"
 
 	// Door management
 	DoorList     = "door.list"
 	DoorRegister = "door.register"
-	DoorDelete   = "door.delete"
+	DoorRetire   = "door.retire"
 
 	// Admin user management
 	AdminUserCreate  = "admin_user.create"
@@ -38,14 +38,14 @@ const (
 	MemberDisable = "member.disable"
 	MemberArchive = "member.archive"
 
-	// Module authorization management
+	// Door authorization management
 	// _held: actor may only grant/revoke modules their linked member currently holds.
 	// _any:  unscoped; seeded to the admin role.
-	ModuleAuthGrantHeld  = "module_auth.grant_held"
-	ModuleAuthGrantAny   = "module_auth.grant_any"
-	ModuleAuthRevokeHeld = "module_auth.revoke_held"
-	ModuleAuthRevokeAny  = "module_auth.revoke_any"
-	ModuleAuthList       = "module_auth.list"
+	DoorAuthGrantHeld  = "door_auth.grant_held"
+	DoorAuthGrantAny   = "door_auth.grant_any"
+	DoorAuthRevokeHeld = "door_auth.revoke_held"
+	DoorAuthRevokeAny  = "door_auth.revoke_any"
+	DoorAuthList       = "door_auth.list"
 
 	// Audit log
 	AuditLogList = "audit_log.list"
@@ -55,12 +55,12 @@ const (
 // render the permission-assignment checkbox grid in the UI.
 func All() []string {
 	return []string{
-		ModuleList, ModuleGet, ModuleRegister, ModuleRevoke, ModuleDelete,
-		DoorList, DoorRegister, DoorDelete,
+		ModuleList, ModuleGet, ModuleRegister, ModuleRevoke, ModuleEdit,
+		DoorList, DoorRegister, DoorRetire,
 		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserDisable,
 		RoleList, RoleCreate, RoleEdit, RoleDelete, RoleAssignPermission,
 		MemberEnroll, MemberList, MemberView, MemberEdit, MemberDisable, MemberArchive,
-		ModuleAuthGrantHeld, ModuleAuthGrantAny, ModuleAuthRevokeHeld, ModuleAuthRevokeAny, ModuleAuthList,
+		DoorAuthGrantHeld, DoorAuthGrantAny, DoorAuthRevokeHeld, DoorAuthRevokeAny, DoorAuthList,
 		AuditLogList,
 	}
 }

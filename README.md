@@ -62,7 +62,7 @@ ACCESS_POINT runtime flow:
 - Go server with heartbeat ingestion, access decision engine, member management, and admin REST API
 - Admin web UI at `/admin/ui/` for managing members, credentials, modules, and authorizations
 - Session-cookie-based admin authentication (login, logout, change-password) with forced first-login reset
-- Members with per-module authorization grants decide who opens which door; role-based permissions (RBAC) control what each admin console account may do
+- Members with per-door authorization grants decide who opens which door; role-based permissions (RBAC) control what each admin console account may do
 - SQLite persistence with embedded migrations applied at startup, serialized writes, and heartbeat pruning
 - Credential registration with keyed HMAC-SHA256 hashing (raw UIDs never stored)
 - Module commissioning, revocation, and door management via admin API

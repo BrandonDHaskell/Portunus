@@ -48,74 +48,90 @@ func (s *Server) handleAdminGetModule(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module": info})
 }
 
-func (s *Server) handleAdminRegisterModule(w http.ResponseWriter, r *http.Request) {
-	var req types.RegisterModuleRequest
+// writeModuleError maps a module lifecycle error to its REST status.
+func (s *Server) writeModuleError(w http.ResponseWriter, op string, err error) {
+	switch {
+	case errors.Is(err, service.ErrModuleNotFound):
+		writeError(w, http.StatusNotFound, "not_found", "module not found")
+	case errors.Is(err, service.ErrModuleIDRequired):
+		writeError(w, http.StatusBadRequest, "missing_module_id", err.Error())
+	case errors.Is(err, service.ErrInvalidModuleType):
+		writeError(w, http.StatusBadRequest, "invalid_module_type", err.Error())
+	case errors.Is(err, service.ErrModuleDoorRequired):
+		writeError(w, http.StatusBadRequest, "module_door_required", err.Error())
+	case errors.Is(err, service.ErrModuleDoorNotAllowed):
+		writeError(w, http.StatusBadRequest, "module_door_not_allowed", err.Error())
+	case errors.Is(err, service.ErrModuleLocationRequired):
+		writeError(w, http.StatusBadRequest, "module_location_required", err.Error())
+	case errors.Is(err, service.ErrDoorNotFound):
+		writeError(w, http.StatusBadRequest, "door_not_found", "the specified door does not exist")
+	case errors.Is(err, service.ErrDoorRetired):
+		writeError(w, http.StatusConflict, "door_retired", err.Error())
+	case errors.Is(err, service.ErrModuleAlreadyCommissioned):
+		writeError(w, http.StatusConflict, "module_already_commissioned", err.Error())
+	case errors.Is(err, service.ErrModuleRevoked):
+		writeError(w, http.StatusConflict, "module_revoked", err.Error())
+	default:
+		s.logger.Printf("admin %s: %v", op, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to "+op)
+	}
+}
+
+// decodeStrict decodes a JSON body and rejects unknown fields, so a field the
+// server would ignore (such as an unenforced time_restriction) is an error,
+// not a silent no-op.
+func decodeStrict(w http.ResponseWriter, r *http.Request, dst any) bool {
 	r.Body = http.MaxBytesReader(w, r.Body, maxAdminBody)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_json", "invalid JSON body")
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(dst); err != nil {
+		writeError(w, http.StatusBadRequest, "bad_json", "invalid JSON body: "+err.Error())
+		return false
+	}
+	return true
+}
+
+func (s *Server) handleAdminCommissionModule(w http.ResponseWriter, r *http.Request) {
+	moduleID := r.PathValue("module_id")
+	var req types.CommissionModuleRequest
+	if !decodeStrict(w, r, &req) {
 		return
 	}
 
-	info, err := s.adminService.RegisterModule(r.Context(), req, actorOf(r))
+	info, err := s.adminService.CommissionModule(r.Context(), moduleID, req, actorOf(r))
 	if err != nil {
-		switch {
-		case errors.Is(err, service.ErrModuleIDRequired):
-			writeError(w, http.StatusBadRequest, "missing_module_id", err.Error())
-		case errors.Is(err, service.ErrModuleDoorRequired):
-			writeError(w, http.StatusBadRequest, "module_door_required", err.Error())
-		case errors.Is(err, service.ErrDoorNotFound):
-			writeError(w, http.StatusBadRequest, "door_not_found", "the specified door does not exist")
-		default:
-			s.logger.Printf("admin register module: %v", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "failed to register module")
-		}
+		s.writeModuleError(w, "commission module", err)
 		return
 	}
 
 	s.logger.Printf("admin: commissioned module %q", info.ModuleID)
-	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "module": info})
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module": info})
+}
+
+func (s *Server) handleAdminUpdateModuleDetails(w http.ResponseWriter, r *http.Request) {
+	moduleID := r.PathValue("module_id")
+	var req types.UpdateModuleDetailsRequest
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+
+	info, err := s.adminService.UpdateModuleDetails(r.Context(), moduleID, req, actorOf(r))
+	if err != nil {
+		s.writeModuleError(w, "update module details", err)
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module": info})
 }
 
 func (s *Server) handleAdminRevokeModule(w http.ResponseWriter, r *http.Request) {
 	moduleID := r.PathValue("module_id")
-	if moduleID == "" {
-		writeError(w, http.StatusBadRequest, "missing_module_id", "module_id path parameter is required")
-		return
-	}
-
 	if err := s.adminService.RevokeModule(r.Context(), moduleID, actorOf(r)); err != nil {
-		if errors.Is(err, service.ErrModuleNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "module not found")
-			return
-		}
-		s.logger.Printf("admin revoke module: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "failed to revoke module")
+		s.writeModuleError(w, "revoke module", err)
 		return
 	}
 
 	s.logger.Printf("admin: revoked module %q", moduleID)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module_id": moduleID, "status": "revoked"})
-}
-
-func (s *Server) handleAdminDeleteModule(w http.ResponseWriter, r *http.Request) {
-	moduleID := r.PathValue("module_id")
-	if moduleID == "" {
-		writeError(w, http.StatusBadRequest, "missing_module_id", "module_id path parameter is required")
-		return
-	}
-
-	if err := s.adminService.DeleteModule(r.Context(), moduleID, actorOf(r)); err != nil {
-		if errors.Is(err, service.ErrModuleNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "module not found")
-			return
-		}
-		s.logger.Printf("admin delete module: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "failed to delete module")
-		return
-	}
-
-	s.logger.Printf("admin: deleted module %q", moduleID)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module_id": moduleID, "deleted": true})
 }
 
 // ── Doors ───────────────────────────────────────────────────────────────────
@@ -143,12 +159,15 @@ func (s *Server) handleAdminRegisterDoor(w http.ResponseWriter, r *http.Request)
 
 	info, err := s.adminService.RegisterDoor(r.Context(), req, actorOf(r))
 	if err != nil {
-		if errors.Is(err, service.ErrDoorIDRequired) || errors.Is(err, service.ErrDoorNameRequired) {
+		switch {
+		case errors.Is(err, service.ErrDoorIDRequired), errors.Is(err, service.ErrDoorNameRequired):
 			writeError(w, http.StatusBadRequest, "validation_error", err.Error())
-			return
+		case errors.Is(err, service.ErrDoorIDTaken):
+			writeError(w, http.StatusConflict, "door_id_taken", err.Error())
+		default:
+			s.logger.Printf("admin register door: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to register door")
 		}
-		s.logger.Printf("admin register door: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "failed to register door")
 		return
 	}
 
@@ -156,25 +175,40 @@ func (s *Server) handleAdminRegisterDoor(w http.ResponseWriter, r *http.Request)
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "door": info})
 }
 
-func (s *Server) handleAdminDeleteDoor(w http.ResponseWriter, r *http.Request) {
-	doorID := r.PathValue("door_id")
-	if doorID == "" {
-		writeError(w, http.StatusBadRequest, "missing_door_id", "door_id path parameter is required")
-		return
-	}
-
-	if err := s.adminService.DeleteDoor(r.Context(), doorID, actorOf(r)); err != nil {
+func (s *Server) handleAdminGetDoor(w http.ResponseWriter, r *http.Request) {
+	info, err := s.adminService.GetDoor(r.Context(), r.PathValue("door_id"))
+	if err != nil {
 		if errors.Is(err, service.ErrDoorNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "door not found")
 			return
 		}
-		s.logger.Printf("admin delete door: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "failed to delete door")
+		s.logger.Printf("admin get door: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to get door")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "door": info})
+}
+
+func (s *Server) handleAdminRetireDoor(w http.ResponseWriter, r *http.Request) {
+	doorID := r.PathValue("door_id")
+	n, err := s.adminService.RetireDoor(r.Context(), doorID, actorOf(r))
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrDoorNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "door not found")
+		case errors.Is(err, service.ErrDoorRetired):
+			writeError(w, http.StatusConflict, "door_retired", err.Error())
+		case errors.Is(err, service.ErrDoorHasActiveModules):
+			writeError(w, http.StatusConflict, "door_has_active_modules", "revoke the door's active modules before retiring it")
+		default:
+			s.logger.Printf("admin retire door: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to retire door")
+		}
 		return
 	}
 
-	s.logger.Printf("admin: deleted door %q", doorID)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "door_id": doorID, "deleted": true})
+	s.logger.Printf("admin: retired door %q (%d grants revoked)", doorID, n)
+	writeJSON(w, http.StatusOK, types.RetireDoorResponse{OK: true, DoorID: doorID, RevokedGrants: n})
 }
 
 // ── System health ────────────────────────────────────────────────────────────

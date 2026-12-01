@@ -33,9 +33,9 @@ func (errMemberStore) GetMemberByCredential(context.Context, []byte) (*store.Mem
 	return nil, errBoom
 }
 
-type errAuthStore struct{ store.ModuleAuthorizationStore }
+type errAuthStore struct{ store.DoorAuthorizationStore }
 
-func (errAuthStore) GetAuthorization(context.Context, string, string) (*store.ModuleAuthorizationRecord, error) {
+func (errAuthStore) GetAuthorization(context.Context, string, string) (*store.DoorAuthorizationRecord, error) {
 	return nil, errBoom
 }
 
@@ -72,7 +72,7 @@ var branchSecret = []byte("branch-test-secret")
 // active, enabled member enrolled as 04:AA:BB:CC and authorized on door-1.
 type branchFixture struct {
 	ma     store.MemberAccessStore
-	mo     store.ModuleAuthorizationStore
+	mo     store.DoorAuthorizationStore
 	member string
 }
 
@@ -82,7 +82,7 @@ func newBranchFixture(t *testing.T) branchFixture {
 	conn, w := openSvcTestDB(t)
 	f := branchFixture{
 		ma:     sqlitestore.NewMemberAccessStore(conn, w),
-		mo:     sqlitestore.NewModuleAuthorizationStore(conn, w),
+		mo:     sqlitestore.NewDoorAuthorizationStore(conn, w),
 		member: "abababab-0000-4000-8000-000000000001",
 	}
 	seedModule(t, conn, "door-1")
@@ -92,13 +92,13 @@ func newBranchFixture(t *testing.T) branchFixture {
 	if err := f.ma.AttachCredential(ctx, f.member, service.HashCredentialID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret)); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := f.mo.GrantAuthorization(ctx, f.member, "door-1", "", nil, ""); err != nil {
+	if err := f.mo.GrantAuthorization(ctx, f.member, "door-1", "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	return f
 }
 
-func (f branchFixture) svc(devices store.DeviceStore, ma store.MemberAccessStore, mo store.ModuleAuthorizationStore, events store.AccessEventStore) *service.AccessService {
+func (f branchFixture) svc(devices store.DeviceStore, ma store.MemberAccessStore, mo store.DoorAuthorizationStore, events store.AccessEventStore) *service.AccessService {
 	if devices == nil {
 		devices = memory.NewDeviceStore([]string{"door-1"})
 	}
@@ -110,7 +110,7 @@ func (f branchFixture) svc(devices store.DeviceStore, ma store.MemberAccessStore
 	}
 	s := service.NewAccessService(service.NewDeviceRegistry(devices), service.AccessPolicy{}, events)
 	s.SetMemberAccessStore(ma)
-	s.SetModuleAuthStore(mo)
+	s.SetDoorAuthStore(mo)
 	s.SetCredentialHashSecret(branchSecret)
 	return s
 }
@@ -148,7 +148,7 @@ func TestDecide_StoreErrors_NeverGrant(t *testing.T) {
 		name        string
 		devices     store.DeviceStore
 		ma          store.MemberAccessStore
-		mo          store.ModuleAuthorizationStore
+		mo          store.DoorAuthorizationStore
 		wantEventRs string
 	}{
 		{"device registry error", errDeviceStore{}, nil, nil, "module_lookup_error"},

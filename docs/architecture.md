@@ -248,12 +248,12 @@ The server follows a conventional Go layered architecture: transport → service
         │ HeartbeatService    │    records telemetry, checks device registry
         │ AccessService       │    evaluates credential against policy, records audit event
         │ ProvisionService    │    provisioning-console captures → pending members
-        │ AdminService        │    CRUD for modules and doors
+        │ AdminService        │    module and door lifecycle (nothing is deleted)
         │ AuthService         │    session-based admin authentication
         │ AdminUserService    │    admin user accounts and role assignment
         │ RoleService         │    role and permission management
         │ MemberAccessService │    member lifecycle (provision, disable, archive)
-        │ ModuleAuthorizationService │ per-member per-module authorization grants
+        │ DoorAuthorizationService │ per-member per-door authorization grants
         │ DeviceRegistry      │    IsKnown() / NoteSeen() for module identity
         │ DeviceAuthMonitor   │    per-module count of failed request signatures
         │ HeartbeatPruner     │    background goroutine, retention-based cleanup
@@ -269,12 +269,12 @@ The server follows a conventional Go layered architecture: transport → service
         │ DeviceStore         │    IsKnown, MarkSeen
         │ AccessEventStore    │    RecordEvent (access decision audit)
         │ AuditStore          │    admin action audit log
-        │ ModuleAdminStore    │    CommissionModule, RevokeModule, door CRUD
+        │ ModuleAdminStore    │    CommissionModule, RevokeModule, door register/retire
         │ AdminUserStore      │    admin user account records
         │ SessionStore        │    active session persistence
         │ RoleStore           │    roles and permission sets
         │ MemberAccessStore   │    member lifecycle state and credential links
-        │ ModuleAuthorizationStore │ per-member per-module authorization records
+        │ DoorAuthorizationStore │ per-member per-door records, module → door
         └─────────┬───────────┘
                   │ sql.DB
                   ▼
@@ -301,17 +301,17 @@ Both transports convert protobuf/JSON requests into domain types (`types.Heartbe
 
 **HeartbeatService**: Validates the module ID, checks the device registry, upserts the heartbeat record, and returns a response indicating whether the module is known. Every heartbeat updates `last_seen_at` on the module record regardless of known status (so the server can track unknown devices trying to connect).
 
-**AccessService**: The access decision engine. Validates module ID and credential ID, checks module registration via `DeviceRegistry.IsKnown()`, then evaluates the credential against the active policy. The policy is: (1) the `AllowAll` flag (dev/testing bypass, forbidden in `prod`), otherwise (2) the member path: hash the raw UID with `HashCredentialID`, look up the member, require active, enabled and approved, then require a non-revoked, non-expired authorization for this module. There is no other path: `main.go` wires the member and authorization stores and `AccessService.Validate()` refuses to start without them, so a mis-wired server fails loudly instead of falling back to a weaker check. Every decision is recorded in the access event audit log (best-effort: a failed audit write never blocks a decision, and is reported on `GET /admin/v1/health`).
+**AccessService**: The access decision engine. Validates module ID and credential ID, checks module registration via `DeviceRegistry.IsKnown()`, then evaluates the credential against the active policy. The policy is: (1) the `AllowAll` flag (dev/testing bypass, forbidden in `prod`), otherwise (2) the member path: hash the raw UID with `HashCredentialID`, look up the member, require active, enabled and approved, resolve the module to its door (only an access control unit on a door in service qualifies), then require a non-revoked, non-expired authorization for that door. There is no other path: `main.go` wires the member and authorization stores and `AccessService.Validate()` refuses to start without them, so a mis-wired server fails loudly instead of falling back to a weaker check. Every decision is recorded in the access event audit log (best-effort: a failed audit write never blocks a decision, and is reported on `GET /admin/v1/health`).
 
 **ProvisionService**: Handles `ProvisionCredential` from provisioning consoles: checks the module is a commissioned provisioning console, hashes the raw UID with `HashCredentialID`, and creates a `pending_authorization` member for an admin to approve.
 
-**AdminService**: CRUD operations for modules (commission, revoke, delete) and doors (register, delete). Every change is written to the admin audit log. Credentials are not managed here: they belong to members (`MemberAccessService`).
+**AdminService**: Module and door lifecycle: commission a discovered module (its type and door are then fixed), edit its display name and location, revoke it (permanent); register and retire doors (permanent, IDs never reused). Nothing is deleted. Every change is written to the admin audit log. Credentials are not managed here: they belong to members (`MemberAccessService`).
 
 **AuthService / AdminUserService / RoleService**: Session-based admin authentication. `AuthService` handles login, logout, and session validation via a session cookie. `AdminUserService` manages admin user accounts and their role assignments. `RoleService` manages roles and the permission sets attached to them.
 
 **MemberAccessService**: Member lifecycle management. Handles creating members (optional expiry and inactivity limit; members have no role), attaching a credential (the raw UID is hashed with `HashCredentialID`; it is never stored), approving pending members, disabling, and archiving. Interacts with the `ExpiryWorker` for time-based expiry.
 
-**ModuleAuthorizationService**: Manages per-member per-module authorization grants. An authorization records which member is allowed on which module, who granted it, an optional expiry, and an optional time-restriction policy. Revocation records `revoked_at` and the revoking admin's UUID.
+**DoorAuthorizationService**: Manages per-member per-door authorization grants. An authorization records which member may open which physical door, who granted it, and an optional expiry. Revocation records `revoked_at` and the revoking admin's UUID. Because grants name doors, replacing the module on a door changes nobody's access.
 
 **DeviceRegistry**: Thin wrapper around `DeviceStore` that defines the "known" predicate: a module is known if it is commissioned, enabled, and not revoked. Unknown modules still get their heartbeats and access attempts recorded (for observability), but access is always denied.
 
@@ -365,28 +365,34 @@ The server also serves the same protobuf messages over **HTTP/1.1** (`Content-Ty
 ```
 ┌──────────┐      ┌──────────────┐      ┌───────────────────┐
 │  doors   │1────*│   modules    │1────*│ module_heartbeats │
-└──────────┘      └──────┬───────┘      └───────────────────┘
-                         │1
-                         │*
-┌───────────────┐  ┌─────┴─────────────────┐  ┌────────────────┐
-│ member_access │1*│ module_authorizations │  │ access_events  │
-│ (members +    │──│ member × module grant │  │ every decision │
-│  credential   │  └───────────────────────┘  │ (cred hash,    │
-│  hash)        │                             │  reason, time) │
-└───────────────┘                             └────────────────┘
+└────┬─────┘      └──────┬───────┘      └───────────────────┘
+     │1                  │1
+     │*                  │*
+┌────┴────────────────┐ ┌┴───────────────┐
+│ door_authorizations │ │ access_events  │
+│ member × door grant │ │ every decision │
+└────┬────────────────┘ │ (cred hash,    │
+     │*                 │  reason, time) │
+     │1                 └────────────────┘
+┌────┴──────────┐
+│ member_access │
+│ (members +    │
+│  credential   │
+│  hash)        │
+└───────────────┘
 
 Admin console side:  admin_users ─ roles ─ role_permissions,  sessions,  audit_log
 ```
 
-**doors**: Physical door locations. A door can have zero or more modules installed.
+**doors**: Physical door locations, the thing members are granted. A door can have zero or more modules installed. Doors are retired, never deleted, and their IDs are never reused.
 
-**modules**: Registered access module devices, each optionally assigned to a door, with a `module_type` (`access_control_unit` or `provisioning_enrollment_unit`). A module's lifecycle is: auto-created (unknown, `enabled=0`) → commissioned (via admin API, `enabled=1`, `commissioned_at_ms` set) → optionally revoked (`revoked_at_ms` set). A module is "known" only when commissioned, enabled, and not revoked.
+**modules**: Access module devices, with a `module_type` (`access_control_unit` or `provisioning_enrollment_unit`). An access control unit opens exactly one door; a provisioning console has no door and carries a human-readable `location`. A module's lifecycle is: auto-created on first contact (discovered, `enabled=0`) → commissioned once (via the admin API or UI, `enabled=1`, `commissioned_at_ms` set, type and door fixed) → optionally revoked (`revoked_at_ms` set, permanent). A module is "known" only when commissioned, enabled, and not revoked. Rows are never deleted, so a module ID is never reused; SQLite triggers (migration `0030`) enforce this as well.
 
 **module_heartbeats**: Telemetry log. Each row records one heartbeat with the module's reported health data (including door state, reader and strike health, dropped events). Subject to retention-based pruning.
 
 **member_access**: Members (people) and their credential. The credential is stored only as a keyed HMAC-SHA256 hash (32 bytes) of the raw UID bytes; the raw UID is never persisted. A member has a lifecycle status, an enabled flag, a provisioning status (`pending_authorization` until approved), optional expiry and inactivity limit, and no role.
 
-**module_authorizations**: Which member may use which module, who granted it, optional expiry and time restriction, and revocation.
+**door_authorizations**: Which member may open which door, who granted it, optional expiry, and revocation.
 
 **access_events**: Every access decision, granted or denied, with the module ID, credential hash, decision reason, and timestamps. Writes are best-effort (a failed write never blocks a decision) and the table is not tamper-evident; see the [gap analysis](iec62443_gap_analysis.md) roadmap item R1.3.
 
@@ -454,7 +460,7 @@ The HMAC pre-shared key, WiFi credentials, module ID and server address are stor
 | Keyed HMAC-SHA256 credential hashing | Protects credential UIDs at rest with a server-side secret. Unlike bare SHA-256, keyed hashing prevents offline rainbow-table attacks on a stolen database. Secret set via `PORTUNUS_CREDENTIAL_HASH_SECRET`; required in prod. |
 | One hashing scheme, done on the server | The provisioning console sends the raw UID bytes over TLS and the server hashes them with `HashCredentialID`, the same function the door lookup uses. An earlier on-device SHA-256 step was removed (P0-1) because it made enrolled cards fail to match at the door. |
 | Two firmware variants, shared layers | ACCESS_POINT and PROVISIONING_CONSOLE select different FSMs at compile time via Kconfig but share all drivers, interfaces, and services. Adding a new variant only requires a new core FSM — no changes to hardware or transport layers. |
-| Member + module authorization model | Access decisions use a two-table check: member status (active, enabled) and a per-module authorization record. This allows fine-grained access control (member X can use door A but not door B) without duplicating credential registrations. |
+| Member + door authorization model | Access decisions check member status (active, enabled, approved) and a per-door authorization record. Grants name the physical door, not the module on it, so hardware can be replaced (revoke the old module, commission the new one) without touching anyone's access, and a module can never be moved to carry its grants to another door. |
 | Session-based admin authentication | Admin API and UI use a session cookie obtained via `POST /admin/v1/login`. The single-key Bearer token model did not support per-user identity, audit attribution (who archived this member), or role-based permission enforcement. |
 | Forward-only migrations | No down migrations; schema changes apply at startup. Some migrations drop or rebuild tables, so take a database backup before upgrading the server. |
 | Server-side access decisions | The ESP32 never decides access locally — it always asks the server. This centralizes policy, simplifies the firmware, and ensures the audit trail is complete. Offline behavior is a planned future enhancement. |

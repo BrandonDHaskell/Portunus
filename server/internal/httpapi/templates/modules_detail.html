@@ -47,10 +47,19 @@
         {{end}}
       </div>
     </div>
+    {{if eq .ModuleType "provisioning_enrollment_unit"}}
+    <div class="form-group">
+      <label>Location</label>
+      <input type="text" value="{{if .Location}}{{.Location}}{{else}}—{{end}}" readonly>
+    </div>
+    {{else}}
     <div class="form-group">
       <label>Door</label>
-      <input type="text" class="font-mono" value="{{if .DoorID}}{{.DoorID}}{{else}}— not assigned —{{end}}" readonly>
+      <div style="margin-top:.25rem">
+        {{if .DoorID}}<a class="font-mono" href="/admin/ui/doors/{{.DoorID}}">{{if $.Door}}{{$.Door.Name}} ({{.DoorID}}){{else}}{{.DoorID}}{{end}}</a>{{else}}<em class="text-muted">— not commissioned —</em>{{end}}
+      </div>
     </div>
+    {{end}}
     <div class="form-group">
       <label>Module Type</label>
       <input type="text" value="{{if eq .ModuleType "provisioning_enrollment_unit"}}Provisioning &amp; Enrollment Unit (PEU){{else}}Access Control Unit (ACU){{end}}" readonly>
@@ -93,133 +102,77 @@
   </div>
 </div>
 
-<!-- ── Actions ───────────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem">
-  <h2 style="margin-top:0">Actions</h2>
-  <div style="display:flex;flex-wrap:wrap;gap:.75rem;align-items:flex-start">
-
-    <!-- Assign to door / set module type -->
-    {{if $.Doors}}
-    <form method="POST" action="/admin/ui/modules" style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
-      <input type="hidden" name="module_id" value="{{.ModuleID}}">
-      <input type="hidden" name="display_name" value="{{.DisplayName}}">
-      <div class="form-group" style="margin:0">
-        <label for="door_id">Assign to Door</label>
-        <select id="door_id" name="door_id">
-          <option value="">— Unassigned —</option>
-          {{range $.Doors}}
-          <option value="{{.DoorID}}" {{if eq .DoorID $.Module.DoorID}}selected{{end}}>
-            {{.Name}} ({{.DoorID}})
-          </option>
-          {{end}}
-        </select>
-      </div>
-      <div class="form-group" style="margin:0">
-        <label for="module_type_detail">Module Type</label>
-        <select id="module_type_detail" name="module_type">
-          <option value="access_control_unit" {{if ne $.Module.ModuleType "provisioning_enrollment_unit"}}selected{{end}}>ACU — door reader</option>
-          <option value="provisioning_enrollment_unit" {{if eq $.Module.ModuleType "provisioning_enrollment_unit"}}selected{{end}}>PEU — enrollment console</option>
-        </select>
-      </div>
-      <button class="btn btn-secondary" type="submit">Save</button>
-    </form>
-    {{end}}
-
-    <!-- Revoke -->
-    {{if not (eq (print .Status) "revoked")}}
-    <form method="POST" action="/admin/ui/modules/{{.ModuleID}}/revoke">
-      <button class="btn btn-danger" type="submit"
-        onclick="return confirm('Revoke this module? It will no longer be trusted for access decisions.')">Revoke</button>
-    </form>
-    {{end}}
-
-    <!-- Delete -->
-    <form method="POST" action="/admin/ui/modules/{{.ModuleID}}/delete">
-      <button class="btn btn-danger" type="submit"
-        onclick="return confirm('Delete this module permanently? All associated access events will be orphaned.')">Delete</button>
-    </form>
-  </div>
+{{if eq (print .Status) "discovered"}}
+<!-- ── Commission ─────────────────────────────────────────────────────────── -->
+<div class="card" style="margin-bottom:1.5rem" id="commission">
+  <h2 style="margin-top:0">Commission</h2>
+  <p class="text-muted">
+    The type and door chosen here are permanent. An access control unit opens exactly one door;
+    a provisioning console has no door, only a location. To move hardware later, revoke this
+    module and commission its replacement.
+  </p>
+  <form method="POST" action="/admin/ui/modules/{{.ModuleID}}/commission"
+        style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+    <div class="form-group" style="margin:0">
+      <label for="module_type">Module Type</label>
+      <select id="module_type" name="module_type">
+        <option value="access_control_unit">ACU — door reader</option>
+        <option value="provisioning_enrollment_unit">PEU — enrollment console</option>
+      </select>
+    </div>
+    <div class="form-group" style="margin:0">
+      <label for="door_id">Door (ACU)</label>
+      <select id="door_id" name="door_id">
+        <option value="">— None (PEU) —</option>
+        {{range $.Doors}}
+        <option value="{{.DoorID}}">{{.Name}} ({{.DoorID}})</option>
+        {{end}}
+      </select>
+    </div>
+    <div class="form-group" style="margin:0">
+      <label for="location">Location (PEU)</label>
+      <input id="location" name="location" type="text" placeholder="e.g. Front desk, building A">
+    </div>
+    <div class="form-group" style="margin:0">
+      <label for="display_name">Display Name</label>
+      <input id="display_name" name="display_name" type="text" value="{{.DisplayName}}">
+    </div>
+    <button class="btn btn-primary" type="submit"
+      onclick="return confirm('Commission this module? Its type and door cannot be changed afterwards.')">Commission</button>
+  </form>
 </div>
+{{end}}
+
+{{if not (eq (print .Status) "revoked")}}
+<!-- ── Details ───────────────────────────────────────────────────────────── -->
+<div class="card" style="margin-bottom:1.5rem" id="details">
+  <h2 style="margin-top:0">Name and Location</h2>
+  <form method="POST" action="/admin/ui/modules/{{.ModuleID}}/details"
+        style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
+    <div class="form-group" style="margin:0">
+      <label for="details_display_name">Display Name</label>
+      <input id="details_display_name" name="display_name" type="text" value="{{.DisplayName}}">
+    </div>
+    <div class="form-group" style="margin:0">
+      <label for="details_location">Location</label>
+      <input id="details_location" name="location" type="text" value="{{.Location}}">
+    </div>
+    <button class="btn btn-secondary" type="submit">Save</button>
+  </form>
+</div>
+
+<!-- ── Revoke ────────────────────────────────────────────────────────────── -->
+<div class="card" style="margin-bottom:1.5rem">
+  <h2 style="margin-top:0">Revoke</h2>
+  <p class="text-muted">
+    Revoking is permanent: this module is never trusted again and its ID cannot be reused.
+    Door access belongs to members and doors, so revoking a module changes nobody's access.
+  </p>
+  <form method="POST" action="/admin/ui/modules/{{.ModuleID}}/revoke">
+    <button class="btn btn-danger" type="submit"
+      onclick="return confirm('Revoke this module permanently? This cannot be undone.')">Revoke permanently</button>
+  </form>
+</div>
+{{end}}
 {{end}}{{/* end with .Module */}}
-
-<!-- ── Authorizations ────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem">
-  <h2 style="margin-top:0">Member Authorizations</h2>
-
-  {{if .Authorizations}}
-  <table style="margin-bottom:1rem">
-    <thead>
-      <tr>
-        <th>Member UUID</th>
-        <th>Granted</th>
-        <th>Granted By</th>
-        <th>Expires</th>
-        <th>Status</th>
-        <th>Actions</th>
-      </tr>
-    </thead>
-    <tbody>
-    {{range .Authorizations}}
-      <tr>
-        <td class="font-mono" style="font-size:.8rem">{{.MemberUUID}}</td>
-        <td class="text-muted" style="font-size:.85rem">{{.GrantedAt}}</td>
-        <td class="font-mono text-muted" style="font-size:.8rem">
-          {{if .GrantedByUUID}}{{.GrantedByUUID}}{{else}}<em>system</em>{{end}}
-        </td>
-        <td class="text-muted" style="font-size:.85rem">
-          {{if .ExpiresAt}}{{.ExpiresAt}}{{else}}—{{end}}
-        </td>
-        <td>
-          {{if .RevokedAt}}
-            <span class="badge badge-red">Revoked</span>
-          {{else}}
-            <span class="badge badge-green">Active</span>
-          {{end}}
-        </td>
-        <td>
-          {{if not .RevokedAt}}
-          {{if $.Module}}
-          <form method="POST" action="/admin/ui/modules/{{$.Module.ModuleID}}/authorizations/{{.MemberUUID}}/revoke">
-            <button class="btn btn-danger btn-sm" type="submit"
-              onclick="return confirm('Revoke access for this member?')">Revoke</button>
-          </form>
-          {{end}}
-          {{end}}
-        </td>
-      </tr>
-    {{end}}
-    </tbody>
-  </table>
-  {{else}}
-  <p class="text-muted">No member authorizations yet.</p>
-  {{end}}
-
-  <!-- Grant authorization form -->
-  {{if and .Members .Module}}
-  {{if not (eq (print .Module.Status) "revoked")}}
-  <details style="margin-top:1rem">
-    <summary class="btn btn-secondary" style="display:inline-block;cursor:pointer">+ Grant Authorization</summary>
-    <form method="POST" action="/admin/ui/modules/{{.Module.ModuleID}}/authorizations"
-          style="margin-top:1rem;display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
-      <div class="form-group" style="margin:0">
-        <label for="member_uuid">Member</label>
-        <select id="member_uuid" name="member_uuid" required>
-          <option value="">— Select member —</option>
-          {{range .Members}}
-          {{if and (eq .Status "active") (eq .ProvisioningStatus "active")}}
-          <option value="{{.UUID}}">{{.UUID}}</option>
-          {{end}}
-          {{end}}
-        </select>
-      </div>
-      <div class="form-group" style="margin:0">
-        <label for="auth_expires_at">Expires (optional)</label>
-        <input id="auth_expires_at" name="expires_at" type="date">
-      </div>
-      <button class="btn btn-primary" type="submit">Grant</button>
-    </form>
-  </details>
-  {{end}}
-  {{end}}
-</div>
 {{end}}

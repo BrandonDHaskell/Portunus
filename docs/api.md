@@ -129,14 +129,15 @@ Credential tap event: the module sends the credential UID and receives a grant/d
 
 1. If the module is not commissioned/enabled → deny with `unknown_module`.
 2. If `PORTUNUS_ALLOW_ALL=true` → grant with `allow_all`.
-3. Member access + module authorization path (production, when member stores are configured):
+3. Member access + door authorization path (production, when member stores are configured):
    - Parse the colon-separated UID; if malformed → deny with `invalid_credential_format`.
+   - Find the door the module opens. A provisioning console → deny with `module_not_access_point`; an access control unit with no door → `module_unassigned`; a retired door → `door_retired`.
    - Hash the raw UID bytes (`HashCredentialID`), look up the member in `member_access`.
    - If not found → deny with `credential_not_found`.
    - If member status is not `active` → deny with `member_<status>` (`member_suspended`, `member_expired`, `member_archived`).
    - If member `enabled=false` → deny with `member_disabled`.
    - If the member is still awaiting approval → deny with `member_pending` (`member_not_provisioned` for any other non-active provisioning state).
-   - Look up the authorization for this member and module.
+   - Look up the authorization for this member and the module's door.
    - If none found → deny with `credential_not_authorized`.
    - If authorization is revoked → deny with `authorization_revoked`.
    - If authorization is expired → deny with `authorization_expired`.
@@ -251,47 +252,11 @@ Change the authenticated user's password. Requires a valid session; no additiona
 
 ### Modules
 
-#### POST /admin/v1/modules
-
-Commission (register) an access module. If the module row already exists from a prior heartbeat, it is promoted to commissioned status.
-
-**Request:**
-
-```json
-{
-  "module_id": "door-001",
-  "door_id": "door_main",
-  "display_name": "Main entrance",
-  "module_type": "access_control_unit"
-}
-```
-
-`door_id` is required for every module, including provisioning consoles, and the door must already exist. `module_type` is `access_control_unit` (the default, a door) or `provisioning_enrollment_unit` (a provisioning console; `ProvisionCredential` accepts only those).
-
-**Response (201):**
-
-```json
-{
-  "ok": true,
-  "module": {
-    "module_id": "door-001",
-    "door_id": "door_main",
-    "display_name": "Main entrance",
-    "module_type": "access_control_unit",
-    "status": "active",
-    "enabled": true,
-    "commissioned": true,
-    "commissioned_at": "2026-03-23T12:00:00Z",
-    "created_at": "2026-03-23T12:00:00Z"
-  }
-}
-```
-
-**Response (400):** `bad_json`, `missing_module_id`, `module_door_required` or `door_not_found`.
+A module appears the first time it reports in (heartbeat or request), under the ID its hardware gives it, with `status: "discovered"`. It is then commissioned once, with a type and (for an access control unit) a door. **The type and door are fixed from then on**: access is granted to doors, so moving a module between doors would silently move who can open them. To replace hardware, revoke the old module and commission the new one; the door's grants are untouched. Modules are never deleted, and **a revoke is permanent**: a revoked module ID is never trusted or commissioned again.
 
 #### GET /admin/v1/modules
 
-List all modules.
+List all modules, revoked ones included.
 
 **Response (200):**
 
@@ -318,19 +283,51 @@ List all modules.
 }
 ```
 
-`status` is `discovered` (seen in a heartbeat or request but never commissioned), `active` or `revoked`; revoked modules also carry `revoked_at`.
+`status` is `discovered` (seen in a heartbeat or request but never commissioned), `active` or `revoked`; revoked modules also carry `revoked_at`. A provisioning console has no `door_id` and carries a `location` instead.
 
 #### GET /admin/v1/modules/{module_id}
 
 Get details for a single module.
 
-**Response (200):** Same shape as one entry in the list above.
+**Response (200):** `{"ok": true, "module": {...}}`, the module in the same shape as one entry in the list above.
 
 **Response (404):** Module not found.
 
+#### POST /admin/v1/modules/{module_id}/commission
+
+Commission a discovered module. Requires `module.register`.
+
+**Request:**
+
+```json
+{
+  "module_type": "access_control_unit",
+  "door_id": "door_main",
+  "display_name": "Main entrance"
+}
+```
+
+`module_type` is `access_control_unit` (the default, a door reader) or `provisioning_enrollment_unit` (a provisioning console; `ProvisionCredential` accepts only those). An access control unit needs `door_id`, a door in service. A provisioning console has no door and needs `location` instead (for example `"Front desk, building A"`). Unknown fields are rejected.
+
+**Response (200):** `{"ok": true, "module": {...}}`.
+
+**Response (400):** `bad_json`, `invalid_module_type`, `module_door_required`, `module_door_not_allowed`, `module_location_required` or `door_not_found`. **Response (404):** module not found (it has never reported in). **Response (409):** `module_already_commissioned`, `module_revoked` or `door_retired`.
+
+#### POST /admin/v1/modules/{module_id}/details
+
+Change a module's human-facing `display_name` and `location`. Requires `module.edit`. The door and type cannot be changed. The audit entry records the previous values.
+
+**Request:**
+
+```json
+{ "display_name": "Front entrance", "location": "" }
+```
+
+**Response (200):** `{"ok": true, "module": {...}}`. **Response (400):** `bad_json` or `module_location_required` (a commissioned provisioning console must keep a location). **Response (404):** module not found. **Response (409):** `module_revoked`.
+
 #### POST /admin/v1/modules/{module_id}/revoke
 
-Revoke a module (sets `enabled=0`, records `revoked_at`). The module will receive `known=false` on subsequent heartbeats and access requests.
+Permanently revoke a module (sets `enabled=0`, records `revoked_at`). The module receives `known=false` on subsequent heartbeats and access requests, forever. Member grants are on doors, so revoking a module changes nobody's access.
 
 **Response (200):**
 
@@ -338,27 +335,17 @@ Revoke a module (sets `enabled=0`, records `revoked_at`). The module will receiv
 { "ok": true, "module_id": "door-001", "status": "revoked" }
 ```
 
-**Response (404):** module not found.
-
-#### DELETE /admin/v1/modules/{module_id}
-
-Permanently delete a module and its associated heartbeat/access records (via CASCADE).
-
-**Response (200):**
-
-```json
-{ "ok": true, "module_id": "door-001", "deleted": true }
-```
-
-**Response (404):** module not found.
+**Response (404):** module not found. **Response (409):** `module_revoked` (already revoked).
 
 ---
 
 ### Doors
 
+Doors are where access is granted. A door is never deleted: it is **retired**, permanently, and its ID is never reused.
+
 #### POST /admin/v1/doors
 
-Register a door. Upserts if the `door_id` already exists.
+Register a door.
 
 **Request:**
 
@@ -379,24 +366,39 @@ Register a door. Upserts if the `door_id` already exists.
     "door_id": "door_main",
     "name": "Main Entrance",
     "location": "Building A, Floor 1",
+    "retired": false,
     "created_at": "2026-03-23T12:00:00Z"
   }
 }
 ```
 
+**Response (400):** `bad_json` or `validation_error`. **Response (409):** `door_id_taken` (the ID was used before, including by a retired door).
+
 #### GET /admin/v1/doors
 
-List all doors.
+List all doors, retired ones included (`retired: true`, with `retired_at`).
 
-#### DELETE /admin/v1/doors/{door_id}
+#### GET /admin/v1/doors/{door_id}
 
-Delete a door. Modules referencing this door will have their `door_id` set to NULL (via `ON DELETE SET NULL`).
+Get one door: `{"ok": true, "door": {...}}`. **Response (404):** door not found.
+
+#### POST /admin/v1/doors/{door_id}/retire
+
+Permanently retire a door. Requires `door.retire`. Every active grant on the door is revoked in the same transaction and kept as history.
+
+**Response (200):**
+
+```json
+{ "ok": true, "door_id": "door_main", "revoked_grants": 3 }
+```
+
+**Response (404):** door not found. **Response (409):** `door_has_active_modules` (revoke the door's modules first) or `door_retired`.
 
 ---
 
 ### Members
 
-Members represent physical people enrolled in the access system. A member has a lifecycle status, optionally a credential (RFID UID hash), and per-module authorizations; members have no role (roles apply only to admin console accounts).
+Members represent physical people enrolled in the access system. A member has a lifecycle status, optionally a credential (RFID UID hash), and per-door authorizations; members have no role (roles apply only to admin console accounts).
 
 Member records are created in two ways:
 - **Admin-provisioned:** `POST /admin/v1/members` creates the member directly.
@@ -508,7 +510,7 @@ Attach a credential to a member by supplying the raw RFID UID. The server hashes
 
 #### POST /admin/v1/members/{member_uuid}/approve
 
-Approve a pending member (created by the admin API or captured by a provisioning console). Approval applies the expiry and inactivity policy and sets `activated_at`; only then can the member be granted module authorizations and open doors.
+Approve a pending member (created by the admin API or captured by a provisioning console). Approval applies the expiry and inactivity policy and sets `activated_at`; only then can the member be granted door access and open doors.
 
 **Request:**
 
@@ -548,13 +550,13 @@ Archive a member. Sets `status` to `archived` and records `archived_at` and `arc
 
 ---
 
-### Module Authorizations
+### Door Authorizations
 
-A module authorization grants a specific member access to a specific module. A member may be authorized on multiple modules. Authorizations can optionally include an expiry time and a time-restriction policy.
+A door authorization grants a specific member access to a specific physical door, through every access control unit on that door. A member may be authorized on many doors. Authorizations can optionally include an expiry time.
 
-#### GET /admin/v1/modules/{module_id}/authorizations
+#### GET /admin/v1/doors/{door_id}/authorizations
 
-List all authorizations for a module (active and revoked). Optional fields (`expires_at`, `revoked_at`, `revoked_by_uuid`, `time_restriction`) are omitted when unset.
+List all authorizations for a door (active and revoked). Optional fields (`expires_at`, `revoked_at`, `revoked_by_uuid`) are omitted when unset.
 
 **Response (200):**
 
@@ -565,7 +567,7 @@ List all authorizations for a module (active and revoked). Optional fields (`exp
     {
       "authorization_id": 42,
       "member_uuid": "550e8400-...",
-      "module_id": "door-001",
+      "door_id": "door_main",
       "granted_at": "2026-03-01T00:00:00Z",
       "granted_by_uuid": "admin-uuid",
       "expires_at": "2027-01-01T00:00:00Z",
@@ -576,47 +578,46 @@ List all authorizations for a module (active and revoked). Optional fields (`exp
 }
 ```
 
-#### POST /admin/v1/modules/{module_id}/authorizations
+#### POST /admin/v1/doors/{door_id}/authorizations
 
-Grant a member access to a module.
+Grant a member access to a door.
 
 **Request:**
 
 ```json
 {
   "member_uuid": "550e8400-...",
-  "expires_at": "2027-01-01T00:00:00Z",
-  "time_restriction": null
+  "expires_at": "2027-01-01T00:00:00Z"
 }
 ```
 
-`expires_at` and `time_restriction` are optional. `granted_by_uuid` is filled automatically from the session. The member must be approved first. An admin holding only `module_auth.grant_held` (the `operator` role) can grant only modules its own linked member currently holds (see [Security: grant-scoping model](security.md#grant-scoping-model)).
+`expires_at` is optional. Unknown fields are rejected: time-of-day restrictions are not supported, so a request carrying `time_restriction` fails with `bad_json` instead of granting at all hours. `granted_by_uuid` is filled automatically from the session. The member must be approved first. An admin holding only `door_auth.grant_held` (the `operator` role) can grant only doors its own linked member currently holds (see [Security: grant-scoping model](security.md#grant-scoping-model)).
 
 **Response (201):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-...", "module_id": "door-001" }
+{ "ok": true, "member_uuid": "550e8400-...", "door_id": "door_main" }
 ```
 
-**Response (400):** `bad_json`, `missing_member_uuid` or `invalid_expires_at`. **Response (403):** `grant_out_of_scope`. **Response (404):** member or module not found. **Response (409):** `authorization_exists` (an active authorization already exists) or `member_not_approved`.
+**Response (400):** `bad_json`, `missing_member_uuid` or `invalid_expires_at`. **Response (403):** `grant_out_of_scope`. **Response (404):** `not_found` (member) or `door_not_found`. **Response (409):** `authorization_exists` (an active authorization already exists), `member_not_approved` or `door_retired`.
 
-#### DELETE /admin/v1/modules/{module_id}/authorizations/{member_uuid}
+#### DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}
 
-Revoke a member's access to a module. Records `revoked_at` and `revoked_by_uuid` from the session.
+Revoke a member's access to a door. Records `revoked_at` and `revoked_by_uuid` from the session.
 
 **Response (200):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-...", "module_id": "door-001", "status": "revoked" }
+{ "ok": true, "member_uuid": "550e8400-...", "door_id": "door_main", "status": "revoked" }
 ```
 
-**Response (403):** `grant_out_of_scope` (scoped revoke, as for grants). **Response (404):** No active authorization found for this member and module.
+**Response (403):** `grant_out_of_scope` (scoped revoke, as for grants). **Response (404):** No active authorization found for this member and door.
 
 #### GET /admin/v1/members/{member_uuid}/authorizations
 
-List all module authorizations for a member.
+List all door authorizations for a member.
 
-**Response (200):** Same shape as `GET /admin/v1/modules/{module_id}/authorizations`.
+**Response (200):** Same shape as `GET /admin/v1/doors/{door_id}/authorizations`.
 
 ---
 
@@ -642,7 +643,7 @@ Requires a session. Reports whether access-event audit writes are failing and wh
 
 ### Admin User Badge Link
 
-An admin user may be linked to a member identity via `member_uuid` in `admin_users`. This link is used to resolve grant scope for `module_auth.grant_held`; it does not involve RFID badge registration on the admin account itself.
+An admin user may be linked to a member identity via `member_uuid` in `admin_users`. This link is used to resolve grant scope for `door_auth.grant_held`; it does not involve RFID badge registration on the admin account itself.
 
 ---
 
@@ -679,7 +680,7 @@ the `ALLOW_*` switches accept only `true`, `false`, `1` or `0` (case-insensitive
 PORTUNUS_ENV=local PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true go run ./cmd/portunus-server
 ```
 
-The server seeds a default `door-001` module and `door_main` door, and creates an `admin` account with a random password written to `initial-admin-password.txt` next to the database (`./data/` by default). The password must be changed before any other admin call works.
+The server seeds a default `door_main` door with a `door-001` module on it, and creates an `admin` account with a random password written to `initial-admin-password.txt` next to the database (`./data/` by default). The password must be changed before any other admin call works.
 
 ```bash
 # Log in, change the bootstrap password, log in again
@@ -693,14 +694,14 @@ curl -s -c cookies.txt -X POST http://localhost:8080/admin/v1/login \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "<new>"}' | jq .
 
-# Enroll a card: create a member, attach the UID, approve, grant door-001
+# Enroll a card: create a member, attach the UID, approve, grant door_main
 UUID=$(curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members \
   -H "Content-Type: application/json" -d '{}' | jq -r .member.uuid)
 curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members/$UUID/credential \
   -H "Content-Type: application/json" -d '{"credential_id": "04:A3:2B:1C"}' | jq .
 curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members/$UUID/approve \
   -H "Content-Type: application/json" -d '{"inactivity_limit_days": 90}' | jq .
-curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/modules/door-001/authorizations \
+curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/doors/door_main/authorizations \
   -H "Content-Type: application/json" -d "{\"member_uuid\": \"$UUID\"}" | jq .
 
 # Simulate the door's access request (no HMAC in local mode): granted, credential_allowed

@@ -36,18 +36,15 @@ VALUES ('door_main', 'Main Door', 'Dev', ?, ?);`, now, now); err != nil {
 			continue
 		}
 
+		// Insert only: an existing row keeps its door and revocation, since
+		// both are permanent (migration 0030 triggers abort any change).
 		if _, err := db.ExecContext(ctx, `
 INSERT INTO modules(
   module_id, door_id, display_name,
   enabled, commissioned_at_ms,
   created_at_ms, updated_at_ms
 ) VALUES (?, 'door_main', ?, 1, ?, ?, ?)
-ON CONFLICT(module_id) DO UPDATE SET
-  door_id = excluded.door_id,
-  display_name = excluded.display_name,
-  enabled = 1,
-  commissioned_at_ms = COALESCE(modules.commissioned_at_ms, excluded.commissioned_at_ms),
-  updated_at_ms = excluded.updated_at_ms;
+ON CONFLICT(module_id) DO NOTHING;
 `, mid, mid, now, now, now); err != nil {
 			return fmt.Errorf("seed module %s: %w", mid, err)
 		}
