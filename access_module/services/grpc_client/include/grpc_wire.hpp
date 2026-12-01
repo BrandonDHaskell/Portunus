@@ -67,6 +67,22 @@ int grpc_parse_status(const uint8_t *value, size_t len);
  */
 size_t grpc_decode_message(const uint8_t *value, size_t len, char *out, size_t out_cap);
 
+/** Room for any NVS server_host (255 chars), IPv6 brackets, ":65535" and NUL. */
+static constexpr size_t GRPC_AUTHORITY_MAX = 255 + 2 + 6 + 1;
+
+/**
+ * @brief Format the HTTP/2 :authority value ("host:port") for a server.
+ *
+ * gRPC servers reject a request with no :authority (grpc-go since v1.80
+ * answers status 13 "no host or :authority header present"). An IPv6
+ * literal (any host containing ':') is bracketed, "[fe80::1]:50051", unless
+ * it already starts with '['.
+ *
+ * @return false, leaving @p out empty when @p out_cap > 0, if @p host is
+ *         null or empty or the result does not fit.
+ */
+bool grpc_format_authority(const char *host, uint16_t port, char *out, size_t out_cap);
+
 /**
  * @brief Advance the reconnect backoff after one failed connect.
  *

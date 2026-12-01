@@ -1,5 +1,6 @@
 #include "grpc_wire.hpp"
 
+#include <stdio.h>
 #include <string.h>
 
 bool grpc_frame_encode(const uint8_t *proto_buf, size_t proto_len,
@@ -96,6 +97,25 @@ size_t grpc_decode_message(const uint8_t *value, size_t len, char *out, size_t o
     }
     out[n] = '\0';
     return n;
+}
+
+bool grpc_format_authority(const char *host, uint16_t port, char *out, size_t out_cap)
+{
+    if (out == nullptr || out_cap == 0) {
+        return false;
+    }
+    out[0] = '\0';
+    if (host == nullptr || host[0] == '\0') {
+        return false;
+    }
+    const bool bracket = host[0] != '[' && strchr(host, ':') != nullptr;
+    const int n = snprintf(out, out_cap, bracket ? "[%s]:%u" : "%s:%u", host,
+                           static_cast<unsigned>(port));
+    if (n < 0 || static_cast<size_t>(n) >= out_cap) {
+        out[0] = '\0';
+        return false;
+    }
+    return true;
 }
 
 uint32_t grpc_backoff_on_failure(uint32_t *state_ms, uint32_t min_ms, uint32_t max_ms)
