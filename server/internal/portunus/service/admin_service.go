@@ -7,6 +7,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"regexp"
 	"strings"
 	"time"
 
@@ -47,6 +48,7 @@ var (
 	ErrModuleNotFound         = errors.New("module not found")
 	ErrDoorNotFound           = errors.New("door not found")
 	ErrInvalidModuleType      = errors.New("module_type must be 'access_control_unit' or 'provisioning_enrollment_unit'")
+	ErrModuleIDFormat         = errors.New("module_id must be pm- followed by the chip's 12 lowercase hex MAC digits")
 
 	// Lifecycle errors come from the store; re-exported so handlers can map
 	// them without importing the store package.
@@ -56,6 +58,10 @@ var (
 	ErrDoorRetired               = store.ErrDoorRetired
 	ErrDoorHasActiveModules      = store.ErrDoorHasActiveModules
 )
+
+// moduleIDPattern is the module ID the firmware derives from the chip's
+// factory base MAC (components/portunus_nvs/include/module_id.hpp).
+var moduleIDPattern = regexp.MustCompile(`^pm-[0-9a-f]{12}$`)
 
 // AdminService manages modules and doors. Every change is written to the
 // audit log with the acting admin, whichever transport invoked it.
@@ -77,6 +83,7 @@ var adminAuditReasons = []auditReason{
 	{ErrDoorIDRequired, "door_id_required"},
 	{ErrDoorNameRequired, "door_name_required"},
 	{ErrDoorNotFound, "door_not_found"},
+	{ErrModuleIDFormat, "module_id_format"},
 	{ErrModuleDoorNotAllowed, "door_not_allowed"},
 	{ErrModuleLocationRequired, "location_required"},
 	{ErrModuleAlreadyCommissioned, "already_commissioned"},
@@ -125,6 +132,12 @@ func (s *AdminService) commissionModule(ctx context.Context, moduleID string, re
 	moduleID = strings.TrimSpace(moduleID)
 	if moduleID == "" {
 		return nil, ErrModuleIDRequired
+	}
+	// Only a chip-derived ID can be commissioned, so every commissioned
+	// module is one piece of hardware. Older firmware that reported a
+	// configured ID is still discovered but can never be trusted.
+	if !moduleIDPattern.MatchString(moduleID) {
+		return nil, ErrModuleIDFormat
 	}
 
 	moduleType := store.ModuleType(strings.TrimSpace(req.ModuleType))

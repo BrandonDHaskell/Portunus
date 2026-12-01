@@ -114,41 +114,41 @@ func TestAudit_ModulesAndDoors(t *testing.T) {
 	audit := sqlitestore.NewAuditStore(conn, w)
 	svc := service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil, audit)
 	ctx := context.Background()
-	discover(t, conn, "m1")
-	discover(t, conn, "m2")
+	discover(t, conn, "pm-0000000000e1")
+	discover(t, conn, "pm-0000000000e2")
 
 	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "front", Name: "Front"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := svc.CommissionModule(ctx, "m1", types.CommissionModuleRequest{DoorID: "front", DisplayName: "Front"}, "adm"); err != nil {
+	if _, err := svc.CommissionModule(ctx, "pm-0000000000e1", types.CommissionModuleRequest{DoorID: "front", DisplayName: "Front"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	_, _ = svc.CommissionModule(ctx, "m2", types.CommissionModuleRequest{DoorID: "nowhere"}, "adm")
-	if _, err := svc.UpdateModuleDetails(ctx, "m1", types.UpdateModuleDetailsRequest{DisplayName: "Front entrance"}, "adm"); err != nil {
+	_, _ = svc.CommissionModule(ctx, "pm-0000000000e2", types.CommissionModuleRequest{DoorID: "nowhere"}, "adm")
+	if _, err := svc.UpdateModuleDetails(ctx, "pm-0000000000e1", types.UpdateModuleDetailsRequest{DisplayName: "Front entrance"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	_ = svc.RevokeModule(ctx, "m1", "adm")
+	_ = svc.RevokeModule(ctx, "pm-0000000000e1", "adm")
 	_ = svc.RevokeModule(ctx, "ghost", "adm")
-	_ = svc.RevokeModule(ctx, "m1", "adm")
+	_ = svc.RevokeModule(ctx, "pm-0000000000e1", "adm")
 	_, _ = svc.RetireDoor(ctx, "front", "adm")
 	_, _ = svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "front", Name: "Again"}, "adm")
 
 	got := auditTrail(t, audit)
 	wantAudit(t, got, 0, "door.register", "front", "adm", "success")
-	if d := wantAudit(t, got, 1, "module.commission", "m1", "adm", "success"); d["door_id"] != "front" {
+	if d := wantAudit(t, got, 1, "module.commission", "pm-0000000000e1", "adm", "success"); d["door_id"] != "front" {
 		t.Errorf("commission details = %v", d)
 	}
-	if d := wantAudit(t, got, 2, "module.commission", "m2", "adm", "failure"); d["reason"] != "door_not_found" {
+	if d := wantAudit(t, got, 2, "module.commission", "pm-0000000000e2", "adm", "failure"); d["reason"] != "door_not_found" {
 		t.Errorf("bad commission reason = %v", d["reason"])
 	}
-	if d := wantAudit(t, got, 3, "module.update_details", "m1", "adm", "success"); d["previous_display_name"] != "Front" || d["display_name"] != "Front entrance" {
+	if d := wantAudit(t, got, 3, "module.update_details", "pm-0000000000e1", "adm", "success"); d["previous_display_name"] != "Front" || d["display_name"] != "Front entrance" {
 		t.Errorf("update details = %v", d)
 	}
-	wantAudit(t, got, 4, "module.revoke", "m1", "adm", "success")
+	wantAudit(t, got, 4, "module.revoke", "pm-0000000000e1", "adm", "success")
 	if d := wantAudit(t, got, 5, "module.revoke", "ghost", "adm", "failure"); d["reason"] != "module_not_found" {
 		t.Errorf("unknown revoke reason = %v", d["reason"])
 	}
-	if d := wantAudit(t, got, 6, "module.revoke", "m1", "adm", "failure"); d["reason"] != "module_revoked" {
+	if d := wantAudit(t, got, 6, "module.revoke", "pm-0000000000e1", "adm", "failure"); d["reason"] != "module_revoked" {
 		t.Errorf("second revoke reason = %v", d["reason"])
 	}
 	if d := wantAudit(t, got, 7, "door.retire", "front", "adm", "success"); d["revoked_grants"] != float64(0) {

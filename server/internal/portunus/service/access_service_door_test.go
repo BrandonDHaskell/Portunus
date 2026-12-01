@@ -95,11 +95,11 @@ func wantDecision(t *testing.T, resp types.AccessResponse, granted bool, reason 
 // One grant on a door opens it through every reader on that door.
 func TestDoorAccess_GrantCoversEveryModuleOnTheDoor(t *testing.T) {
 	f := newDoorFixture(t)
-	f.commissionACU(t, "entry", "front")
-	f.commissionACU(t, "exit", "front")
+	f.commissionACU(t, "pm-0000000000f1", "front")
+	f.commissionACU(t, "pm-0000000000f2", "front")
 
-	wantDecision(t, f.tap(t, "entry"), true, "credential_allowed")
-	wantDecision(t, f.tap(t, "exit"), true, "credential_allowed")
+	wantDecision(t, f.tap(t, "pm-0000000000f1"), true, "credential_allowed")
+	wantDecision(t, f.tap(t, "pm-0000000000f2"), true, "credential_allowed")
 }
 
 // Replacing the hardware on a door changes nobody's access: the old module is
@@ -107,21 +107,21 @@ func TestDoorAccess_GrantCoversEveryModuleOnTheDoor(t *testing.T) {
 func TestDoorAccess_HardwareReplacementKeepsAccess(t *testing.T) {
 	f := newDoorFixture(t)
 	ctx := context.Background()
-	f.commissionACU(t, "old-reader", "front")
-	wantDecision(t, f.tap(t, "old-reader"), true, "credential_allowed")
+	f.commissionACU(t, "pm-0000000000f3", "front")
+	wantDecision(t, f.tap(t, "pm-0000000000f3"), true, "credential_allowed")
 
-	if err := f.admin.RevokeModule(ctx, "old-reader", "adm"); err != nil {
+	if err := f.admin.RevokeModule(ctx, "pm-0000000000f3", "adm"); err != nil {
 		t.Fatal(err)
 	}
-	wantDecision(t, f.tap(t, "old-reader"), false, "unknown_module")
+	wantDecision(t, f.tap(t, "pm-0000000000f3"), false, "unknown_module")
 
 	grants, err := f.auth.ListByDoor(ctx, "front")
 	if err != nil || len(grants) != 1 || grants[0].RevokedAt != nil {
 		t.Fatalf("door grants after module revoke = %+v, %v", grants, err)
 	}
 
-	f.commissionACU(t, "new-reader", "front")
-	wantDecision(t, f.tap(t, "new-reader"), true, "credential_allowed")
+	f.commissionACU(t, "pm-0000000000f4", "front")
+	wantDecision(t, f.tap(t, "pm-0000000000f4"), true, "credential_allowed")
 }
 
 // A grant on one door never opens another.
@@ -130,19 +130,19 @@ func TestDoorAccess_OtherDoorDenied(t *testing.T) {
 	if _, err := f.admin.RegisterDoor(context.Background(), types.RegisterDoorRequest{DoorID: "back", Name: "Back"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	f.commissionACU(t, "back-reader", "back")
-	wantDecision(t, f.tap(t, "back-reader"), false, "credential_not_authorized")
+	f.commissionACU(t, "pm-0000000000f5", "back")
+	wantDecision(t, f.tap(t, "pm-0000000000f5"), false, "credential_not_authorized")
 }
 
 // A provisioning console never satisfies an access decision.
 func TestDoorAccess_PEUDenied(t *testing.T) {
 	f := newDoorFixture(t)
-	discover(t, f.conn, "console")
-	if _, err := f.admin.CommissionModule(context.Background(), "console", types.CommissionModuleRequest{
+	discover(t, f.conn, "pm-0000000000f6")
+	if _, err := f.admin.CommissionModule(context.Background(), "pm-0000000000f6", types.CommissionModuleRequest{
 		ModuleType: string(store.ModuleTypePEU), Location: "Front desk"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	wantDecision(t, f.tap(t, "console"), false, "module_not_access_point")
+	wantDecision(t, f.tap(t, "pm-0000000000f6"), false, "module_not_access_point")
 }
 
 // A module that is known but has no door cannot grant. The registry here
@@ -150,20 +150,20 @@ func TestDoorAccess_PEUDenied(t *testing.T) {
 // what denies.
 func TestDoorAccess_UnassignedModuleDenied(t *testing.T) {
 	f := newDoorFixture(t)
-	discover(t, f.conn, "loose")
-	f.access = withRegistry(t, f, "loose")
-	wantDecision(t, f.tap(t, "loose"), false, "module_unassigned")
+	discover(t, f.conn, "pm-0000000000f7")
+	f.access = withRegistry(t, f, "pm-0000000000f7")
+	wantDecision(t, f.tap(t, "pm-0000000000f7"), false, "module_unassigned")
 }
 
 // A retired door grants nothing, even if a module is somehow still bound and
 // a grant row is still active.
 func TestDoorAccess_RetiredDoorDenied(t *testing.T) {
 	f := newDoorFixture(t)
-	f.commissionACU(t, "reader", "front")
+	f.commissionACU(t, "pm-0000000000f8", "front")
 	if _, err := f.conn.Exec(`UPDATE doors SET retired_at_ms = 1 WHERE door_id = 'front'`); err != nil {
 		t.Fatal(err)
 	}
-	wantDecision(t, f.tap(t, "reader"), false, "door_retired")
+	wantDecision(t, f.tap(t, "pm-0000000000f8"), false, "door_retired")
 }
 
 // withRegistry rebuilds the fixture's access service with an in-memory

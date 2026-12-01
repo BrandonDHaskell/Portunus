@@ -75,13 +75,11 @@ PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true \
 PORTUNUS_GRPC_ADDR=:50051 \
 PORTUNUS_TLS_CERT_FILE=../certs/server.pem \
 PORTUNUS_TLS_KEY_FILE=../certs/server.key \
-PORTUNUS_KNOWN_MODULES=door-001-dev \
 go run ./cmd/portunus-server
 ```
 
 - `PORTUNUS_ALLOW_ALL=true` grants every card and skips credential matching entirely; it is a demo switch, never a test of real access control.
 - `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true` lets the server start without `PORTUNUS_CREDENTIAL_HASH_SECRET`. Without one of the two, startup fails.
-- `PORTUNUS_KNOWN_MODULES` pre-registers `door-001-dev`, the module ID dev firmware uses when it has no NVS config. Without it, local mode seeds `door-001`.
 
 The admin UI and API are on HTTPS `:8080`, gRPC on `:50051`. **Leave this terminal open.**
 
@@ -131,13 +129,13 @@ task firmware:menuconfig
 
 Under **Portunus Configuration**, set **Module Variant** to `ACCESS_POINT` and, if your wiring differs from the defaults, the pin and polarity options. Save and exit.
 
-The module ID, WiFi credentials and server address are not menuconfig options: they live in NVS (see [Device configuration and secrets](setup_firmware.md#device-configuration-and-secrets-nvs)). A dev image with no NVS config falls back to the `CONFIG_PORTUNUS_DEV_*` values in `access_module/sdkconfig.defaults.dev`. The quickest dev setup is to write NVS:
+WiFi credentials and the server address are not menuconfig options: they live in NVS (see [Device configuration and secrets](setup_firmware.md#device-configuration-and-secrets-nvs)). A dev image with no NVS config falls back to the `CONFIG_PORTUNUS_DEV_*` values in `access_module/sdkconfig.defaults.dev`. The quickest dev setup is to write NVS:
 
 ```bash
 cp access_module/nvs_config.example.csv access_module/nvs_config.csv
 ```
 
-Set `module_id` to `door-001-dev`, your WiFi `wifi_ssid` and `wifi_psk`, `server_host` to your machine's LAN IP and `grpc_port` to `50051`. The dev profile has HMAC off, so `hmac_secret` is not used. The file is gitignored; never commit it.
+Set your WiFi `wifi_ssid` and `wifi_psk`, `server_host` to your machine's LAN IP and `grpc_port` to `50051`. The dev profile has HMAC off, so `hmac_secret` is not used. The file is gitignored; never commit it.
 
 ### 7. Build and flash
 
@@ -160,7 +158,7 @@ The dev profile uses TLS without verifying the server certificate and logs an in
 
 ### 8. Verify
 
-On the server terminal, look for heartbeats from `door-001-dev`. Tap an RFID card: the server grants it because `PORTUNUS_ALLOW_ALL=true`. To check the module's state through the admin API instead, log in and list modules as in [Register an access module](setup_server.md#register-an-access-module).
+The module's ID comes from its chip: the boot log prints `Module ID: pm-…` (the factory MAC; `task firmware:module-id` prints it too). Its first heartbeat makes it appear in the admin UI under **Modules** as *discovered*. Open it and commission it onto `door_main` (the door local mode seeds). From then on, tap an RFID card: the server grants it because `PORTUNUS_ALLOW_ALL=true`. See [Register an access module](setup_server.md#register-an-access-module) for the API route.
 
 ---
 
@@ -243,7 +241,7 @@ Record both. Keep them out of source control. Both are required in the `prod` pr
 
 Two places, for two kinds of setting:
 
-- **Device identity and secrets** (module ID, WiFi, server host, gRPC port, HMAC secret) live in NVS. Copy `access_module/nvs_config.example.csv` to `nvs_config.csv` (gitignored), fill it in, then `task firmware:nvs:gen` and `task firmware:nvs:flash`. See [Device configuration and secrets (NVS)](setup_firmware.md#device-configuration-and-secrets-nvs).
+- **Device secrets and site settings** (WiFi, server host, gRPC port, HMAC secret) live in NVS. The module ID is not a setting: it is derived from the chip's factory MAC (`pm-…`). Copy `access_module/nvs_config.example.csv` to `nvs_config.csv` (gitignored), fill it in, then `task firmware:nvs:gen` and `task firmware:nvs:flash`. See [Device configuration and secrets (NVS)](setup_firmware.md#device-configuration-and-secrets-nvs).
 - **Hardware and behaviour** (module variant, pins, polarity, timing) are Kconfig, set with `task firmware:menuconfig` and saved to `sdkconfig` (gitignored). The profile builds keep these in `sdkconfig.defaults.local`. Security settings (TLS, HMAC, dev mode) come from the profile overlay, not menuconfig. For the menu reference and GPIO defaults, see [Firmware setup](setup_firmware.md).
 
 ---
@@ -297,7 +295,7 @@ Or via the API — see [Change the bootstrap password](setup_server.md#change-th
 
 ### 7. Register the door
 
-Members are granted access to doors, so create the door the module will open. Choose a module ID too (e.g. `front-door`): it goes in the module's NVS config (step 9), and you commission the module onto the door once it first reports in (step 12).
+Members are granted access to doors, so create the door the module will open. You commission the module onto the door once it first reports in (step 12); its ID comes from its chip, so there is nothing to choose.
 
 ```bash
 curl -s -c /tmp/portunus-cookies.txt \
@@ -333,7 +331,7 @@ cd esp-idf
 cp access_module/nvs_config.example.csv access_module/nvs_config.csv
 ```
 
-Fill in `module_id` (`front-door`, as in step 7), `wifi_ssid`, `wifi_psk`, `server_host` (your server's LAN IP, covered by its cert), `grpc_port` (`50051`) and `hmac_secret` (the **same value** you set on the server in step 5). The file is gitignored; never commit or print it.
+Fill in `wifi_ssid`, `wifi_psk`, `server_host` (your server's LAN IP, covered by its cert), `grpc_port` (`50051`) and `hmac_secret` (the **same value** you set on the server in step 5). The file is gitignored; never commit or print it.
 
 ### 10. Configure the firmware hardware
 
@@ -356,10 +354,10 @@ task firmware:flash-monitor
 
 ### 12. Verify end-to-end
 
-On the server terminal, watch for a heartbeat from `front-door`. To confirm via the API:
+The module's boot log prints its ID, `Module ID: pm-…` (with the board connected, `task firmware:module-id` prints the same). Below, `pm-dcb4d9142518` stands for yours. On the server terminal, watch for its heartbeat. To confirm via the API:
 
 ```bash
-BODY='{"module_id":"front-door","firmware_version":"0.1.0","uptime_s":0}'
+BODY='{"module_id":"pm-dcb4d9142518","firmware_version":"0.1.0","uptime_s":0}'
 SIG=$(echo -n "$BODY" | openssl dgst -sha256 -hmac "$PORTUNUS_HMAC_SECRET" | awk '{print $2}')
 
 curl -s -X POST https://localhost:8443/v1/heartbeat \
@@ -373,7 +371,7 @@ The first heartbeat makes the module appear as `discovered` (`"known": false`). 
 
 ```bash
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/modules/front-door/commission \
+  -X POST https://localhost:8443/admin/v1/modules/pm-dcb4d9142518/commission \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
   -d '{"door_id": "door_main", "display_name": "Main entrance"}' | jq .
@@ -390,7 +388,7 @@ With the system running:
 - **Enroll members and cards**: use the admin UI at `/admin/ui/`, a provisioning console module, or `POST /admin/v1/members/{member_uuid}/credential`
 - **Authorize members** — grant specific members access to specific doors via `POST /admin/v1/doors/{door_id}/authorizations`
 - **Deploy to a Raspberry Pi**: see [Running as a systemd service](setup_server.md#running-as-a-systemd-service) and [CI/CD pipeline](ci_cd_pipeline.md)
-- **Add more modules**: repeat steps 9 to 12 with a new `module_id` (and step 7 for a new door). Several modules can share one door; a grant on the door covers all of them
+- **Add more modules**: repeat steps 9 to 12 for each board (and step 7 for a new door); each board brings its own ID. Several modules can share one door; a grant on the door covers all of them
 
 ---
 

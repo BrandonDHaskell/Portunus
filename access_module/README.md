@@ -33,7 +33,7 @@ The current firmware includes:
   - a private CA embedded in firmware for LAN deployments, or
   - the ESP-IDF certificate bundle for publicly trusted certificates
 - **HMAC-SHA256 request signing** for application-layer authentication, with a nonce and timestamp on every access request and verification of the server's signed decision
-- **Device configuration in NVS** (module ID, WiFi, server address, HMAC secret), separate from the firmware image
+- **Device configuration in NVS** (WiFi, server address, HMAC secret), separate from the firmware image; the **module ID is derived from the chip's factory MAC** (`pm-…`), never configured
 
 ---
 
@@ -331,7 +331,7 @@ Portunus Configuration
   - WiFi connect timeout and reconnect interval
   - server request timeout and reconnect backoff
 
-The module ID, WiFi credentials, server host, gRPC port and HMAC secret are not Kconfig options: they are read at boot from the `portunus` NVS namespace (`components/portunus_nvs`). Write them with `task firmware:nvs:gen` and `task firmware:nvs:flash` from `access_module/nvs_config.csv` (copy `nvs_config.example.csv`). A prod image halts without them; a dev image falls back to the `CONFIG_PORTUNUS_DEV_*` values.
+WiFi credentials, server host, gRPC port and HMAC secret are not Kconfig options (and the module ID is not configured at all; it comes from the chip): they are read at boot from the `portunus` NVS namespace (`components/portunus_nvs`). Write them with `task firmware:nvs:gen` and `task firmware:nvs:flash` from `access_module/nvs_config.csv` (copy `nvs_config.example.csv`). A prod image halts without them; a dev image falls back to the `CONFIG_PORTUNUS_DEV_*` values.
 - **SPI Pin Assignments (MFRC522)**
 - **Door Hardware Pin Assignments**
 - **Door Configuration**

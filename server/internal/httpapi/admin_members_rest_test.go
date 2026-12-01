@@ -229,44 +229,47 @@ func TestAdminREST_ModulesAndDoors(t *testing.T) {
 	}
 
 	// Modules are commissioned from discovery; no route creates one by ID.
-	h.discover("m-1")
-	h.discover("peu-1")
+	h.discover("pm-0000000000a1")
+	h.discover("pm-0000000000c1")
 	reg := "/admin/v1/modules"
-	commission := reg + "/m-1/commission"
+	commission := reg + "/pm-0000000000a1/commission"
 	expectStatus(t, h.rest(http.MethodPost, commission, "x", h.Admin), http.StatusBadRequest, "bad_json")
-	expectStatus(t, h.rest(http.MethodPost, reg+"/ghost/commission", map[string]string{"door_id": "front"}, h.Admin), http.StatusNotFound, "not_found")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/pm-00000000dead/commission", map[string]string{"door_id": "front"}, h.Admin), http.StatusNotFound, "not_found")
 	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{}, h.Admin), http.StatusBadRequest, "module_door_required")
 	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{"door_id": "nowhere"}, h.Admin), http.StatusBadRequest, "door_not_found")
 	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{"module_type": "toaster"}, h.Admin), http.StatusBadRequest, "invalid_module_type")
 	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{"door_id": "front", "display_name": "Front reader"}, h.Admin), http.StatusOK, "")
 	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{"door_id": "front"}, h.Admin), http.StatusConflict, "module_already_commissioned")
 
-	peu := reg + "/peu-1/commission"
+	h.discover("door-legacy")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/door-legacy/commission", map[string]string{"door_id": "front"}, h.Admin), http.StatusBadRequest, "invalid_module_id")
+
+	peu := reg + "/pm-0000000000c1/commission"
 	expectStatus(t, h.rest(http.MethodPost, peu, map[string]string{"module_type": "provisioning_enrollment_unit", "door_id": "front"}, h.Admin), http.StatusBadRequest, "module_door_not_allowed")
 	expectStatus(t, h.rest(http.MethodPost, peu, map[string]string{"module_type": "provisioning_enrollment_unit"}, h.Admin), http.StatusBadRequest, "module_location_required")
 	expectStatus(t, h.rest(http.MethodPost, peu, map[string]string{"module_type": "provisioning_enrollment_unit", "location": "Front desk"}, h.Admin), http.StatusOK, "")
 
-	expectStatus(t, h.rest(http.MethodPost, reg+"/m-1/details", map[string]string{"display_name": "Front entrance", "location": ""}, h.Admin), http.StatusOK, "")
-	expectStatus(t, h.rest(http.MethodPost, reg+"/m-1/details", map[string]string{"door_id": "other"}, h.Admin), http.StatusBadRequest, "bad_json")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/pm-0000000000a1/details", map[string]string{"display_name": "Front entrance", "location": ""}, h.Admin), http.StatusOK, "")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/pm-0000000000a1/details", map[string]string{"door_id": "other"}, h.Admin), http.StatusBadRequest, "bad_json")
 
 	var got struct {
 		Module types.ModuleInfo `json:"module"`
 	}
-	decodeJSON(t, h.rest(http.MethodGet, reg+"/m-1", nil, h.Admin), &got)
-	if got.Module.ModuleID != "m-1" || got.Module.DoorID != "front" || got.Module.DisplayName != "Front entrance" {
+	decodeJSON(t, h.rest(http.MethodGet, reg+"/pm-0000000000a1", nil, h.Admin), &got)
+	if got.Module.ModuleID != "pm-0000000000a1" || got.Module.DoorID != "front" || got.Module.DisplayName != "Front entrance" {
 		t.Fatalf("module = %+v", got.Module)
 	}
 	expectStatus(t, h.rest(http.MethodGet, reg+"/ghost", nil, h.Admin), http.StatusNotFound, "not_found")
 	var list types.ListModulesResponse
 	decodeJSON(t, h.rest(http.MethodGet, reg, nil, h.Admin), &list)
-	if len(list.Modules) != 2 {
+	if len(list.Modules) != 3 { // two commissioned + the legacy discovered module
 		t.Fatalf("modules = %+v", list.Modules)
 	}
 
 	// Retire needs the door's modules revoked first; both are permanent.
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/front/retire", nil, h.Admin), http.StatusConflict, "door_has_active_modules")
-	expectStatus(t, h.rest(http.MethodPost, reg+"/m-1/revoke", nil, h.Admin), http.StatusOK, "")
-	expectStatus(t, h.rest(http.MethodPost, reg+"/m-1/revoke", nil, h.Admin), http.StatusConflict, "module_revoked")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/pm-0000000000a1/revoke", nil, h.Admin), http.StatusOK, "")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/pm-0000000000a1/revoke", nil, h.Admin), http.StatusConflict, "module_revoked")
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/front/retire", nil, h.Admin), http.StatusOK, "")
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/front/retire", nil, h.Admin), http.StatusConflict, "door_retired")
 	var door struct {

@@ -1,11 +1,17 @@
 #include "portunus_nvs.hpp"
 
+#include "base_mac.hpp"
+#include "module_id.hpp"
+
 #include "nvs.h"
 #include "esp_log.h"
 
 #include <string.h>
 
 static const char *TAG = "portunus_nvs";
+
+static_assert(PORTUNUS_NVS_MODULE_ID_LEN >= PORTUNUS_MODULE_ID_LEN,
+              "portunus_device_config_t.module_id must hold a chip-derived module ID");
 
 /* Overwrite a buffer in a way the compiler cannot drop as a dead store. */
 static void secure_zero(void *p, size_t n)
@@ -34,7 +40,6 @@ esp_err_t portunus_nvs_load(portunus_device_config_t *out)
     }
 
     struct { const char *key; char *buf; size_t cap; } strings[] = {
-        { "module_id",   s_staged.module_id,   sizeof(s_staged.module_id)   },
         { "wifi_ssid",   s_staged.wifi_ssid,   sizeof(s_staged.wifi_ssid)   },
         { "wifi_psk",    s_staged.wifi_psk,    sizeof(s_staged.wifi_psk)    },
         { "server_host", s_staged.server_host, sizeof(s_staged.server_host) },
@@ -53,6 +58,16 @@ esp_err_t portunus_nvs_load(portunus_device_config_t *out)
     err = nvs_get_u16(h, "grpc_port", &s_staged.grpc_port);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Missing NVS key 'grpc_port': %s", esp_err_to_name(err));
+        goto done;
+    }
+
+    {
+        /* Older provisioning wrote a module_id; the ID now comes from the
+         * chip, so a leftover key is ignored rather than trusted. */
+        size_t legacy_len = 0;
+        if (nvs_get_str(h, "module_id", nullptr, &legacy_len) == ESP_OK) {
+            ESP_LOGW(TAG, "Ignoring NVS key 'module_id': the module ID is derived from the chip");
+        }
     }
 
 done:
@@ -63,4 +78,20 @@ done:
     /* Do not leave a second copy of the HMAC secret and WiFi PSK in RAM. */
     secure_zero(&s_staged, sizeof(s_staged));
     return err;
+}
+
+esp_err_t portunus_module_id(char *out, size_t cap)
+{
+    if (out == nullptr || cap < PORTUNUS_MODULE_ID_LEN) {
+        return ESP_ERR_INVALID_ARG;
+    }
+    uint8_t mac[6] = {};
+    esp_err_t err = portunus_read_base_mac(mac);
+    if (err != ESP_OK) {
+        out[0] = '\0';
+        ESP_LOGE(TAG, "Base MAC read failed: %s", esp_err_to_name(err));
+        return err;
+    }
+    portunus_format_module_id(mac, out, cap);
+    return ESP_OK;
 }

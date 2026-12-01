@@ -66,7 +66,7 @@ ACCESS_POINT runtime flow:
 - SQLite persistence with embedded migrations applied at startup, serialized writes, and heartbeat pruning
 - Credential registration with keyed HMAC-SHA256 hashing (raw UIDs never stored)
 - Module commissioning, revocation, and door management via admin API
-- Kconfig for build-time settings (module variant, pins, timing, security); per-device settings (module ID, WiFi, server address, HMAC secret) in NVS
+- Kconfig for build-time settings (module variant, pins, timing, security); per-device settings (WiFi, server address, HMAC secret) in NVS; the module ID comes from the chip's factory MAC
 - Private CA certificate generation and firmware embedding for LAN TLS pinning
 - Cross-platform Taskfile with build, test, lint, format, proto gen, cert management, and deploy
 
@@ -157,7 +157,7 @@ Portunus/
 │   │   ├── portunus_interfaces/   ICredentialReader, IAccessPoint, IFeedback
 │   │   ├── portunus_types/        Shared types (credential_t, events, errors)
 │   │   ├── portunus_config/       Kconfig-driven constants
-│   │   ├── portunus_nvs/          Device config from NVS (module ID, WiFi, server, HMAC secret)
+│   │   ├── portunus_nvs/          Device config from NVS (WiFi, server, HMAC secret); chip-derived module ID
 │   │   ├── portunus_clock/        Clock injected into the FSM
 │   │   └── portunus_proto/        Nanopb-generated protobuf C stubs
 │   ├── drivers/
