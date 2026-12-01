@@ -74,6 +74,7 @@ struct stream_state_t {
 /** Main client structure (opaque to callers). */
 struct grpc_client {
     grpc_client_config_t  cfg;
+    char                  authority[GRPC_AUTHORITY_MAX]; /**< ":authority" value, "host:port". */
 
     /* TLS connection */
     esp_tls_t            *tls;
@@ -470,6 +471,12 @@ portunus_err_t grpc_client_init(const grpc_client_config_t *cfg,
         return PORTUNUS_ERR_NO_MEMORY;
     }
 
+    if (!grpc_format_authority(cfg->host, cfg->port, c->authority, sizeof(c->authority))) {
+        ESP_LOGE(TAG, "Invalid server host for :authority");
+        free(c);
+        return PORTUNUS_ERR_INVALID_ARG;
+    }
+
     /* Copy configuration. */
     c->cfg             = *cfg;
     c->connected       = false;
@@ -711,11 +718,13 @@ portunus_err_t grpc_client_unary_call(grpc_client_handle_t c,
 
     /* ── Build HTTP/2 headers ──────────────────────────────────────────── */
 
-    /* Base headers: :method, :scheme, :path, content-type, te */
-    static constexpr size_t BASE_HDR_COUNT = 5;
+    /* Base headers: :method, :scheme, :authority, :path, content-type, te.
+     * gRPC servers reject a request without :authority (status 13). */
+    static constexpr size_t BASE_HDR_COUNT = 6;
     nghttp2_nv base_hdrs[BASE_HDR_COUNT] = {
         make_nv(":method",      "POST"),
         make_nv(":scheme",      "https"),
+        make_nv(":authority",   c->authority),
         make_nv(":path",        service_method),
         make_nv("content-type", "application/grpc"),
         make_nv("te",           "trailers"),
