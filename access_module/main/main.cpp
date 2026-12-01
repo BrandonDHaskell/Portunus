@@ -178,8 +178,6 @@ extern "C" void app_main(void)
 #ifdef CONFIG_PORTUNUS_ENV_DEV
             ESP_LOGW(TAG, "NVS config missing (%s) — using dev defaults",
                      esp_err_to_name(nvs_err));
-            strlcpy(s_device_cfg.module_id,   CONFIG_PORTUNUS_DEV_MODULE_ID,
-                    sizeof(s_device_cfg.module_id));
             strlcpy(s_device_cfg.wifi_ssid,   CONFIG_PORTUNUS_DEV_WIFI_SSID,
                     sizeof(s_device_cfg.wifi_ssid));
             strlcpy(s_device_cfg.wifi_psk,    CONFIG_PORTUNUS_DEV_WIFI_PSK,
@@ -197,6 +195,15 @@ extern "C" void app_main(void)
             return;
 #endif
         }
+
+        /* The module ID comes from the chip's factory MAC, never from NVS or
+         * Kconfig: unique per chip, so replacement hardware is a new module
+         * on the server and a revoked chip stays revoked. */
+        if (portunus_module_id(s_device_cfg.module_id, sizeof(s_device_cfg.module_id)) != ESP_OK) {
+            ESP_LOGE(TAG, "System halted: cannot read the chip's base MAC for the module ID");
+            return;
+        }
+        ESP_LOGI(TAG, "Module ID: %s", s_device_cfg.module_id);
     }
 
     /* ── 3. WiFi connection ──────────────────────────────────────────────── */

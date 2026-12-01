@@ -468,6 +468,18 @@ tasks:
         esptool.py write_flash "$NVS_OFFSET" build/nvs.bin
         echo "NVS partition flashed. Now flash firmware with: task firmware:flash"
 
+  firmware:module-id:
+    desc: "Print the connected module's ID (pm- + its factory base MAC), to match a board before commissioning it"
+    dir: "{{.FIRMWARE_DIR}}"
+    env:
+      IDF_PATH: "{{.IDF_PATH}}"
+    cmds:
+      - |
+        eval "$({{.IDF_PYTHON}} {{.IDF_PATH}}/tools/idf_tools.py export 2>/dev/null)"
+        mac=$(esptool.py read_mac 2>&1 | grep -m1 -oiE '([0-9a-f]{2}:){5}[0-9a-f]{2}') || true
+        [ -n "$mac" ] || { echo "ERROR: could not read the MAC (is the board connected and the serial port free?)" >&2; exit 1; }
+        echo "pm-$(echo "$mac" | tr -d ':' | tr 'A-F' 'a-f')"
+
   firmware:flash:
     desc: Flash firmware to connected ESP32
     dir: "{{.FIRMWARE_DIR}}"

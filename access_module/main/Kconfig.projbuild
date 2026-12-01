@@ -259,13 +259,6 @@ menu "Portunus Configuration"
 
                 NEVER enable in production builds.
 
-        config PORTUNUS_DEV_MODULE_ID
-            string "Dev module ID (NVS fallback)"
-            default "door-001-dev"
-            depends on PORTUNUS_ENV_DEV
-            help
-                module_id used when NVS is absent in a dev build.
-
         config PORTUNUS_DEV_WIFI_SSID
             string "Dev WiFi SSID (NVS fallback)"
             default "portunus-dev"

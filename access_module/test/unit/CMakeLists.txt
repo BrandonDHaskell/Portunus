@@ -47,6 +47,14 @@ target_include_directories(test_grpc_wire PRIVATE
 target_link_libraries(test_grpc_wire PRIVATE unity)
 add_test(NAME grpc_wire COMMAND test_grpc_wire)
 
+add_executable(test_module_id
+    test_module_id.cpp
+    ${AM}/components/portunus_nvs/src/module_id.cpp)
+target_include_directories(test_module_id PRIVATE
+    ${AM}/components/portunus_nvs/include)
+target_link_libraries(test_module_id PRIVATE unity)
+add_test(NAME module_id COMMAND test_module_id)
+
 add_executable(test_reader_health
     test_reader_health.cpp
     ${AM}/core/system_fsm/src/reader_health.cpp)
