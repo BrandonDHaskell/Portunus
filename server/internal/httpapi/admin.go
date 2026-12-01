@@ -55,6 +55,8 @@ func (s *Server) writeModuleError(w http.ResponseWriter, op string, err error) {
 		writeError(w, http.StatusNotFound, "not_found", "module not found")
 	case errors.Is(err, service.ErrModuleIDRequired):
 		writeError(w, http.StatusBadRequest, "missing_module_id", err.Error())
+	case errors.Is(err, service.ErrModuleIDFormat):
+		writeError(w, http.StatusBadRequest, "invalid_module_id", err.Error())
 	case errors.Is(err, service.ErrInvalidModuleType):
 		writeError(w, http.StatusBadRequest, "invalid_module_type", err.Error())
 	case errors.Is(err, service.ErrModuleDoorRequired):

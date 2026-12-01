@@ -86,15 +86,15 @@ func TestUIMembers_DisableEnableArchiveAtTheDoor(t *testing.T) {
 	base := "/admin/ui/members/" + f.member
 
 	f.expectFlash(base+"/disable", nil, base, "success", "disabled")
-	if d := f.decide("m-1", "04:A3:2B:1C"); d.Granted || d.Reason != "member_disabled" {
+	if d := f.decide("pm-0000000000a1", "04:A3:2B:1C"); d.Granted || d.Reason != "member_disabled" {
 		t.Fatalf("after UI disable: %+v", d)
 	}
 	f.expectFlash(base+"/enable", nil, base, "success", "enabled")
-	if d := f.decide("m-1", "04:A3:2B:1C"); !d.Granted {
+	if d := f.decide("pm-0000000000a1", "04:A3:2B:1C"); !d.Granted {
 		t.Fatalf("after UI enable: %+v", d)
 	}
 	f.expectFlash(base+"/archive", nil, "/admin/ui/members", "success", "archived")
-	if d := f.decide("m-1", "04:A3:2B:1C"); d.Granted || d.Reason != "member_archived" {
+	if d := f.decide("pm-0000000000a1", "04:A3:2B:1C"); d.Granted || d.Reason != "member_archived" {
 		t.Fatalf("after UI archive: %+v", d)
 	}
 	for _, action := range []string{"disable", "enable", "archive"} {
@@ -126,41 +126,43 @@ func TestUIMembers_GrantRevokeFromMemberPage(t *testing.T) {
 
 func TestUIModules_CommissionDetailsRevoke(t *testing.T) {
 	f := newUIFixture(t)
-	f.discover("m-9")
-	f.discover("peu-9")
-	m9 := "/admin/ui/modules/m-9"
+	f.discover("pm-0000000000a9")
+	f.discover("pm-0000000000c9")
+	m9 := "/admin/ui/modules/pm-0000000000a9"
 
 	f.expectFlash(m9+"/commission", url.Values{}, m9, "error", "Select a door")
 	f.expectFlash(m9+"/commission", url.Values{"door_id": {"front"}, "display_name": {"Side"}}, m9, "success", "commissioned")
 	f.expectFlash(m9+"/commission", url.Values{"door_id": {"front"}}, m9, "error", "already commissioned")
-	f.expect404("/admin/ui/modules/ghost/commission", url.Values{"door_id": {"front"}})
+	f.expect404("/admin/ui/modules/pm-00000000dead/commission", url.Values{"door_id": {"front"}})
+	f.discover("door-legacy")
+	f.expectFlash("/admin/ui/modules/door-legacy/commission", url.Values{"door_id": {"front"}}, "/admin/ui/modules/door-legacy", "error", "chip-derived ID")
 
-	peu := "/admin/ui/modules/peu-9"
+	peu := "/admin/ui/modules/pm-0000000000c9"
 	f.expectFlash(peu+"/commission", url.Values{"module_type": {"provisioning_enrollment_unit"}, "door_id": {"front"}}, peu, "error", "has no door")
 	f.expectFlash(peu+"/commission", url.Values{"module_type": {"provisioning_enrollment_unit"}}, peu, "error", "Enter where")
 	f.expectFlash(peu+"/commission", url.Values{"module_type": {"provisioning_enrollment_unit"}, "location": {"Lobby"}}, peu, "success", "commissioned")
 	f.expectFlash(peu+"/details", url.Values{"display_name": {"Console"}, "location": {"Office"}}, peu, "success", "saved")
 	var name, loc string
-	if err := f.Conn.QueryRow(`SELECT display_name, location FROM modules WHERE module_id = 'peu-9'`).Scan(&name, &loc); err != nil || name != "Console" || loc != "Office" {
+	if err := f.Conn.QueryRow(`SELECT display_name, location FROM modules WHERE module_id = 'pm-0000000000c9'`).Scan(&name, &loc); err != nil || name != "Console" || loc != "Office" {
 		t.Fatalf("PEU after details = %q, %q, %v", name, loc, err)
 	}
 
 	// m-9 shares the door with m-1: the member's door grant works on both.
-	if d := f.decide("m-9", "04:A3:2B:1C"); !d.Granted {
+	if d := f.decide("pm-0000000000a9", "04:A3:2B:1C"); !d.Granted {
 		t.Fatalf("second reader on the granted door: %+v", d)
 	}
 
 	// Revoking a module takes it off the air (its taps are unknown_module)
 	// and leaves the door's access untouched.
-	f.expectFlash("/admin/ui/modules/m-1/revoke", nil, "/admin/ui/modules/m-1", "success", "revoked")
-	if d := f.decide("m-1", "04:A3:2B:1C"); d.Granted || d.Reason != "unknown_module" {
+	f.expectFlash("/admin/ui/modules/pm-0000000000a1/revoke", nil, "/admin/ui/modules/pm-0000000000a1", "success", "revoked")
+	if d := f.decide("pm-0000000000a1", "04:A3:2B:1C"); d.Granted || d.Reason != "unknown_module" {
 		t.Fatalf("revoked module still serving: %+v", d)
 	}
-	if d := f.decide("m-9", "04:A3:2B:1C"); !d.Granted {
+	if d := f.decide("pm-0000000000a9", "04:A3:2B:1C"); !d.Granted {
 		t.Fatalf("revoking one module removed door access: %+v", d)
 	}
-	f.expectFlash("/admin/ui/modules/m-1/revoke", nil, "/admin/ui/modules/m-1", "error", "permanent")
-	f.expectFlash("/admin/ui/modules/m-1/details", url.Values{"display_name": {"x"}}, "/admin/ui/modules/m-1", "error", "permanent")
+	f.expectFlash("/admin/ui/modules/pm-0000000000a1/revoke", nil, "/admin/ui/modules/pm-0000000000a1", "error", "permanent")
+	f.expectFlash("/admin/ui/modules/pm-0000000000a1/details", url.Values{"display_name": {"x"}}, "/admin/ui/modules/pm-0000000000a1", "error", "permanent")
 	f.expect404("/admin/ui/modules/ghost/revoke", nil)
 }
 
@@ -172,7 +174,7 @@ func TestUIDoors_GrantRevokeFromDoorPage(t *testing.T) {
 
 	f.expectFlash(base+"/authorizations", url.Values{"member_uuid": {other}, "expires_at": {"x"}}, base, "error", "Invalid expiry date")
 	f.expectFlash(base+"/authorizations", url.Values{"member_uuid": {other}}, base, "success", "granted")
-	if d := f.decide("m-1", "04:00:00:99"); !d.Granted {
+	if d := f.decide("pm-0000000000a1", "04:00:00:99"); !d.Granted {
 		t.Fatalf("door-page grant not effective: %+v", d)
 	}
 	f.expectFlash(base+"/authorizations/"+other+"/revoke", nil, base, "success", "revoked")

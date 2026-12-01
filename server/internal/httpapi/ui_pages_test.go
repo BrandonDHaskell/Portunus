@@ -28,18 +28,18 @@ func newUIFixture(t *testing.T) uiFixture {
 	if _, err := h.Conn.Exec(`INSERT INTO doors(door_id, name, created_at_ms, updated_at_ms) VALUES ('front','Front Door',0,0)`); err != nil {
 		t.Fatalf("seed door: %v", err)
 	}
-	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, display_name, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('m-1','front','Front reader',1,1,0,0)`); err != nil {
+	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, display_name, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('pm-0000000000a1','front','Front reader',1,1,0,0)`); err != nil {
 		t.Fatalf("seed module: %v", err)
 	}
-	h.discover("m-new")
-	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, location, module_type, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('peu-1','Front desk','provisioning_enrollment_unit',1,1,0,0)`); err != nil {
+	h.discover("pm-0000000000ae")
+	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, location, module_type, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('pm-0000000000c1','Front desk','provisioning_enrollment_unit',1,1,0,0)`); err != nil {
 		t.Fatalf("seed PEU: %v", err)
 	}
 	f := uiFixture{harness: h, member: "eeeeeeee-0000-4000-8000-0000000000f1", pending: "eeeeeeee-0000-4000-8000-0000000000f2"}
 	h.seedActiveMember(f.member)
 	h.enroll(f.member, "04:A3:2B:1C")
 	h.grant(f.member, "front")
-	h.decide("m-1", "04:A3:2B:1C") // one access event for the history table
+	h.decide("pm-0000000000a1", "04:A3:2B:1C") // one access event for the history table
 	if err := h.Members.CreateMember(ctx, f.pending, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -91,9 +91,9 @@ func TestUI_EveryPageRenders(t *testing.T) {
 		"/admin/ui/members/" + f.member + "/edit",
 		"/admin/ui/modules",
 		"/admin/ui/modules?all=1",
-		"/admin/ui/modules/m-1",
-		"/admin/ui/modules/m-new",
-		"/admin/ui/modules/peu-1",
+		"/admin/ui/modules/pm-0000000000a1",
+		"/admin/ui/modules/pm-0000000000ae",
+		"/admin/ui/modules/pm-0000000000c1",
 		"/admin/ui/doors",
 		"/admin/ui/doors?all=1",
 		"/admin/ui/doors/new",
@@ -187,7 +187,7 @@ func TestUI_DetailPagesOfferRevokeAndGrant(t *testing.T) {
 	if strings.Contains(door, `<option value="`+f.pending+`">`) {
 		t.Error("door page grant form lists a pending (unapproved) member")
 	}
-	if !strings.Contains(door, `href="/admin/ui/modules/m-1"`) {
+	if !strings.Contains(door, `href="/admin/ui/modules/pm-0000000000a1"`) {
 		t.Error("door page does not list its module")
 	}
 }
@@ -196,17 +196,17 @@ func TestUI_DetailPagesOfferRevokeAndGrant(t *testing.T) {
 // a discovered module's page offers commissioning.
 func TestUI_ModulePageBindingIsFixed(t *testing.T) {
 	f := newUIFixture(t)
-	_, active := f.getPage("/admin/ui/modules/m-1", f.Admin)
+	_, active := f.getPage("/admin/ui/modules/pm-0000000000a1", f.Admin)
 	for _, forbidden := range []string{`/commission"`, `name="door_id"`, `name="module_type"`, `/delete"`} {
 		if strings.Contains(active, forbidden) {
 			t.Errorf("commissioned module page contains %s", forbidden)
 		}
 	}
-	if !strings.Contains(active, `action="/admin/ui/modules/m-1/details"`) || !strings.Contains(active, `action="/admin/ui/modules/m-1/revoke"`) {
+	if !strings.Contains(active, `action="/admin/ui/modules/pm-0000000000a1/details"`) || !strings.Contains(active, `action="/admin/ui/modules/pm-0000000000a1/revoke"`) {
 		t.Error("commissioned module page lacks the details or revoke form")
 	}
-	_, discovered := f.getPage("/admin/ui/modules/m-new", f.Admin)
-	if !strings.Contains(discovered, `action="/admin/ui/modules/m-new/commission"`) {
+	_, discovered := f.getPage("/admin/ui/modules/pm-0000000000ae", f.Admin)
+	if !strings.Contains(discovered, `action="/admin/ui/modules/pm-0000000000ae/commission"`) {
 		t.Error("discovered module page lacks the commission form")
 	}
 }
@@ -230,7 +230,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	if err := f.Members.UpdateMemberPolicy(ctx, f.member, &exp, intp(30)); err != nil {
 		t.Fatal(err)
 	}
-	pages := []string{"/admin/ui/members/" + f.member, "/admin/ui/modules/m-1", "/admin/ui/doors/front", "/admin/ui/users/" + f.operatorUUID, "/admin/ui/users", "/admin/ui/members/" + f.member + "/edit"}
+	pages := []string{"/admin/ui/members/" + f.member, "/admin/ui/modules/pm-0000000000a1", "/admin/ui/doors/front", "/admin/ui/users/" + f.operatorUUID, "/admin/ui/users", "/admin/ui/members/" + f.member + "/edit"}
 
 	render := func(state string) {
 		for _, p := range pages {
@@ -245,7 +245,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	if err := f.Members.ArchiveMember(ctx, f.member, ""); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Conn.Exec(`UPDATE modules SET revoked_at_ms = 1, enabled = 0 WHERE module_id = 'm-1'`); err != nil {
+	if _, err := f.Conn.Exec(`UPDATE modules SET revoked_at_ms = 1, enabled = 0 WHERE module_id = 'pm-0000000000a1'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Conn.Exec(`UPDATE doors SET retired_at_ms = 1 WHERE door_id = 'front'`); err != nil {

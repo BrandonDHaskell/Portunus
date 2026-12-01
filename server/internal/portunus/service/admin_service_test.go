@@ -59,7 +59,7 @@ func TestAdminService_DBErrorsPropagated(t *testing.T) {
 	checks := map[string]error{
 		"revoke": svc.RevokeModule(ctx, "any", "adm"),
 	}
-	_, checks["commission"] = svc.CommissionModule(ctx, "any", types.CommissionModuleRequest{
+	_, checks["commission"] = svc.CommissionModule(ctx, "pm-0000000000ff", types.CommissionModuleRequest{
 		ModuleType: string(store.ModuleTypePEU), Location: "desk"}, "adm")
 	_, checks["details"] = svc.UpdateModuleDetails(ctx, "any", types.UpdateModuleDetailsRequest{DisplayName: "x"}, "adm")
 	_, checks["register door"] = svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "d", Name: "D"}, "adm")
@@ -85,7 +85,7 @@ func TestAdminService_NotFound(t *testing.T) {
 	if err := svc.RevokeModule(ctx, "missing", "adm"); !errors.Is(err, service.ErrModuleNotFound) {
 		t.Errorf("revoke: got %v", err)
 	}
-	if _, err := svc.CommissionModule(ctx, "missing", types.CommissionModuleRequest{ModuleType: "provisioning_enrollment_unit", Location: "x"}, "adm"); !errors.Is(err, service.ErrModuleNotFound) {
+	if _, err := svc.CommissionModule(ctx, "pm-00000000dead", types.CommissionModuleRequest{ModuleType: "provisioning_enrollment_unit", Location: "x"}, "adm"); !errors.Is(err, service.ErrModuleNotFound) {
 		t.Errorf("commission: got %v", err)
 	}
 	if _, err := svc.UpdateModuleDetails(ctx, "missing", types.UpdateModuleDetailsRequest{}, "adm"); !errors.Is(err, service.ErrModuleNotFound) {
@@ -110,7 +110,7 @@ func TestCommissionModule_Validation(t *testing.T) {
 	if _, err := svc.RetireDoor(ctx, "door-old", "adm"); err != nil {
 		t.Fatal(err)
 	}
-	discover(t, conn, "m1")
+	discover(t, conn, "pm-0000000000e1")
 
 	acu := string(store.ModuleTypeACU)
 	peu := string(store.ModuleTypePEU)
@@ -129,7 +129,7 @@ func TestCommissionModule_Validation(t *testing.T) {
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
-			if _, err := svc.CommissionModule(ctx, "m1", tc.req, "adm"); !errors.Is(err, tc.want) {
+			if _, err := svc.CommissionModule(ctx, "pm-0000000000e1", tc.req, "adm"); !errors.Is(err, tc.want) {
 				t.Errorf("got %v, want %v", err, tc.want)
 			}
 		})
@@ -147,9 +147,9 @@ func TestCommissionModule_ACUThenFixed(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	discover(t, conn, "acu-1")
+	discover(t, conn, "pm-0000000000d1")
 
-	info, err := svc.CommissionModule(ctx, "acu-1", types.CommissionModuleRequest{DoorID: "door-a", DisplayName: "Front"}, "adm")
+	info, err := svc.CommissionModule(ctx, "pm-0000000000d1", types.CommissionModuleRequest{DoorID: "door-a", DisplayName: "Front"}, "adm")
 	if err != nil {
 		t.Fatalf("commission: %v", err)
 	}
@@ -158,11 +158,11 @@ func TestCommissionModule_ACUThenFixed(t *testing.T) {
 	}
 
 	// The door cannot be changed by commissioning again.
-	if _, err := svc.CommissionModule(ctx, "acu-1", types.CommissionModuleRequest{DoorID: "door-b"}, "adm"); !errors.Is(err, service.ErrModuleAlreadyCommissioned) {
+	if _, err := svc.CommissionModule(ctx, "pm-0000000000d1", types.CommissionModuleRequest{DoorID: "door-b"}, "adm"); !errors.Is(err, service.ErrModuleAlreadyCommissioned) {
 		t.Errorf("re-commission to another door: got %v", err)
 	}
 	// Name and location stay editable.
-	info, err = svc.UpdateModuleDetails(ctx, "acu-1", types.UpdateModuleDetailsRequest{DisplayName: "Front entrance"}, "adm")
+	info, err = svc.UpdateModuleDetails(ctx, "pm-0000000000d1", types.UpdateModuleDetailsRequest{DisplayName: "Front entrance"}, "adm")
 	if err != nil || info.DisplayName != "Front entrance" || info.DoorID != "door-a" {
 		t.Errorf("update details = %+v, %v", info, err)
 	}
@@ -171,9 +171,9 @@ func TestCommissionModule_ACUThenFixed(t *testing.T) {
 func TestCommissionModule_PEUHasLocationNotDoor(t *testing.T) {
 	svc, conn := newAdminFixture(t)
 	ctx := context.Background()
-	discover(t, conn, "peu-1")
+	discover(t, conn, "pm-0000000000c1")
 
-	info, err := svc.CommissionModule(ctx, "peu-1", types.CommissionModuleRequest{
+	info, err := svc.CommissionModule(ctx, "pm-0000000000c1", types.CommissionModuleRequest{
 		ModuleType: string(store.ModuleTypePEU), Location: "Front desk"}, "adm")
 	if err != nil {
 		t.Fatalf("commission PEU: %v", err)
@@ -181,7 +181,7 @@ func TestCommissionModule_PEUHasLocationNotDoor(t *testing.T) {
 	if info.DoorID != "" || info.Location != "Front desk" {
 		t.Errorf("PEU = %+v", info)
 	}
-	if _, err := svc.UpdateModuleDetails(ctx, "peu-1", types.UpdateModuleDetailsRequest{DisplayName: "Console"}, "adm"); !errors.Is(err, service.ErrModuleLocationRequired) {
+	if _, err := svc.UpdateModuleDetails(ctx, "pm-0000000000c1", types.UpdateModuleDetailsRequest{DisplayName: "Console"}, "adm"); !errors.Is(err, service.ErrModuleLocationRequired) {
 		t.Errorf("clearing a PEU location: got %v", err)
 	}
 }
@@ -192,21 +192,21 @@ func TestRevokeModule_PermanentAndIDNeverReused(t *testing.T) {
 	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "door-a", Name: "A"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	discover(t, conn, "acu-r")
-	if _, err := svc.CommissionModule(ctx, "acu-r", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); err != nil {
+	discover(t, conn, "pm-0000000000d2")
+	if _, err := svc.CommissionModule(ctx, "pm-0000000000d2", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
 
-	if err := svc.RevokeModule(ctx, "acu-r", "adm"); err != nil {
+	if err := svc.RevokeModule(ctx, "pm-0000000000d2", "adm"); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	if err := svc.RevokeModule(ctx, "acu-r", "adm"); !errors.Is(err, service.ErrModuleRevoked) {
+	if err := svc.RevokeModule(ctx, "pm-0000000000d2", "adm"); !errors.Is(err, service.ErrModuleRevoked) {
 		t.Errorf("second revoke: got %v", err)
 	}
-	if _, err := svc.CommissionModule(ctx, "acu-r", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); !errors.Is(err, service.ErrModuleAlreadyCommissioned) && !errors.Is(err, service.ErrModuleRevoked) {
+	if _, err := svc.CommissionModule(ctx, "pm-0000000000d2", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); !errors.Is(err, service.ErrModuleAlreadyCommissioned) && !errors.Is(err, service.ErrModuleRevoked) {
 		t.Errorf("re-commission revoked module: got %v", err)
 	}
-	info, err := svc.GetModule(ctx, "acu-r")
+	info, err := svc.GetModule(ctx, "pm-0000000000d2")
 	if err != nil || info.Status != types.ModuleStatusRevoked {
 		t.Errorf("revoked module = %+v, %v", info, err)
 	}
@@ -218,15 +218,15 @@ func TestRetireDoor_ThroughService(t *testing.T) {
 	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "door-a", Name: "A"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	discover(t, conn, "acu-1")
-	if _, err := svc.CommissionModule(ctx, "acu-1", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); err != nil {
+	discover(t, conn, "pm-0000000000d1")
+	if _, err := svc.CommissionModule(ctx, "pm-0000000000d1", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
 
 	if _, err := svc.RetireDoor(ctx, "door-a", "adm"); !errors.Is(err, service.ErrDoorHasActiveModules) {
 		t.Fatalf("retire with active module: got %v", err)
 	}
-	if err := svc.RevokeModule(ctx, "acu-1", "adm"); err != nil {
+	if err := svc.RevokeModule(ctx, "pm-0000000000d1", "adm"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.RetireDoor(ctx, "door-a", "adm"); err != nil {
@@ -238,5 +238,26 @@ func TestRetireDoor_ThroughService(t *testing.T) {
 	}
 	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "door-a", Name: "A2"}, "adm"); !errors.Is(err, service.ErrDoorIDTaken) {
 		t.Errorf("reuse retired door id: got %v", err)
+	}
+}
+
+// Only chip-derived IDs ("pm-" + 12 lowercase hex) can be commissioned, so a
+// module running older firmware with a configured ID is discovered but never
+// trusted.
+func TestCommissionModule_RequiresChipDerivedID(t *testing.T) {
+	svc, conn := newAdminFixture(t)
+	ctx := context.Background()
+	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "door-a", Name: "A"}, "adm"); err != nil {
+		t.Fatal(err)
+	}
+	for _, id := range []string{"door-001", "pm-DCB4D9142518", "pm-dcb4d914251", "pm-dcb4d91425188", "dcb4d9142518"} {
+		discover(t, conn, id)
+		if _, err := svc.CommissionModule(ctx, id, types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); !errors.Is(err, service.ErrModuleIDFormat) {
+			t.Errorf("commission %q: got %v, want ErrModuleIDFormat", id, err)
+		}
+	}
+	discover(t, conn, "pm-dcb4d9142518")
+	if _, err := svc.CommissionModule(ctx, "pm-dcb4d9142518", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); err != nil {
+		t.Errorf("chip-derived ID: %v", err)
 	}
 }
