@@ -304,7 +304,9 @@ The overlay files (`sdkconfig.defaults`, `.dev`, `.prod`, `.ci`) are committed i
 
 ### Device configuration and secrets (NVS)
 
-The module ID, WiFi credentials, server host, gRPC port and HMAC secret are read at boot from the `portunus` NVS namespace, not from Kconfig. Building or flashing the app does **not** change them.
+WiFi credentials, server host, gRPC port and HMAC secret are read at boot from the `portunus` NVS namespace, not from Kconfig. Building or flashing the app does **not** change them.
+
+The **module ID** is not configured anywhere: the firmware derives it at boot from the chip's factory base MAC (eFuse), as `pm-` plus twelve lowercase hex digits, for example `pm-dcb4d9142518`. It is unique per chip, survives reflashing and NVS rewrites, and changes when the board is replaced, which is what the server's permanent module records rely on (a revoked chip stays revoked; replacement hardware is a new module). The boot log prints it (`Module ID: pm-…`), and with the board connected `task firmware:module-id` prints it from the MAC. The server commissions only IDs of this form. A `module_id` key left in NVS by older provisioning is ignored with a warning.
 
 ```bash
 cd access_module
@@ -316,7 +318,6 @@ task firmware:nvs:flash    # writes it to the nvs partition (offset from partiti
 
 | NVS key | Type | Meaning |
 |---|---|---|
-| `module_id` | string | Must match the module registered on the server |
 | `wifi_ssid`, `wifi_psk` | string | WiFi network |
 | `server_host` | string | Server LAN IP or name; must be covered by the server cert's SAN |
 | `grpc_port` | u16 | Server gRPC port (default deployment: 50051) |
@@ -401,7 +402,7 @@ The network menu holds timing only:
 - `PORTUNUS_SERVER_REQUEST_TIMEOUT_MS`
 - `PORTUNUS_SERVER_RECONNECT_MIN_MS`, `PORTUNUS_SERVER_RECONNECT_MAX_MS`
 
-The module ID, WiFi credentials, server host and port are NVS keys (see [Device configuration and secrets](#device-configuration-and-secrets-nvs)).
+WiFi credentials, server host and port are NVS keys (the module ID comes from the chip) (see [Device configuration and secrets](#device-configuration-and-secrets-nvs)).
 
 ### Hardware and timing configuration
 
@@ -657,9 +658,9 @@ For the current repo state, the most accurate firmware workflow is:
 2. run `task firmware:menuconfig` and, under **Module Variant**, select ACCESS_POINT or PROVISIONING_CONSOLE; set pins and hardware toggles as needed
 3. for a prod image, create the private CA once with `task certs:generate -- --ip <SERVER_IP>` (it pins `access_module/certs/ca_cert.pem` into the firmware)
 4. build with an explicit profile: `task firmware:build:prod` or `task firmware:build:dev` (never rely on the current `sdkconfig`)
-5. write the device config: copy `nvs_config.example.csv` to `nvs_config.csv`, fill in `module_id`, WiFi, `server_host`, `grpc_port` and `hmac_secret`, then `task firmware:nvs:gen` and `task firmware:nvs:flash` (see [Device configuration and secrets](#device-configuration-and-secrets-nvs)); note the module ID
+5. write the device config: copy `nvs_config.example.csv` to `nvs_config.csv`, fill in WiFi, `server_host`, `grpc_port` and `hmac_secret`, then `task firmware:nvs:gen` and `task firmware:nvs:flash` (see [Device configuration and secrets](#device-configuration-and-secrets-nvs))
 6. flash with `task firmware:flash-monitor`
-7. **register the module on the server** with that module ID: an unregistered module gets `unknown_module`; see [Register an access module](setup_server.md#register-an-access-module) (the local server profile pre-registers `door-001`, or the IDs in `PORTUNUS_KNOWN_MODULES`)
+7. **commission the module on the server**: its first heartbeat makes it appear as *discovered* under its `pm-…` ID (printed in the boot log); commission it onto its door from the admin UI or the API. Until then it gets `unknown_module`. See [Register an access module](setup_server.md#register-an-access-module)
 8. verify on the serial monitor that the gRPC connection, heartbeats and access requests succeed
 
 ---

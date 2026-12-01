@@ -617,15 +617,15 @@ Commissioning is permanent. An access control unit is bound to one door and a pr
 
 ### Local mode — automatic
 
-When `PORTUNUS_ENV=local`, the server auto-seeds a module with `module_id: door-001` on startup, or the comma-separated IDs in `PORTUNUS_KNOWN_MODULES`. If the module's NVS `module_id` matches (a dev image without NVS uses `CONFIG_PORTUNUS_DEV_MODULE_ID`, default `door-001-dev`), no manual registration is needed during development.
+When `PORTUNUS_ENV=local`, the server auto-seeds a module with `module_id: door-001` on startup, or the comma-separated IDs in `PORTUNUS_KNOWN_MODULES`, already commissioned on `door_main`. That is for API and curl testing: real firmware reports its chip-derived ID (`pm-` plus its factory MAC, printed in its boot log and by `task firmware:module-id`). Put that ID in `PORTUNUS_KNOWN_MODULES` to have it pre-seeded, or commission it from the admin UI after its first heartbeat.
 
 ### Production mode — commission after first contact
 
-In production, every module is commissioned by an admin. Flash the module (its `module_id` comes from the NVS config, `access_module/nvs_config.csv`, written with `task firmware:nvs:gen` and `task firmware:nvs:flash`) and let it send one heartbeat: it then appears in the module list as `discovered`. Commission it from its page in the admin UI (**Modules**), or log in (see [First-run admin credentials](#first-run-admin-credentials) above) and:
+In production, every module is commissioned by an admin. Flash the module and let it send one heartbeat: it then appears in the module list as `discovered`, under the ID derived from its chip's factory MAC (`pm-dcb4d9142518` in the examples below; the boot log prints it as `Module ID: pm-…`, and `task firmware:module-id` reads it from a connected board). Only IDs of that form can be commissioned (`invalid_module_id` otherwise), so a module still running firmware with a configured ID must be updated first. Commission it from its page in the admin UI (**Modules**), or log in (see [First-run admin credentials](#first-run-admin-credentials) above) and:
 
 ```bash
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/modules/door-001/commission \
+  -X POST https://localhost:8443/admin/v1/modules/pm-dcb4d9142518/commission \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
   -d '{
@@ -647,7 +647,7 @@ Expected response (200):
 {
   "ok": true,
   "module": {
-    "module_id": "door-001",
+    "module_id": "pm-dcb4d9142518",
     "door_id": "door_main",
     "display_name": "Main entrance",
     "enabled": true,

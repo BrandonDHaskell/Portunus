@@ -108,7 +108,7 @@ task firmware:build:dev       # dev overlay
 
 `firmware:build:prod` and `firmware:build:dev` always start from their overlay (they delete `sdkconfig` first, after saving your per-device hardware settings to `sdkconfig.defaults.local`), so no clean is needed when switching. `firmware:build:prod` then runs `scripts/assert_secure_build.sh --prod` on the compiled `sdkconfig.h` and fails if the image is not deployable.
 
-No secret is compiled into the firmware. The module ID, WiFi credentials, server host, gRPC port and HMAC secret are read from NVS at boot (see [Firmware Setup: Device configuration and secrets](setup_firmware.md#device-configuration-and-secrets-nvs)).
+No secret is compiled into the firmware. WiFi credentials, server host, gRPC port and HMAC secret are read from NVS at boot (see [Firmware Setup: Device configuration and secrets](setup_firmware.md#device-configuration-and-secrets-nvs)). The module ID is derived from the chip's factory MAC (`pm-…`), not configured.
 
 ---
 
@@ -149,7 +149,7 @@ curl -sS --cacert certs/ca.pem -o /dev/null -w '%{http_code}\n' https://<PI_IP>:
 task firmware:flash-monitor
 ```
 
-If the module's device config (WiFi, server host, module ID, HMAC secret) is new or changed, write NVS first: `task firmware:nvs:gen` then `task firmware:nvs:flash`. Flashing the app does not touch NVS.
+If the module's device config (WiFi, server host, HMAC secret) is new or changed, write NVS first: `task firmware:nvs:gen` then `task firmware:nvs:flash`. Flashing the app does not touch NVS.
 
 Verify on the serial monitor: WiFi connects, heartbeat succeeds with `known=1`, and a card tap produces a decision (ACCESS_POINT) or a pending authorization (PROVISIONING_CONSOLE).
 

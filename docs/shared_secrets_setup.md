@@ -288,7 +288,6 @@ Current firmware always talks gRPC over TLS; there is no transport option. Where
 |---|---|---|
 | `server_host` | Server IP or hostname; must be covered by the server cert's SAN | `192.168.1.100` |
 | `grpc_port` | Server gRPC port; must match `PORTUNUS_GRPC_ADDR` | `50051` |
-| `module_id` | Must match the module registered on the server | `front-door` |
 
 Request timeouts and reconnect backoff are Kconfig, under **Network Configuration**. The server must expose `PORTUNUS_GRPC_ADDR`; it serves gRPC and the HTTPS admin API on different ports with the same certificate.
 
@@ -337,7 +336,7 @@ export PORTUNUS_GRPC_ADDR=:50051
 cp access_module/nvs_config.example.csv access_module/nvs_config.csv
 ```
 
-Fill in `module_id`, `wifi_ssid`, `wifi_psk`, `server_host` (`192.168.1.100`), `grpc_port` (`50051`) and `hmac_secret` (the server's secret). Set hardware options (variant, pins) with `task firmware:menuconfig` if needed; security options come from the prod profile.
+Fill in `wifi_ssid`, `wifi_psk`, `server_host` (`192.168.1.100`), `grpc_port` (`50051`) and `hmac_secret` (the server's secret). Set hardware options (variant, pins) with `task firmware:menuconfig` if needed; security options come from the prod profile.
 
 ### 5.5 Build and flash
 

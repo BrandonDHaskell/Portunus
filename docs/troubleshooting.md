@@ -221,7 +221,7 @@ curl -s -b /tmp/portunus-cookies.txt \
   -d '{"door_id": "door_main", "display_name": "Main entrance"}' | jq .
 ```
 
-A revoked module cannot be commissioned again: give the hardware a new module ID and commission that.
+A revoked module cannot be commissioned again. Its ID is its chip's MAC, so a revoked board stays revoked; replacement hardware arrives with its own ID. A module whose ID is not `pm-` plus twelve hex digits runs older firmware that used a configured ID: update its firmware (`invalid_module_id`).
 
 See [Register an access module](setup_server.md#register-an-access-module). In dev mode, `door-001` is registered automatically on startup.
 
@@ -280,7 +280,7 @@ Work through these in order:
 
 ### `unknown_module` in access responses
 
-The `module_id` sent by the firmware is not registered in the server database. This is the same root cause as `"known": false` — see [Heartbeat shows `"known": false`](#heartbeat-shows-known-false).
+The module (identified by its chip-derived `pm-…` ID) is not commissioned, or was revoked. This is the same root cause as `"known": false` — see [Heartbeat shows `"known": false`](#heartbeat-shows-known-false).
 
 ---
 

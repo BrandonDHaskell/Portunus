@@ -438,7 +438,7 @@ Admin endpoints (`/admin/v1/*`) are protected by session-based authentication. A
 
 ### Firmware secrets
 
-The HMAC pre-shared key, WiFi credentials, module ID and server address are stored in the `portunus` NVS namespace, separate from the firmware image, and written with `task firmware:nvs:gen` and `task firmware:nvs:flash`. NVS is not encrypted yet, so physical access to a module exposes them; encrypted NVS, secure boot and flash encryption are on the roadmap.
+The HMAC pre-shared key, WiFi credentials and server address are stored in the `portunus` NVS namespace (the module ID is derived from the chip's factory MAC, `pm-…`, so it cannot be mistyped and changes only with the hardware), separate from the firmware image, and written with `task firmware:nvs:gen` and `task firmware:nvs:flash`. NVS is not encrypted yet, so physical access to a module exposes them; encrypted NVS, secure boot and flash encryption are on the roadmap.
 
 ---
 
@@ -465,4 +465,4 @@ The HMAC pre-shared key, WiFi credentials, module ID and server address are stor
 | Forward-only migrations | No down migrations; schema changes apply at startup. Some migrations drop or rebuild tables, so take a database backup before upgrading the server. |
 | Server-side access decisions | The ESP32 never decides access locally — it always asks the server. This centralizes policy, simplifies the firmware, and ensures the audit trail is complete. Offline behavior is a planned future enhancement. |
 | WiFi as service, not module | WiFi is platform-intrinsic on ESP32. A service is sufficient unless alternative transports (Ethernet, cellular) are introduced, at which point it could be promoted to a full module. |
-| Kconfig for build-time configuration, NVS for device configuration | Dev/prod differences are managed through sdkconfig overlays, and build-time parameters are tunable via `menuconfig`. Per-device values (module ID, WiFi, server address, HMAC secret) live in NVS so one image serves many modules and secrets stay out of the binary. |
+| Kconfig for build-time configuration, NVS for device configuration | Dev/prod differences are managed through sdkconfig overlays, and build-time parameters are tunable via `menuconfig`. Per-device values (WiFi, server address, HMAC secret) live in NVS so one image serves many modules and secrets stay out of the binary. The module ID is neither: it is read from the chip, so every commissioned module is one specific piece of hardware. |

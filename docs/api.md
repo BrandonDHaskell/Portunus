@@ -252,7 +252,7 @@ Change the authenticated user's password. Requires a valid session; no additiona
 
 ### Modules
 
-A module appears the first time it reports in (heartbeat or request), under the ID its hardware gives it, with `status: "discovered"`. It is then commissioned once, with a type and (for an access control unit) a door. **The type and door are fixed from then on**: access is granted to doors, so moving a module between doors would silently move who can open them. To replace hardware, revoke the old module and commission the new one; the door's grants are untouched. Modules are never deleted, and **a revoke is permanent**: a revoked module ID is never trusted or commissioned again.
+A module appears the first time it reports in (heartbeat or request), under the ID its hardware gives it, with `status: "discovered"`. Firmware derives that ID from the chip's factory MAC: `pm-` plus twelve lowercase hex digits, for example `pm-dcb4d9142518`. Only IDs of that form can be commissioned, so every commissioned module is one specific chip. It is then commissioned once, with a type and (for an access control unit) a door. **The type and door are fixed from then on**: access is granted to doors, so moving a module between doors would silently move who can open them. To replace hardware, revoke the old module and commission the new one; the door's grants are untouched. Modules are never deleted, and **a revoke is permanent**: a revoked module ID is never trusted or commissioned again.
 
 #### GET /admin/v1/modules
 
@@ -265,7 +265,7 @@ List all modules, revoked ones included.
   "ok": true,
   "modules": [
     {
-      "module_id": "door-001",
+      "module_id": "pm-dcb4d9142518",
       "door_id": "door_main",
       "display_name": "Main entrance",
       "module_type": "access_control_unit",
@@ -311,7 +311,7 @@ Commission a discovered module. Requires `module.register`.
 
 **Response (200):** `{"ok": true, "module": {...}}`.
 
-**Response (400):** `bad_json`, `invalid_module_type`, `module_door_required`, `module_door_not_allowed`, `module_location_required` or `door_not_found`. **Response (404):** module not found (it has never reported in). **Response (409):** `module_already_commissioned`, `module_revoked` or `door_retired`.
+**Response (400):** `bad_json`, `invalid_module_id` (not a chip-derived `pm-…` ID, so older firmware with a configured ID), `invalid_module_type`, `module_door_required`, `module_door_not_allowed`, `module_location_required` or `door_not_found`. **Response (404):** module not found (it has never reported in). **Response (409):** `module_already_commissioned`, `module_revoked` or `door_retired`.
 
 #### POST /admin/v1/modules/{module_id}/details
 
@@ -332,7 +332,7 @@ Permanently revoke a module (sets `enabled=0`, records `revoked_at`). The module
 **Response (200):**
 
 ```json
-{ "ok": true, "module_id": "door-001", "status": "revoked" }
+{ "ok": true, "module_id": "pm-dcb4d9142518", "status": "revoked" }
 ```
 
 **Response (404):** module not found. **Response (409):** `module_revoked` (already revoked).
@@ -680,7 +680,7 @@ the `ALLOW_*` switches accept only `true`, `false`, `1` or `0` (case-insensitive
 PORTUNUS_ENV=local PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true go run ./cmd/portunus-server
 ```
 
-The server seeds a default `door_main` door with a `door-001` module on it, and creates an `admin` account with a random password written to `initial-admin-password.txt` next to the database (`./data/` by default). The password must be changed before any other admin call works.
+The server seeds a default `door_main` door with a `door-001` module on it (a stand-in for curl testing; real firmware reports a `pm-…` chip ID), and creates an `admin` account with a random password written to `initial-admin-password.txt` next to the database (`./data/` by default). The password must be changed before any other admin call works.
 
 ```bash
 # Log in, change the bootstrap password, log in again
