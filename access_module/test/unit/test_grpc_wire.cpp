@@ -180,6 +180,49 @@ void test_decode_message_empty_and_null(void) {
     TEST_ASSERT_EQUAL_size_t(0, grpc_decode_message((const uint8_t *)"a", 1, out, 0));
 }
 
+/* WIRE-16: :authority is host:port, IPv6 literals bracketed. */
+void test_format_authority(void) {
+    char out[GRPC_AUTHORITY_MAX];
+    TEST_ASSERT_TRUE(grpc_format_authority("10.0.0.57", 50051, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("10.0.0.57:50051", out);
+    TEST_ASSERT_TRUE(grpc_format_authority("epiphany.local", 0, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("epiphany.local:0", out);
+    TEST_ASSERT_TRUE(grpc_format_authority("fe80::1", 65535, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("[fe80::1]:65535", out);
+    TEST_ASSERT_TRUE(grpc_format_authority("[::1]", 443, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("[::1]:443", out);
+}
+
+/* WIRE-17: bad input or overflow fails and leaves an empty string. */
+void test_format_authority_rejects(void) {
+    char out[16];
+    strcpy(out, "junk");
+    TEST_ASSERT_FALSE(grpc_format_authority("", 50051, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("", out);
+    strcpy(out, "junk");
+    TEST_ASSERT_FALSE(grpc_format_authority(nullptr, 50051, out, sizeof out));
+    TEST_ASSERT_EQUAL_STRING("", out);
+    /* "10.0.0.57:50051" is 15 chars: fits in 16, not in 15. */
+    TEST_ASSERT_TRUE(grpc_format_authority("10.0.0.57", 50051, out, 16));
+    TEST_ASSERT_FALSE(grpc_format_authority("10.0.0.57", 50051, out, 15));
+    TEST_ASSERT_EQUAL_STRING("", out);
+    TEST_ASSERT_FALSE(grpc_format_authority("h", 1, nullptr, 8));
+    TEST_ASSERT_FALSE(grpc_format_authority("h", 1, out, 0));
+}
+
+/* WIRE-18: the longest host NVS can hold still fits GRPC_AUTHORITY_MAX. */
+void test_format_authority_max_host(void) {
+    char host[256];
+    memset(host, 'a', 255);
+    host[255] = '\0';
+    char out[GRPC_AUTHORITY_MAX];
+    TEST_ASSERT_TRUE(grpc_format_authority(host, 65535, out, sizeof out));
+    TEST_ASSERT_EQUAL_size_t(255 + 6, strlen(out));
+    host[10] = ':';  /* forces brackets: the worst case */
+    TEST_ASSERT_TRUE(grpc_format_authority(host, 65535, out, sizeof out));
+    TEST_ASSERT_EQUAL_size_t(255 + 2 + 6, strlen(out));
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_encode_decode_roundtrip);
@@ -192,6 +235,9 @@ int main(void) {
     RUN_TEST(test_backoff_doubles_and_caps);
     RUN_TEST(test_backoff_disabled_and_inverted_bounds);
     RUN_TEST(test_backoff_large_bounds_do_not_overflow);
+    RUN_TEST(test_format_authority);
+    RUN_TEST(test_format_authority_rejects);
+    RUN_TEST(test_format_authority_max_host);
     RUN_TEST(test_decode_message_plain_and_percent);
     RUN_TEST(test_decode_message_malformed_percent);
     RUN_TEST(test_decode_message_sanitizes);
