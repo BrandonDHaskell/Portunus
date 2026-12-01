@@ -22,6 +22,7 @@ type ModuleRecord struct {
 	ModuleID       string
 	DoorID         string
 	DisplayName    string
+	Location       string // human description of where a PEU is; empty for ACUs
 	ModuleType     ModuleType
 	Enabled        bool
 	CommissionedAt *time.Time
@@ -39,20 +40,32 @@ type DoorRecord struct {
 	Name      string
 	Location  string
 	CreatedAt time.Time
+	RetiredAt *time.Time
 }
 
-// ModuleAdminStore extends DeviceStore with admin CRUD operations.
+// ModuleDetails are the human-facing fields of a module, the only ones that
+// can change after commissioning.
+type ModuleDetails struct {
+	DisplayName string
+	Location    string
+}
+
+// ModuleAdminStore extends DeviceStore with admin operations. Modules and
+// doors are never deleted, so an ID can never come back.
 type ModuleAdminStore interface {
-	// CommissionModule registers a module as enabled and commissioned with
-	// the given type. doorID must reference an existing door (validated by
-	// the caller). If the module row already exists it is promoted.
-	CommissionModule(ctx context.Context, moduleID, doorID, displayName string, moduleType ModuleType) error
+	// CommissionModule commissions a discovered module (one that has
+	// reported in but was never commissioned or revoked) with its fixed type
+	// and door. doorID is empty for a PEU. Returns ErrNotFound,
+	// ErrModuleAlreadyCommissioned or ErrModuleRevoked otherwise.
+	CommissionModule(ctx context.Context, moduleID, doorID string, details ModuleDetails, moduleType ModuleType) error
 
-	// RevokeModule marks a module as revoked (sets revoked_at_ms, enabled=0).
+	// UpdateModuleDetails changes a module's display name and location and
+	// returns the previous values. Returns ErrNotFound or ErrModuleRevoked.
+	UpdateModuleDetails(ctx context.Context, moduleID string, details ModuleDetails) (ModuleDetails, error)
+
+	// RevokeModule permanently revokes a module (sets revoked_at_ms,
+	// enabled=0). Returns ErrNotFound or ErrModuleRevoked.
 	RevokeModule(ctx context.Context, moduleID string) error
-
-	// DeleteModule removes a module row entirely.
-	DeleteModule(ctx context.Context, moduleID string) error
 
 	// GetModule returns a single module by ID. Returns nil if not found.
 	GetModule(ctx context.Context, moduleID string) (*ModuleRecord, error)
@@ -60,15 +73,19 @@ type ModuleAdminStore interface {
 	// ListModules returns all modules.
 	ListModules(ctx context.Context) ([]ModuleRecord, error)
 
-	// RegisterDoor creates a door entry.
+	// RegisterDoor creates a door. Returns ErrDoorIDTaken if the ID has ever
+	// been used, including by a retired door.
 	RegisterDoor(ctx context.Context, doorID, name, location string) error
 
 	// GetDoor returns a single door by ID, or ErrNotFound.
 	GetDoor(ctx context.Context, doorID string) (*DoorRecord, error)
 
-	// ListDoors returns all doors.
+	// ListDoors returns all doors, retired ones included.
 	ListDoors(ctx context.Context) ([]DoorRecord, error)
 
-	// DeleteDoor removes a door entry.
-	DeleteDoor(ctx context.Context, doorID string) error
+	// RetireDoor permanently retires a door and revokes every active grant on
+	// it, in one transaction, returning how many grants were revoked. Returns
+	// ErrNotFound, ErrDoorRetired, or ErrDoorHasActiveModules while a
+	// commissioned, unrevoked module is bound to it.
+	RetireDoor(ctx context.Context, doorID, actorUUID string) (revokedGrants int, err error)
 }

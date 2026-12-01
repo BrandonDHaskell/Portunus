@@ -10,10 +10,15 @@ import (
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 )
 
+// showAll reports whether a list page should include revoked modules or
+// retired doors (?all=1). They are permanent, so they are hidden, not gone.
+func showAll(r *http.Request) bool { return r.URL.Query().Get("all") == "1" }
+
 // ── Module list ───────────────────────────────────────────────────────────────
 
 func (s *Server) handleUIModulesList(w http.ResponseWriter, r *http.Request) {
 	d := newUIPageData(r, "modules")
+	d.ShowAll = showAll(r)
 
 	mods, err := s.adminService.ListModules(r.Context())
 	if err != nil {
@@ -21,7 +26,11 @@ func (s *Server) handleUIModulesList(w http.ResponseWriter, r *http.Request) {
 		d.Flash = "Failed to load modules."
 		d.FlashType = "error"
 	} else {
-		d.Modules = mods
+		for _, m := range mods {
+			if d.ShowAll || m.Status != types.ModuleStatusRevoked {
+				d.Modules = append(d.Modules, m)
+			}
+		}
 	}
 
 	render.render(w, "modules_list", d)
@@ -48,21 +57,190 @@ func (s *Server) handleUIModulesDetail(w http.ResponseWriter, r *http.Request) {
 		d.DeviceAuthFailure = &f
 	}
 
-	// Authorizations for this module.
-	if s.moduleAuthService != nil {
-		authRecs, err := s.moduleAuthService.ListByModule(r.Context(), moduleID)
-		if err != nil {
-			s.logger.Printf("ui list authorizations for module %s: %v", moduleID, err)
-		} else {
-			d.Authorizations = make([]types.ModuleAuthorizationInfo, len(authRecs))
-			for i := range authRecs {
-				d.Authorizations[i] = moduleAuthRecordToInfo(&authRecs[i])
+	if mod.DoorID != "" {
+		if door, err := s.adminService.GetDoor(r.Context(), mod.DoorID); err == nil {
+			d.Door = door
+		}
+	}
+
+	// Doors in service, for the commission form of a discovered module.
+	if mod.Status == types.ModuleStatusDiscovered {
+		d.Doors = s.activeDoors(r)
+	}
+
+	render.render(w, "modules_detail", d)
+}
+
+func (s *Server) activeDoors(r *http.Request) []types.DoorInfo {
+	doors, err := s.adminService.ListDoors(r.Context())
+	if err != nil {
+		s.logger.Printf("ui list doors: %v", err)
+		return nil
+	}
+	var active []types.DoorInfo
+	for _, door := range doors {
+		if !door.Retired {
+			active = append(active, door)
+		}
+	}
+	return active
+}
+
+// moduleErrorMessage turns a module lifecycle error into UI text.
+func (s *Server) moduleErrorMessage(op string, err error) string {
+	switch {
+	case errors.Is(err, service.ErrModuleDoorRequired):
+		return "Select a door for this access control unit."
+	case errors.Is(err, service.ErrModuleDoorNotAllowed):
+		return "A provisioning console has no door; give it a location instead."
+	case errors.Is(err, service.ErrModuleLocationRequired):
+		return "Enter where this provisioning console is."
+	case errors.Is(err, service.ErrDoorNotFound):
+		return "The selected door no longer exists."
+	case errors.Is(err, service.ErrDoorRetired):
+		return "The selected door is retired."
+	case errors.Is(err, service.ErrInvalidModuleType):
+		return "Invalid module type."
+	case errors.Is(err, service.ErrModuleAlreadyCommissioned):
+		return "This module is already commissioned. Its door and type cannot change."
+	case errors.Is(err, service.ErrModuleRevoked):
+		return "This module is revoked. Revocation is permanent."
+	}
+	s.logger.Printf("ui %s: %v", op, err)
+	return "Failed to " + op + "."
+}
+
+// ── Module commission / details / revoke ──────────────────────────────────────
+
+func (s *Server) handleUIModulesCommission(w http.ResponseWriter, r *http.Request) {
+	moduleID := r.PathValue("module_id")
+	back := "/admin/ui/modules/" + moduleID
+	if err := r.ParseForm(); err != nil {
+		flashRedirect(w, r, back, "Invalid form submission.", "error")
+		return
+	}
+
+	req := types.CommissionModuleRequest{
+		DoorID:      r.FormValue("door_id"),
+		DisplayName: r.FormValue("display_name"),
+		Location:    r.FormValue("location"),
+		ModuleType:  r.FormValue("module_type"),
+	}
+	if _, err := s.adminService.CommissionModule(r.Context(), moduleID, req, actorOf(r)); err != nil {
+		if errors.Is(err, service.ErrModuleNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		flashRedirect(w, r, back, s.moduleErrorMessage("commission module", err), "error")
+		return
+	}
+
+	s.logger.Printf("admin ui: commissioned module %s", moduleID)
+	flashRedirect(w, r, back, "Module commissioned.", "success")
+}
+
+func (s *Server) handleUIModulesDetails(w http.ResponseWriter, r *http.Request) {
+	moduleID := r.PathValue("module_id")
+	back := "/admin/ui/modules/" + moduleID
+	if err := r.ParseForm(); err != nil {
+		flashRedirect(w, r, back, "Invalid form submission.", "error")
+		return
+	}
+
+	req := types.UpdateModuleDetailsRequest{
+		DisplayName: r.FormValue("display_name"),
+		Location:    r.FormValue("location"),
+	}
+	if _, err := s.adminService.UpdateModuleDetails(r.Context(), moduleID, req, actorOf(r)); err != nil {
+		if errors.Is(err, service.ErrModuleNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		flashRedirect(w, r, back, s.moduleErrorMessage("update module", err), "error")
+		return
+	}
+	flashRedirect(w, r, back, "Module details saved.", "success")
+}
+
+func (s *Server) handleUIModulesRevoke(w http.ResponseWriter, r *http.Request) {
+	moduleID := r.PathValue("module_id")
+	back := "/admin/ui/modules/" + moduleID
+
+	if err := s.adminService.RevokeModule(r.Context(), moduleID, actorOf(r)); err != nil {
+		if errors.Is(err, service.ErrModuleNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		flashRedirect(w, r, back, s.moduleErrorMessage("revoke module", err), "error")
+		return
+	}
+
+	s.logger.Printf("admin ui: revoked module %s", moduleID)
+	flashRedirect(w, r, back, "Module revoked permanently.", "success")
+}
+
+// ── Doors list ────────────────────────────────────────────────────────────────
+
+func (s *Server) handleUIDoorsList(w http.ResponseWriter, r *http.Request) {
+	d := newUIPageData(r, "doors")
+	d.ShowAll = showAll(r)
+
+	doors, err := s.adminService.ListDoors(r.Context())
+	if err != nil {
+		s.logger.Printf("ui list doors: %v", err)
+		d.Flash = "Failed to load doors."
+		d.FlashType = "error"
+	} else {
+		for _, door := range doors {
+			if d.ShowAll || !door.Retired {
+				d.Doors = append(d.Doors, door)
 			}
 		}
 	}
 
-	// All members — used by the grant-authorization form.
-	if s.memberAccessService != nil {
+	render.render(w, "doors_list", d)
+}
+
+// ── Door detail ───────────────────────────────────────────────────────────────
+
+func (s *Server) handleUIDoorsDetail(w http.ResponseWriter, r *http.Request) {
+	doorID := r.PathValue("door_id")
+	d := newUIPageData(r, "doors")
+
+	door, err := s.adminService.GetDoor(r.Context(), doorID)
+	if err != nil {
+		if errors.Is(err, service.ErrDoorNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.logger.Printf("ui get door %s: %v", doorID, err)
+		flashRedirect(w, r, "/admin/ui/doors", "Failed to load door.", "error")
+		return
+	}
+	d.Door = door
+
+	// Modules bound to this door, revoked ones included: they are its history.
+	if mods, err := s.adminService.ListModules(r.Context()); err != nil {
+		s.logger.Printf("ui list modules for door %s: %v", doorID, err)
+	} else {
+		for _, m := range mods {
+			if m.DoorID == doorID {
+				d.Modules = append(d.Modules, m)
+			}
+		}
+	}
+
+	if s.doorAuthService != nil {
+		recs, err := s.doorAuthService.ListByDoor(r.Context(), doorID)
+		if err != nil {
+			s.logger.Printf("ui list authorizations for door %s: %v", doorID, err)
+		} else {
+			d.Authorizations = doorAuthInfos(recs)
+		}
+	}
+
+	// Members, for the grant form.
+	if s.memberAccessService != nil && !door.Retired {
 		members, err := s.memberAccessService.ListMembers(r.Context())
 		if err != nil {
 			s.logger.Printf("ui list members for grant form: %v", err)
@@ -71,209 +249,7 @@ func (s *Server) handleUIModulesDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// All doors — used by the assign-door form.
-	doors, err := s.adminService.ListDoors(r.Context())
-	if err != nil {
-		s.logger.Printf("ui list doors for module detail: %v", err)
-	} else {
-		d.Doors = doors
-	}
-
-	render.render(w, "modules_detail", d)
-}
-
-// ── Module register ───────────────────────────────────────────────────────────
-
-func (s *Server) handleUIModulesNew(w http.ResponseWriter, r *http.Request) {
-	d := newUIPageData(r, "modules")
-
-	doors, err := s.adminService.ListDoors(r.Context())
-	if err != nil {
-		s.logger.Printf("ui list doors for module register: %v", err)
-		d.Flash = "Failed to load doors."
-		d.FlashType = "error"
-	} else {
-		d.Doors = doors
-	}
-
-	render.render(w, "modules_register", d)
-}
-
-func (s *Server) handleUIModulesRegister(w http.ResponseWriter, r *http.Request) {
-	if err := r.ParseForm(); err != nil {
-		flashRedirect(w, r, "/admin/ui/modules/new", "Invalid form submission.", "error")
-		return
-	}
-
-	req := types.RegisterModuleRequest{
-		ModuleID:    r.FormValue("module_id"),
-		DoorID:      r.FormValue("door_id"),
-		DisplayName: r.FormValue("display_name"),
-		ModuleType:  r.FormValue("module_type"),
-	}
-
-	mod, err := s.adminService.RegisterModule(r.Context(), req, actorOf(r))
-	if err != nil {
-		msg := "Failed to register module."
-		switch {
-		case errors.Is(err, service.ErrModuleIDRequired):
-			msg = "Module ID is required."
-		case errors.Is(err, service.ErrModuleDoorRequired):
-			msg = "Select a door to commission this module."
-		case errors.Is(err, service.ErrDoorNotFound):
-			msg = "The selected door no longer exists."
-		case errors.Is(err, service.ErrInvalidModuleType):
-			msg = "Invalid module type."
-		default:
-			s.logger.Printf("ui register module: %v", err)
-		}
-		flashRedirect(w, r, "/admin/ui/modules/new", msg, "error")
-		return
-	}
-
-	s.logger.Printf("admin ui: registered module %s", mod.ModuleID)
-	flashRedirect(w, r, "/admin/ui/modules/"+mod.ModuleID, "Module registered.", "success")
-}
-
-// ── Module revoke / delete ────────────────────────────────────────────────────
-
-func (s *Server) handleUIModulesRevoke(w http.ResponseWriter, r *http.Request) {
-	moduleID := r.PathValue("module_id")
-
-	if err := s.adminService.RevokeModule(r.Context(), moduleID, actorOf(r)); err != nil {
-		if errors.Is(err, service.ErrModuleNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		s.logger.Printf("ui revoke module %s: %v", moduleID, err)
-		flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Failed to revoke module.", "error")
-		return
-	}
-
-	s.logger.Printf("admin ui: revoked module %s", moduleID)
-	flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Module revoked.", "success")
-}
-
-func (s *Server) handleUIModulesDelete(w http.ResponseWriter, r *http.Request) {
-	moduleID := r.PathValue("module_id")
-
-	if err := s.adminService.DeleteModule(r.Context(), moduleID, actorOf(r)); err != nil {
-		if errors.Is(err, service.ErrModuleNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		s.logger.Printf("ui delete module %s: %v", moduleID, err)
-		flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Failed to delete module.", "error")
-		return
-	}
-
-	s.logger.Printf("admin ui: deleted module %s", moduleID)
-	flashRedirect(w, r, "/admin/ui/modules", "Module deleted.", "success")
-}
-
-// ── Module authorizations (module-centric) ────────────────────────────────────
-
-func (s *Server) handleUIModulesGrantAuthorization(w http.ResponseWriter, r *http.Request) {
-	moduleID := r.PathValue("module_id")
-	if err := r.ParseForm(); err != nil {
-		flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Invalid form submission.", "error")
-		return
-	}
-
-	memberUUID := r.FormValue("member_uuid")
-	expiresAtStr := r.FormValue("expires_at")
-
-	var expiresAt *time.Time
-	if expiresAtStr != "" {
-		t, err := time.Parse("2006-01-02", expiresAtStr)
-		if err != nil {
-			flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Invalid expiry date format (use YYYY-MM-DD).", "error")
-			return
-		}
-		u := t.UTC()
-		expiresAt = &u
-	}
-
-	sess := sessionFromContext(r.Context())
-	actor := service.GrantActor{}
-	if sess != nil {
-		actor = service.GrantActor{
-			AdminUUID:  sess.AdminUUID,
-			MemberUUID: sess.MemberUUID,
-			Perms:      sess.Permissions,
-		}
-	}
-
-	if err := s.moduleAuthService.GrantAuthorization(r.Context(), actor, memberUUID, moduleID, expiresAt, ""); err != nil {
-		msg := "Failed to grant authorization."
-		switch {
-		case errors.Is(err, service.ErrAuthorizationAlreadyExists):
-			msg = "An active authorization already exists for that member."
-		case errors.Is(err, service.ErrGrantOutOfScope):
-			msg = "Your linked member does not currently hold access to that module."
-		case errors.Is(err, service.ErrMemberNotApproved):
-			msg = "This member must be approved before granting door access."
-		case errors.Is(err, service.ErrMemberNotFound):
-			msg = "Member not found."
-		case errors.Is(err, service.ErrMemberUUIDRequired), errors.Is(err, service.ErrModuleIDRequired):
-			msg = "Member and module are required."
-		default:
-			s.logger.Printf("ui grant authorization module=%s member=%s: %v", moduleID, memberUUID, err)
-		}
-		flashRedirect(w, r, "/admin/ui/modules/"+moduleID, msg, "error")
-		return
-	}
-
-	s.logger.Printf("admin ui: granted authorization module=%s member=%s by=%s", moduleID, memberUUID, actor.AdminUUID)
-	flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Authorization granted.", "success")
-}
-
-func (s *Server) handleUIModulesRevokeAuthorization(w http.ResponseWriter, r *http.Request) {
-	moduleID := r.PathValue("module_id")
-	memberUUID := r.PathValue("member_uuid")
-
-	sess := sessionFromContext(r.Context())
-	actor := service.GrantActor{}
-	if sess != nil {
-		actor = service.GrantActor{
-			AdminUUID:  sess.AdminUUID,
-			MemberUUID: sess.MemberUUID,
-			Perms:      sess.Permissions,
-		}
-	}
-
-	if err := s.moduleAuthService.RevokeAuthorization(r.Context(), actor, memberUUID, moduleID); err != nil {
-		switch {
-		case errors.Is(err, service.ErrAuthorizationNotFound):
-			flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "No active authorization found for that member.", "error")
-		case errors.Is(err, service.ErrGrantOutOfScope):
-			flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Your linked member does not currently hold access to that module.", "error")
-		default:
-			s.logger.Printf("ui revoke authorization module=%s member=%s: %v", moduleID, memberUUID, err)
-			flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Failed to revoke authorization.", "error")
-		}
-		return
-	}
-
-	s.logger.Printf("admin ui: revoked authorization module=%s member=%s by=%s", moduleID, memberUUID, actor.AdminUUID)
-	flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Authorization revoked.", "success")
-}
-
-// ── Doors list ────────────────────────────────────────────────────────────────
-
-func (s *Server) handleUIDoorsList(w http.ResponseWriter, r *http.Request) {
-	d := newUIPageData(r, "doors")
-
-	doors, err := s.adminService.ListDoors(r.Context())
-	if err != nil {
-		s.logger.Printf("ui list doors: %v", err)
-		d.Flash = "Failed to load doors."
-		d.FlashType = "error"
-	} else {
-		d.Doors = doors
-	}
-
-	render.render(w, "doors_list", d)
+	render.render(w, "doors_detail", d)
 }
 
 // ── Door register ─────────────────────────────────────────────────────────────
@@ -303,6 +279,8 @@ func (s *Server) handleUIDoorsCreate(w http.ResponseWriter, r *http.Request) {
 			msg = "Door ID is required."
 		case errors.Is(err, service.ErrDoorNameRequired):
 			msg = "Door name is required."
+		case errors.Is(err, service.ErrDoorIDTaken):
+			msg = "That door ID is already in use. Door IDs are never reused, even after a door is retired."
 		default:
 			s.logger.Printf("ui register door: %v", err)
 		}
@@ -311,26 +289,112 @@ func (s *Server) handleUIDoorsCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	s.logger.Printf("admin ui: registered door %s", req.DoorID)
-	flashRedirect(w, r, "/admin/ui/doors", "Door registered.", "success")
+	flashRedirect(w, r, "/admin/ui/doors/"+req.DoorID, "Door registered.", "success")
 }
 
-// ── Door delete ───────────────────────────────────────────────────────────────
+// ── Door retire ───────────────────────────────────────────────────────────────
 
-func (s *Server) handleUIDoorsDelete(w http.ResponseWriter, r *http.Request) {
+func (s *Server) handleUIDoorsRetire(w http.ResponseWriter, r *http.Request) {
 	doorID := r.PathValue("door_id")
+	back := "/admin/ui/doors/" + doorID
 
-	if err := s.adminService.DeleteDoor(r.Context(), doorID, actorOf(r)); err != nil {
-		if errors.Is(err, service.ErrDoorNotFound) {
+	n, err := s.adminService.RetireDoor(r.Context(), doorID, actorOf(r))
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrDoorNotFound):
 			http.NotFound(w, r)
-			return
+		case errors.Is(err, service.ErrDoorHasActiveModules):
+			flashRedirect(w, r, back, "Revoke this door's active modules before retiring it.", "error")
+		case errors.Is(err, service.ErrDoorRetired):
+			flashRedirect(w, r, back, "This door is already retired.", "error")
+		default:
+			s.logger.Printf("ui retire door %s: %v", doorID, err)
+			flashRedirect(w, r, back, "Failed to retire door.", "error")
 		}
-		s.logger.Printf("ui delete door %s: %v", doorID, err)
-		flashRedirect(w, r, "/admin/ui/doors", "Failed to delete door.", "error")
 		return
 	}
 
-	s.logger.Printf("admin ui: deleted door %s", doorID)
-	flashRedirect(w, r, "/admin/ui/doors", "Door deleted.", "success")
+	s.logger.Printf("admin ui: retired door %s (%d grants revoked)", doorID, n)
+	flashRedirect(w, r, back, "Door retired permanently.", "success")
+}
+
+// ── Door authorizations (door-centric) ────────────────────────────────────────
+
+// grantErrorMessage turns a grant/revoke error into UI text.
+func (s *Server) grantErrorMessage(op string, err error) string {
+	switch {
+	case errors.Is(err, service.ErrAuthorizationAlreadyExists):
+		return "An active authorization already exists for that member and door."
+	case errors.Is(err, service.ErrAuthorizationNotFound):
+		return "No active authorization found for that member and door."
+	case errors.Is(err, service.ErrGrantOutOfScope):
+		return "Your linked member does not currently hold access to that door."
+	case errors.Is(err, service.ErrMemberNotApproved):
+		return "This member must be approved before granting door access."
+	case errors.Is(err, service.ErrMemberNotFound):
+		return "Member not found."
+	case errors.Is(err, service.ErrDoorNotFound):
+		return "Door not found."
+	case errors.Is(err, service.ErrDoorRetired):
+		return "That door is retired."
+	case errors.Is(err, service.ErrMemberUUIDRequired), errors.Is(err, service.ErrDoorIDRequired):
+		return "Member and door are required."
+	}
+	s.logger.Printf("ui %s: %v", op, err)
+	return "Failed to " + op + "."
+}
+
+// parseUIExpiry parses an optional YYYY-MM-DD expiry form value.
+func parseUIExpiry(v string) (*time.Time, bool) {
+	if v == "" {
+		return nil, true
+	}
+	t, err := time.Parse("2006-01-02", v)
+	if err != nil {
+		return nil, false
+	}
+	u := t.UTC()
+	return &u, true
+}
+
+func (s *Server) handleUIDoorsGrantAuthorization(w http.ResponseWriter, r *http.Request) {
+	doorID := r.PathValue("door_id")
+	back := "/admin/ui/doors/" + doorID
+	if err := r.ParseForm(); err != nil {
+		flashRedirect(w, r, back, "Invalid form submission.", "error")
+		return
+	}
+
+	memberUUID := r.FormValue("member_uuid")
+	expiresAt, ok := parseUIExpiry(r.FormValue("expires_at"))
+	if !ok {
+		flashRedirect(w, r, back, "Invalid expiry date format (use YYYY-MM-DD).", "error")
+		return
+	}
+
+	actor := grantActorFrom(r)
+	if err := s.doorAuthService.GrantAuthorization(r.Context(), actor, memberUUID, doorID, expiresAt); err != nil {
+		flashRedirect(w, r, back, s.grantErrorMessage("grant authorization", err), "error")
+		return
+	}
+
+	s.logger.Printf("admin ui: granted authorization door=%s member=%s by=%s", doorID, memberUUID, actor.AdminUUID)
+	flashRedirect(w, r, back, "Authorization granted.", "success")
+}
+
+func (s *Server) handleUIDoorsRevokeAuthorization(w http.ResponseWriter, r *http.Request) {
+	doorID := r.PathValue("door_id")
+	memberUUID := r.PathValue("member_uuid")
+	back := "/admin/ui/doors/" + doorID
+
+	actor := grantActorFrom(r)
+	if err := s.doorAuthService.RevokeAuthorization(r.Context(), actor, memberUUID, doorID); err != nil {
+		flashRedirect(w, r, back, s.grantErrorMessage("revoke authorization", err), "error")
+		return
+	}
+
+	s.logger.Printf("admin ui: revoked authorization door=%s member=%s by=%s", doorID, memberUUID, actor.AdminUUID)
+	flashRedirect(w, r, back, "Authorization revoked.", "success")
 }
 
 // ── Route registration ────────────────────────────────────────────────────────
@@ -338,27 +402,18 @@ func (s *Server) handleUIDoorsDelete(w http.ResponseWriter, r *http.Request) {
 func (s *Server) uiModuleRoutes(mux *http.ServeMux) {
 	perm := requireUIPermission
 
-	// Module list + register
+	// Modules appear by reporting in; they are commissioned from their detail
+	// page and never deleted.
 	mux.HandleFunc("GET /admin/ui/modules",
 		perm(permissions.ModuleList, s.handleUIModulesList))
-	mux.HandleFunc("GET /admin/ui/modules/new",
-		perm(permissions.ModuleRegister, s.handleUIModulesNew))
-	mux.HandleFunc("POST /admin/ui/modules",
-		perm(permissions.ModuleRegister, s.handleUIModulesRegister))
-
-	// Module detail + actions
 	mux.HandleFunc("GET /admin/ui/modules/{module_id}",
 		perm(permissions.ModuleGet, s.handleUIModulesDetail))
+	mux.HandleFunc("POST /admin/ui/modules/{module_id}/commission",
+		perm(permissions.ModuleRegister, s.handleUIModulesCommission))
+	mux.HandleFunc("POST /admin/ui/modules/{module_id}/details",
+		perm(permissions.ModuleEdit, s.handleUIModulesDetails))
 	mux.HandleFunc("POST /admin/ui/modules/{module_id}/revoke",
 		perm(permissions.ModuleRevoke, s.handleUIModulesRevoke))
-	mux.HandleFunc("POST /admin/ui/modules/{module_id}/delete",
-		perm(permissions.ModuleDelete, s.handleUIModulesDelete))
-
-	// Module authorizations (module-centric; either _held or _any passes the gate).
-	mux.HandleFunc("POST /admin/ui/modules/{module_id}/authorizations",
-		requireUIEitherPermission(permissions.ModuleAuthGrantHeld, permissions.ModuleAuthGrantAny, s.handleUIModulesGrantAuthorization))
-	mux.HandleFunc("POST /admin/ui/modules/{module_id}/authorizations/{member_uuid}/revoke",
-		requireUIEitherPermission(permissions.ModuleAuthRevokeHeld, permissions.ModuleAuthRevokeAny, s.handleUIModulesRevokeAuthorization))
 
 	// Doors
 	mux.HandleFunc("GET /admin/ui/doors",
@@ -367,6 +422,14 @@ func (s *Server) uiModuleRoutes(mux *http.ServeMux) {
 		perm(permissions.DoorRegister, s.handleUIDoorsNew))
 	mux.HandleFunc("POST /admin/ui/doors",
 		perm(permissions.DoorRegister, s.handleUIDoorsCreate))
-	mux.HandleFunc("POST /admin/ui/doors/{door_id}/delete",
-		perm(permissions.DoorDelete, s.handleUIDoorsDelete))
+	mux.HandleFunc("GET /admin/ui/doors/{door_id}",
+		perm(permissions.DoorList, s.handleUIDoorsDetail))
+	mux.HandleFunc("POST /admin/ui/doors/{door_id}/retire",
+		perm(permissions.DoorRetire, s.handleUIDoorsRetire))
+
+	// Door authorizations (either _held or _any passes the gate).
+	mux.HandleFunc("POST /admin/ui/doors/{door_id}/authorizations",
+		requireUIEitherPermission(permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny, s.handleUIDoorsGrantAuthorization))
+	mux.HandleFunc("POST /admin/ui/doors/{door_id}/authorizations/{member_uuid}/revoke",
+		requireUIEitherPermission(permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny, s.handleUIDoorsRevokeAuthorization))
 }

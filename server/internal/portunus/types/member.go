@@ -46,27 +46,28 @@ type ListPendingAuthorizationsResponse struct {
 	Members []MemberInfo `json:"members"`
 }
 
-// ── Module authorization types ───────────────────────────────────────────────
+// ── Door authorization types ─────────────────────────────────────────────────
 
+// GrantAuthorizationRequest grants a member access to a door. The door comes
+// from the route. There is no time restriction: none is enforced, so the
+// REST decoder rejects one instead of granting at all hours.
 type GrantAuthorizationRequest struct {
-	MemberUUID      string `json:"member_uuid"`
-	ExpiresAt       string `json:"expires_at,omitempty"`       // RFC 3339; omit for no expiry
-	TimeRestriction string `json:"time_restriction,omitempty"` // JSON policy; omit for none
+	MemberUUID string `json:"member_uuid"`
+	ExpiresAt  string `json:"expires_at,omitempty"` // RFC 3339; omit for no expiry
 }
 
-type ModuleAuthorizationInfo struct {
+type DoorAuthorizationInfo struct {
 	AuthorizationID int64  `json:"authorization_id"`
 	MemberUUID      string `json:"member_uuid"`
-	ModuleID        string `json:"module_id"`
+	DoorID          string `json:"door_id"`
 	GrantedAt       string `json:"granted_at"`
 	GrantedByUUID   string `json:"granted_by_uuid,omitempty"`
 	ExpiresAt       string `json:"expires_at,omitempty"`
 	RevokedAt       string `json:"revoked_at,omitempty"`
 	RevokedByUUID   string `json:"revoked_by_uuid,omitempty"`
-	TimeRestriction string `json:"time_restriction,omitempty"`
 }
 
-type ListModuleAuthorizationsResponse struct {
-	OK             bool                      `json:"ok"`
-	Authorizations []ModuleAuthorizationInfo `json:"authorizations"`
+type ListDoorAuthorizationsResponse struct {
+	OK             bool                    `json:"ok"`
+	Authorizations []DoorAuthorizationInfo `json:"authorizations"`
 }

@@ -38,13 +38,23 @@ func ParseCredentialUID(s string) ([]byte, error) {
 }
 
 var (
-	ErrModuleIDRequired   = errors.New("module_id is required")
-	ErrModuleDoorRequired = errors.New("a door must be assigned to commission a module")
-	ErrDoorIDRequired     = errors.New("door_id is required")
-	ErrDoorNameRequired   = errors.New("door name is required")
-	ErrModuleNotFound     = errors.New("module not found")
-	ErrDoorNotFound       = errors.New("door not found")
-	ErrInvalidModuleType  = errors.New("module_type must be 'access_control_unit' or 'provisioning_enrollment_unit'")
+	ErrModuleIDRequired       = errors.New("module_id is required")
+	ErrModuleDoorRequired     = errors.New("a door must be assigned to commission an access control unit")
+	ErrModuleDoorNotAllowed   = errors.New("a provisioning console has no door; give it a location instead")
+	ErrModuleLocationRequired = errors.New("a provisioning console needs a location")
+	ErrDoorIDRequired         = errors.New("door_id is required")
+	ErrDoorNameRequired       = errors.New("door name is required")
+	ErrModuleNotFound         = errors.New("module not found")
+	ErrDoorNotFound           = errors.New("door not found")
+	ErrInvalidModuleType      = errors.New("module_type must be 'access_control_unit' or 'provisioning_enrollment_unit'")
+
+	// Lifecycle errors come from the store; re-exported so handlers can map
+	// them without importing the store package.
+	ErrModuleAlreadyCommissioned = store.ErrModuleAlreadyCommissioned
+	ErrModuleRevoked             = store.ErrModuleRevoked
+	ErrDoorIDTaken               = store.ErrDoorIDTaken
+	ErrDoorRetired               = store.ErrDoorRetired
+	ErrDoorHasActiveModules      = store.ErrDoorHasActiveModules
 )
 
 // AdminService manages modules and doors. Every change is written to the
@@ -67,6 +77,13 @@ var adminAuditReasons = []auditReason{
 	{ErrDoorIDRequired, "door_id_required"},
 	{ErrDoorNameRequired, "door_name_required"},
 	{ErrDoorNotFound, "door_not_found"},
+	{ErrModuleDoorNotAllowed, "door_not_allowed"},
+	{ErrModuleLocationRequired, "location_required"},
+	{ErrModuleAlreadyCommissioned, "already_commissioned"},
+	{ErrModuleRevoked, "module_revoked"},
+	{ErrDoorIDTaken, "door_id_taken"},
+	{ErrDoorRetired, "door_retired"},
+	{ErrDoorHasActiveModules, "door_has_active_modules"},
 }
 
 func (s *AdminService) audit(ctx context.Context, actorUUID, action, resourceType, resourceID string, err error, details map[string]any) {
@@ -89,23 +106,25 @@ func (s *AdminService) audit(ctx context.Context, actorUUID, action, resourceTyp
 
 // ── Modules ─────────────────────────────────────────────────────────────────
 
-// RegisterModule commissions a module onto a door.
-func (s *AdminService) RegisterModule(ctx context.Context, req types.RegisterModuleRequest, actorUUID string) (*types.ModuleInfo, error) {
-	info, err := s.registerModule(ctx, req)
-	s.audit(ctx, actorUUID, "module.register", "module", req.ModuleID, err,
-		map[string]any{"door_id": strings.TrimSpace(req.DoorID), "module_type": strings.TrimSpace(req.ModuleType)})
+// CommissionModule commissions a discovered module. Its type and door are
+// fixed from then on: an access control unit opens exactly one door, and a
+// provisioning console has no door, only a human-readable location. Moving
+// hardware means revoking this module and commissioning the new one.
+func (s *AdminService) CommissionModule(ctx context.Context, moduleID string, req types.CommissionModuleRequest, actorUUID string) (*types.ModuleInfo, error) {
+	info, err := s.commissionModule(ctx, moduleID, req)
+	s.audit(ctx, actorUUID, "module.commission", "module", moduleID, err, map[string]any{
+		"door_id":      strings.TrimSpace(req.DoorID),
+		"module_type":  strings.TrimSpace(req.ModuleType),
+		"display_name": strings.TrimSpace(req.DisplayName),
+		"location":     strings.TrimSpace(req.Location),
+	})
 	return info, err
 }
 
-func (s *AdminService) registerModule(ctx context.Context, req types.RegisterModuleRequest) (*types.ModuleInfo, error) {
-	moduleID := strings.TrimSpace(req.ModuleID)
+func (s *AdminService) commissionModule(ctx context.Context, moduleID string, req types.CommissionModuleRequest) (*types.ModuleInfo, error) {
+	moduleID = strings.TrimSpace(moduleID)
 	if moduleID == "" {
 		return nil, ErrModuleIDRequired
-	}
-
-	doorID := strings.TrimSpace(req.DoorID)
-	if doorID == "" {
-		return nil, ErrModuleDoorRequired
 	}
 
 	moduleType := store.ModuleType(strings.TrimSpace(req.ModuleType))
@@ -116,14 +135,39 @@ func (s *AdminService) registerModule(ctx context.Context, req types.RegisterMod
 		return nil, ErrInvalidModuleType
 	}
 
-	if _, err := s.moduleStore.GetDoor(ctx, doorID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, ErrDoorNotFound
+	doorID := strings.TrimSpace(req.DoorID)
+	details := store.ModuleDetails{
+		DisplayName: strings.TrimSpace(req.DisplayName),
+		Location:    strings.TrimSpace(req.Location),
+	}
+	switch moduleType {
+	case store.ModuleTypePEU:
+		if doorID != "" {
+			return nil, ErrModuleDoorNotAllowed
 		}
-		return nil, fmt.Errorf("commission module: verify door: %w", err)
+		if details.Location == "" {
+			return nil, ErrModuleLocationRequired
+		}
+	default:
+		if doorID == "" {
+			return nil, ErrModuleDoorRequired
+		}
+		door, err := s.moduleStore.GetDoor(ctx, doorID)
+		if err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return nil, ErrDoorNotFound
+			}
+			return nil, fmt.Errorf("commission module: verify door: %w", err)
+		}
+		if door.RetiredAt != nil {
+			return nil, ErrDoorRetired
+		}
 	}
 
-	if err := s.moduleStore.CommissionModule(ctx, moduleID, doorID, req.DisplayName, moduleType); err != nil {
+	if err := s.moduleStore.CommissionModule(ctx, moduleID, doorID, details, moduleType); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, ErrModuleNotFound
+		}
 		return nil, fmt.Errorf("commission module: %w", err)
 	}
 
@@ -131,8 +175,53 @@ func (s *AdminService) registerModule(ctx context.Context, req types.RegisterMod
 	if err != nil {
 		return nil, fmt.Errorf("get module after commission: %w", err)
 	}
-
 	return moduleRecordToInfo(rec), nil
+}
+
+// UpdateModuleDetails changes a module's display name and location. The audit
+// entry records both the old and the new values.
+func (s *AdminService) UpdateModuleDetails(ctx context.Context, moduleID string, req types.UpdateModuleDetailsRequest, actorUUID string) (*types.ModuleInfo, error) {
+	details := store.ModuleDetails{
+		DisplayName: strings.TrimSpace(req.DisplayName),
+		Location:    strings.TrimSpace(req.Location),
+	}
+	auditDetails := map[string]any{"display_name": details.DisplayName, "location": details.Location}
+	info, prev, err := s.updateModuleDetails(ctx, moduleID, details)
+	if err == nil {
+		auditDetails["previous_display_name"] = prev.DisplayName
+		auditDetails["previous_location"] = prev.Location
+	}
+	s.audit(ctx, actorUUID, "module.update_details", "module", moduleID, err, auditDetails)
+	return info, err
+}
+
+func (s *AdminService) updateModuleDetails(ctx context.Context, moduleID string, details store.ModuleDetails) (*types.ModuleInfo, store.ModuleDetails, error) {
+	moduleID = strings.TrimSpace(moduleID)
+	if moduleID == "" {
+		return nil, store.ModuleDetails{}, ErrModuleIDRequired
+	}
+	rec, err := s.moduleStore.GetModule(ctx, moduleID)
+	if err != nil {
+		return nil, store.ModuleDetails{}, err
+	}
+	if rec == nil {
+		return nil, store.ModuleDetails{}, ErrModuleNotFound
+	}
+	if rec.ModuleType == store.ModuleTypePEU && rec.CommissionedAt != nil && details.Location == "" {
+		return nil, store.ModuleDetails{}, ErrModuleLocationRequired
+	}
+	prev, err := s.moduleStore.UpdateModuleDetails(ctx, moduleID, details)
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, store.ModuleDetails{}, ErrModuleNotFound
+		}
+		return nil, store.ModuleDetails{}, fmt.Errorf("update module details: %w", err)
+	}
+	rec, err = s.moduleStore.GetModule(ctx, moduleID)
+	if err != nil {
+		return nil, prev, fmt.Errorf("get module after update: %w", err)
+	}
+	return moduleRecordToInfo(rec), prev, nil
 }
 
 func (s *AdminService) ListModules(ctx context.Context) ([]types.ModuleInfo, error) {
@@ -159,7 +248,9 @@ func (s *AdminService) GetModule(ctx context.Context, moduleID string) (*types.M
 	return moduleRecordToInfo(rec), nil
 }
 
-// RevokeModule takes a module out of service; its taps become unknown_module.
+// RevokeModule permanently takes a module out of service; its taps become
+// unknown_module and its ID can never be commissioned again. Grants are on
+// doors, so revoking a module changes no member's access.
 func (s *AdminService) RevokeModule(ctx context.Context, moduleID, actorUUID string) error {
 	err := s.revokeModule(ctx, moduleID)
 	s.audit(ctx, actorUUID, "module.revoke", "module", moduleID, err, nil)
@@ -174,27 +265,10 @@ func (s *AdminService) revokeModule(ctx context.Context, moduleID string) error 
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrModuleNotFound
 		}
-		return fmt.Errorf("revoke module: %w", err)
-	}
-	return nil
-}
-
-// DeleteModule removes a module record.
-func (s *AdminService) DeleteModule(ctx context.Context, moduleID, actorUUID string) error {
-	err := s.deleteModule(ctx, moduleID)
-	s.audit(ctx, actorUUID, "module.delete", "module", moduleID, err, nil)
-	return err
-}
-
-func (s *AdminService) deleteModule(ctx context.Context, moduleID string) error {
-	if strings.TrimSpace(moduleID) == "" {
-		return ErrModuleIDRequired
-	}
-	if err := s.moduleStore.DeleteModule(ctx, moduleID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrModuleNotFound
+		if errors.Is(err, store.ErrModuleRevoked) {
+			return err
 		}
-		return fmt.Errorf("delete module: %w", err)
+		return fmt.Errorf("revoke module: %w", err)
 	}
 	return nil
 }
@@ -236,7 +310,10 @@ func (s *AdminService) registerDoor(ctx context.Context, req types.RegisterDoorR
 	}
 
 	if err := s.moduleStore.RegisterDoor(ctx, doorID, name, req.Location); err != nil {
-		return nil, err
+		if errors.Is(err, store.ErrDoorIDTaken) {
+			return nil, err
+		}
+		return nil, fmt.Errorf("register door: %w", err)
 	}
 
 	return &types.DoorInfo{
@@ -255,34 +332,53 @@ func (s *AdminService) ListDoors(ctx context.Context) ([]types.DoorInfo, error) 
 
 	infos := make([]types.DoorInfo, len(recs))
 	for i := range recs {
-		infos[i] = types.DoorInfo{
-			DoorID:    recs[i].DoorID,
-			Name:      recs[i].Name,
-			Location:  recs[i].Location,
-			CreatedAt: recs[i].CreatedAt.Format(time.RFC3339),
-		}
+		infos[i] = doorRecordToInfo(&recs[i])
 	}
 	return infos, nil
 }
 
-// DeleteDoor removes a door.
-func (s *AdminService) DeleteDoor(ctx context.Context, doorID, actorUUID string) error {
-	err := s.deleteDoor(ctx, doorID)
-	s.audit(ctx, actorUUID, "door.delete", "door", doorID, err, nil)
-	return err
+// GetDoor returns one door, retired or not.
+func (s *AdminService) GetDoor(ctx context.Context, doorID string) (*types.DoorInfo, error) {
+	rec, err := s.moduleStore.GetDoor(ctx, strings.TrimSpace(doorID))
+	if err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return nil, ErrDoorNotFound
+		}
+		return nil, err
+	}
+	info := doorRecordToInfo(rec)
+	return &info, nil
 }
 
-func (s *AdminService) deleteDoor(ctx context.Context, doorID string) error {
-	if strings.TrimSpace(doorID) == "" {
-		return ErrDoorIDRequired
+// RetireDoor permanently retires a door. Allowed only once no active module
+// is bound to it; every active grant on the door is revoked in the same
+// transaction and kept as history. The door ID is never reused.
+func (s *AdminService) RetireDoor(ctx context.Context, doorID, actorUUID string) (int, error) {
+	n, err := s.retireDoor(ctx, doorID, actorUUID)
+	var details map[string]any
+	if err == nil {
+		details = map[string]any{"revoked_grants": n}
 	}
-	if err := s.moduleStore.DeleteDoor(ctx, doorID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrDoorNotFound
+	s.audit(ctx, actorUUID, "door.retire", "door", doorID, err, details)
+	return n, err
+}
+
+func (s *AdminService) retireDoor(ctx context.Context, doorID, actorUUID string) (int, error) {
+	doorID = strings.TrimSpace(doorID)
+	if doorID == "" {
+		return 0, ErrDoorIDRequired
+	}
+	n, err := s.moduleStore.RetireDoor(ctx, doorID, actorUUID)
+	if err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			return 0, ErrDoorNotFound
+		case errors.Is(err, store.ErrDoorRetired), errors.Is(err, store.ErrDoorHasActiveModules):
+			return 0, err
 		}
-		return fmt.Errorf("delete door: %w", err)
+		return 0, fmt.Errorf("retire door: %w", err)
 	}
-	return nil
+	return n, nil
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────
@@ -305,6 +401,7 @@ func moduleRecordToInfo(rec *store.ModuleRecord) *types.ModuleInfo {
 		ModuleID:      rec.ModuleID,
 		DoorID:        rec.DoorID,
 		DisplayName:   rec.DisplayName,
+		Location:      rec.Location,
 		ModuleType:    string(rec.ModuleType),
 		Status:        deriveModuleStatus(rec),
 		Enabled:       rec.Enabled,
@@ -322,6 +419,20 @@ func moduleRecordToInfo(rec *store.ModuleRecord) *types.ModuleInfo {
 	}
 	if rec.LastSeenAt != nil {
 		info.LastSeenAt = rec.LastSeenAt.Format(time.RFC3339)
+	}
+	return info
+}
+
+func doorRecordToInfo(rec *store.DoorRecord) types.DoorInfo {
+	info := types.DoorInfo{
+		DoorID:    rec.DoorID,
+		Name:      rec.Name,
+		Location:  rec.Location,
+		Retired:   rec.RetiredAt != nil,
+		CreatedAt: rec.CreatedAt.Format(time.RFC3339),
+	}
+	if rec.RetiredAt != nil {
+		info.RetiredAt = rec.RetiredAt.Format(time.RFC3339)
 	}
 	return info
 }

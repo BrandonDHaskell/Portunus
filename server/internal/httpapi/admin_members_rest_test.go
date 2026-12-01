@@ -175,40 +175,43 @@ func TestAdminREST_AttachCredentialConflicts(t *testing.T) {
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members/no-such/credential", map[string]string{"credential_id": "04:00:00:09"}, h.Admin), http.StatusNotFound, "not_found")
 }
 
-func TestAdminREST_ModuleAuthorizations(t *testing.T) {
+func TestAdminREST_DoorAuthorizations(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	h.seedKnownModule("door-a")
+	h.seedDoor("door-a")
 	m := h.seedActiveMember("dddddddd-0000-4000-8000-0000000000e1")
-	grant := "/admin/v1/modules/door-a/authorizations"
+	grant := "/admin/v1/doors/door-a/authorizations"
 
 	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{}, h.Admin), http.StatusBadRequest, "missing_member_uuid")
 	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"member_uuid": m, "expires_at": "later"}, h.Admin), http.StatusBadRequest, "invalid_expires_at")
+	// time_restriction is not enforced, so it is refused rather than ignored.
+	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"member_uuid": m, "time_restriction": `{"days":"mon-fri"}`}, h.Admin), http.StatusBadRequest, "bad_json")
 	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"member_uuid": "no-such"}, h.Admin), http.StatusNotFound, "not_found")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/no-door/authorizations", map[string]string{"member_uuid": m}, h.Admin), http.StatusNotFound, "door_not_found")
 	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"member_uuid": m, "expires_at": "2030-06-01T00:00:00Z"}, h.Admin), http.StatusCreated, "")
 	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"member_uuid": m}, h.Admin), http.StatusConflict, "authorization_exists")
 
 	// A held-scope operator with no linked member is out of scope.
-	held := h.sessionWith([]string{permissions.ModuleAuthGrantHeld, permissions.ModuleAuthRevokeHeld}, false)
+	held := h.sessionWith([]string{permissions.DoorAuthGrantHeld, permissions.DoorAuthRevokeHeld}, false)
 	expectStatus(t, h.rest(http.MethodDelete, grant+"/"+m, nil, held), http.StatusForbidden, "grant_out_of_scope")
 
-	var byModule, byMember types.ListModuleAuthorizationsResponse
-	decodeJSON(t, h.rest(http.MethodGet, grant, nil, h.Admin), &byModule)
+	var byDoor, byMember types.ListDoorAuthorizationsResponse
+	decodeJSON(t, h.rest(http.MethodGet, grant, nil, h.Admin), &byDoor)
 	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/members/"+m+"/authorizations", nil, h.Admin), &byMember)
-	for name, l := range map[string]types.ListModuleAuthorizationsResponse{"by module": byModule, "by member": byMember} {
+	for name, l := range map[string]types.ListDoorAuthorizationsResponse{"by door": byDoor, "by member": byMember} {
 		if len(l.Authorizations) != 1 {
 			t.Fatalf("%s: %d authorizations", name, len(l.Authorizations))
 		}
 		a := l.Authorizations[0]
-		if a.MemberUUID != m || a.ModuleID != "door-a" || a.ExpiresAt != "2030-06-01T00:00:00Z" || a.GrantedByUUID != h.adminUUID() || a.RevokedAt != "" {
+		if a.MemberUUID != m || a.DoorID != "door-a" || a.ExpiresAt != "2030-06-01T00:00:00Z" || a.GrantedByUUID != h.adminUUID() || a.RevokedAt != "" {
 			t.Fatalf("%s: %+v", name, a)
 		}
 	}
 
 	expectStatus(t, h.rest(http.MethodDelete, grant+"/"+m, nil, h.Admin), http.StatusOK, "")
 	expectStatus(t, h.rest(http.MethodDelete, grant+"/"+m, nil, h.Admin), http.StatusNotFound, "not_found")
-	decodeJSON(t, h.rest(http.MethodGet, grant, nil, h.Admin), &byModule)
-	if len(byModule.Authorizations) != 1 || byModule.Authorizations[0].RevokedAt == "" || byModule.Authorizations[0].RevokedByUUID != h.adminUUID() {
-		t.Fatalf("after revoke: %+v", byModule.Authorizations)
+	decodeJSON(t, h.rest(http.MethodGet, grant, nil, h.Admin), &byDoor)
+	if len(byDoor.Authorizations) != 1 || byDoor.Authorizations[0].RevokedAt == "" || byDoor.Authorizations[0].RevokedByUUID != h.adminUUID() {
+		t.Fatalf("after revoke: %+v", byDoor.Authorizations)
 	}
 }
 
@@ -218,32 +221,62 @@ func TestAdminREST_ModulesAndDoors(t *testing.T) {
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors", "x", h.Admin), http.StatusBadRequest, "bad_json")
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors", map[string]string{"door_id": "front"}, h.Admin), http.StatusBadRequest, "validation_error")
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors", map[string]string{"door_id": "front", "name": "Front Door"}, h.Admin), http.StatusCreated, "")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors", map[string]string{"door_id": "front", "name": "Again"}, h.Admin), http.StatusConflict, "door_id_taken")
 	var doors types.ListDoorsResponse
 	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/doors", nil, h.Admin), &doors)
 	if len(doors.Doors) != 1 || doors.Doors[0].Name != "Front Door" {
 		t.Fatalf("doors = %+v", doors.Doors)
 	}
 
+	// Modules are commissioned from discovery; no route creates one by ID.
+	h.discover("m-1")
+	h.discover("peu-1")
 	reg := "/admin/v1/modules"
-	expectStatus(t, h.rest(http.MethodPost, reg, "x", h.Admin), http.StatusBadRequest, "bad_json")
-	expectStatus(t, h.rest(http.MethodPost, reg, map[string]string{"door_id": "front"}, h.Admin), http.StatusBadRequest, "missing_module_id")
-	expectStatus(t, h.rest(http.MethodPost, reg, map[string]string{"module_id": "m-1"}, h.Admin), http.StatusBadRequest, "module_door_required")
-	expectStatus(t, h.rest(http.MethodPost, reg, map[string]string{"module_id": "m-1", "door_id": "nowhere"}, h.Admin), http.StatusBadRequest, "door_not_found")
-	expectStatus(t, h.rest(http.MethodPost, reg, map[string]string{"module_id": "m-1", "door_id": "front", "display_name": "Front reader"}, h.Admin), http.StatusCreated, "")
+	commission := reg + "/m-1/commission"
+	expectStatus(t, h.rest(http.MethodPost, commission, "x", h.Admin), http.StatusBadRequest, "bad_json")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/ghost/commission", map[string]string{"door_id": "front"}, h.Admin), http.StatusNotFound, "not_found")
+	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{}, h.Admin), http.StatusBadRequest, "module_door_required")
+	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{"door_id": "nowhere"}, h.Admin), http.StatusBadRequest, "door_not_found")
+	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{"module_type": "toaster"}, h.Admin), http.StatusBadRequest, "invalid_module_type")
+	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{"door_id": "front", "display_name": "Front reader"}, h.Admin), http.StatusOK, "")
+	expectStatus(t, h.rest(http.MethodPost, commission, map[string]string{"door_id": "front"}, h.Admin), http.StatusConflict, "module_already_commissioned")
+
+	peu := reg + "/peu-1/commission"
+	expectStatus(t, h.rest(http.MethodPost, peu, map[string]string{"module_type": "provisioning_enrollment_unit", "door_id": "front"}, h.Admin), http.StatusBadRequest, "module_door_not_allowed")
+	expectStatus(t, h.rest(http.MethodPost, peu, map[string]string{"module_type": "provisioning_enrollment_unit"}, h.Admin), http.StatusBadRequest, "module_location_required")
+	expectStatus(t, h.rest(http.MethodPost, peu, map[string]string{"module_type": "provisioning_enrollment_unit", "location": "Front desk"}, h.Admin), http.StatusOK, "")
+
+	expectStatus(t, h.rest(http.MethodPost, reg+"/m-1/details", map[string]string{"display_name": "Front entrance", "location": ""}, h.Admin), http.StatusOK, "")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/m-1/details", map[string]string{"door_id": "other"}, h.Admin), http.StatusBadRequest, "bad_json")
 
 	var got struct {
 		Module types.ModuleInfo `json:"module"`
 	}
 	decodeJSON(t, h.rest(http.MethodGet, reg+"/m-1", nil, h.Admin), &got)
-	if got.Module.ModuleID != "m-1" || got.Module.DoorID != "front" {
+	if got.Module.ModuleID != "m-1" || got.Module.DoorID != "front" || got.Module.DisplayName != "Front entrance" {
 		t.Fatalf("module = %+v", got.Module)
 	}
 	expectStatus(t, h.rest(http.MethodGet, reg+"/ghost", nil, h.Admin), http.StatusNotFound, "not_found")
 	var list types.ListModulesResponse
 	decodeJSON(t, h.rest(http.MethodGet, reg, nil, h.Admin), &list)
-	if len(list.Modules) != 1 {
+	if len(list.Modules) != 2 {
 		t.Fatalf("modules = %+v", list.Modules)
 	}
+
+	// Retire needs the door's modules revoked first; both are permanent.
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/front/retire", nil, h.Admin), http.StatusConflict, "door_has_active_modules")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/m-1/revoke", nil, h.Admin), http.StatusOK, "")
+	expectStatus(t, h.rest(http.MethodPost, reg+"/m-1/revoke", nil, h.Admin), http.StatusConflict, "module_revoked")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/front/retire", nil, h.Admin), http.StatusOK, "")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/front/retire", nil, h.Admin), http.StatusConflict, "door_retired")
+	var door struct {
+		Door types.DoorInfo `json:"door"`
+	}
+	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/doors/front", nil, h.Admin), &door)
+	if !door.Door.Retired {
+		t.Fatalf("door after retire = %+v", door.Door)
+	}
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors", map[string]string{"door_id": "front", "name": "New Front"}, h.Admin), http.StatusConflict, "door_id_taken")
 }
 
 func TestAdminREST_HealthReportsAuditState(t *testing.T) {

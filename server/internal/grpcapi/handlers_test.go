@@ -50,7 +50,7 @@ func newSQLiteServer(t *testing.T) (*grpcapi.Server, *sql.DB) {
 	access := service.NewAccessService(registry, service.AccessPolicy{}, events)
 	access.SetCredentialHashSecret(testCredSecret)
 	access.SetMemberAccessStore(members)
-	access.SetModuleAuthStore(sqlitestore.NewModuleAuthorizationStore(conn, w))
+	access.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(conn, w))
 
 	srv := grpcapi.NewServer(grpcapi.Dependencies{
 		Logger:           log.New(io.Discard, "", 0),
@@ -61,9 +61,18 @@ func newSQLiteServer(t *testing.T) (*grpcapi.Server, *sql.DB) {
 	return srv, conn
 }
 
+// seedModuleRow commissions a module. An access control unit gets a door of
+// its own (door "<id>-door"); a provisioning console has none.
 func seedModuleRow(t *testing.T, conn *sql.DB, id, moduleType string) {
 	t.Helper()
-	if _, err := conn.Exec(`INSERT INTO modules(module_id, enabled, commissioned_at_ms, module_type, created_at_ms, updated_at_ms) VALUES (?,1,1,?,0,0)`, id, moduleType); err != nil {
+	var door any
+	if moduleType == "access_control_unit" {
+		door = id + "-door"
+		if _, err := conn.Exec(`INSERT INTO doors(door_id, name, created_at_ms, updated_at_ms) VALUES (?,?,0,0)`, door, door); err != nil {
+			t.Fatalf("seed door: %v", err)
+		}
+	}
+	if _, err := conn.Exec(`INSERT INTO modules(module_id, door_id, enabled, commissioned_at_ms, module_type, created_at_ms, updated_at_ms) VALUES (?,?,1,1,?,0,0)`, id, door, moduleType); err != nil {
 		t.Fatalf("seed module: %v", err)
 	}
 }

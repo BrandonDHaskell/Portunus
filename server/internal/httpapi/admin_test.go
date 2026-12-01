@@ -168,50 +168,29 @@ func TestAdminAuth_ValidSession_200(t *testing.T) {
 
 // ── module lifecycle ──────────────────────────────────────────────────────────
 
-func TestAdminModules_RegisterRevokeDelete(t *testing.T) {
+// Modules are commissioned from discovery and never deleted; doors are
+// retired, never deleted. The old create-by-ID and DELETE routes are gone.
+func TestAdminModulesAndDoors_NoCreateByIDOrDelete(t *testing.T) {
 	ts, cookie := newAdminTestServer(t)
 	base := ts.URL
 
-	// Register the door that the module will be assigned to.
 	resp := do(t, adminReq(t, http.MethodPost, base+"/admin/v1/doors",
-		map[string]string{"door_id": "d-test", "name": "Test Door"}, cookie))
+		map[string]string{"door_id": "d-1", "name": "Front Door"}, cookie))
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusCreated {
 		t.Fatalf("register door: expected 201, got %d", resp.StatusCode)
 	}
 
-	resp = do(t, adminReq(t, http.MethodPost, base+"/admin/v1/modules",
-		map[string]string{"module_id": "door-001", "door_id": "d-test"}, cookie))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("register: expected 201, got %d", resp.StatusCode)
-	}
-
-	resp = do(t, adminReq(t, http.MethodPost, base+"/admin/v1/modules/door-001/revoke", nil, cookie))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("revoke: expected 200, got %d", resp.StatusCode)
-	}
-
-	resp = do(t, adminReq(t, http.MethodDelete, base+"/admin/v1/modules/door-001", nil, cookie))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("delete: expected 200, got %d", resp.StatusCode)
-	}
-
-	resp = do(t, adminReq(t, http.MethodGet, base+"/admin/v1/modules/door-001", nil, cookie))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("expected 404 after delete, got %d", resp.StatusCode)
-	}
-}
-
-func TestAdminModules_DeleteNotFound_404(t *testing.T) {
-	ts, cookie := newAdminTestServer(t)
-	resp := do(t, adminReq(t, http.MethodDelete, ts.URL+"/admin/v1/modules/nonexistent", nil, cookie))
-	defer resp.Body.Close()
-	if resp.StatusCode != http.StatusNotFound {
-		t.Errorf("expected 404, got %d", resp.StatusCode)
+	for _, r := range []struct{ method, path string }{
+		{http.MethodPost, "/admin/v1/modules"},
+		{http.MethodDelete, "/admin/v1/modules/door-001"},
+		{http.MethodDelete, "/admin/v1/doors/d-1"},
+	} {
+		resp := do(t, adminReq(t, r.method, base+r.path, map[string]string{"module_id": "door-001", "door_id": "d-1"}, cookie))
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusMethodNotAllowed {
+			t.Errorf("%s %s: expected 405, got %d", r.method, r.path, resp.StatusCode)
+		}
 	}
 }
 
@@ -226,27 +205,9 @@ func TestAdminModules_RevokeNotFound_404(t *testing.T) {
 
 // ── door lifecycle ────────────────────────────────────────────────────────────
 
-func TestAdminDoors_RegisterDelete(t *testing.T) {
+func TestAdminDoors_RetireNotFound_404(t *testing.T) {
 	ts, cookie := newAdminTestServer(t)
-	base := ts.URL
-
-	resp := do(t, adminReq(t, http.MethodPost, base+"/admin/v1/doors",
-		map[string]string{"door_id": "d-1", "name": "Front Door"}, cookie))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusCreated {
-		t.Fatalf("register door: expected 201, got %d", resp.StatusCode)
-	}
-
-	resp = do(t, adminReq(t, http.MethodDelete, base+"/admin/v1/doors/d-1", nil, cookie))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusOK {
-		t.Fatalf("delete door: expected 200, got %d", resp.StatusCode)
-	}
-}
-
-func TestAdminDoors_DeleteNotFound_404(t *testing.T) {
-	ts, cookie := newAdminTestServer(t)
-	resp := do(t, adminReq(t, http.MethodDelete, ts.URL+"/admin/v1/doors/nonexistent", nil, cookie))
+	resp := do(t, adminReq(t, http.MethodPost, ts.URL+"/admin/v1/doors/nonexistent/retire", nil, cookie))
 	defer resp.Body.Close()
 	if resp.StatusCode != http.StatusNotFound {
 		t.Errorf("expected 404, got %d", resp.StatusCode)

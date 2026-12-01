@@ -65,25 +65,17 @@ func (s *Server) handleUIMembersDetail(w http.ResponseWriter, r *http.Request) {
 	info := memberRecordToInfo(rec)
 	d.Member = &info
 
-	// Module authorizations for this member.
-	authRecs, err := s.moduleAuthService.ListByMember(r.Context(), memberUUID)
+	// Door authorizations for this member.
+	authRecs, err := s.doorAuthService.ListByMember(r.Context(), memberUUID)
 	if err != nil {
 		s.logger.Printf("ui list authorizations for member %s: %v", memberUUID, err)
 	} else {
-		d.Authorizations = make([]types.ModuleAuthorizationInfo, len(authRecs))
-		for i := range authRecs {
-			d.Authorizations[i] = moduleAuthRecordToInfo(&authRecs[i])
-		}
+		d.Authorizations = doorAuthInfos(authRecs)
 	}
 
-	// All modules — used by the grant-authorization form.
+	// Doors in service — used by the grant-authorization form.
 	if s.adminService != nil {
-		mods, err := s.adminService.ListModules(r.Context())
-		if err != nil {
-			s.logger.Printf("ui list modules for grant form: %v", err)
-		} else {
-			d.Modules = mods
-		}
+		d.Doors = s.activeDoors(r)
 	}
 
 	// Recent access events (only if a credential is attached).
@@ -376,94 +368,48 @@ func (s *Server) handleUIMembersArchive(w http.ResponseWriter, r *http.Request) 
 	flashRedirect(w, r, "/admin/ui/members", "Member archived.", "success")
 }
 
-// ── Module Authorizations ─────────────────────────────────────────────────────
+// ── Door Authorizations ───────────────────────────────────────────────────────
 
 // handleUIGrantAuthorization handles POST /admin/ui/members/{member_uuid}/authorizations.
 func (s *Server) handleUIGrantAuthorization(w http.ResponseWriter, r *http.Request) {
 	memberUUID := r.PathValue("member_uuid")
+	back := "/admin/ui/members/" + memberUUID
 	if err := r.ParseForm(); err != nil {
-		flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Invalid form submission.", "error")
+		flashRedirect(w, r, back, "Invalid form submission.", "error")
 		return
 	}
 
-	moduleID := r.FormValue("module_id")
-	expiresAtStr := r.FormValue("expires_at")
-
-	var expiresAt *time.Time
-	if expiresAtStr != "" {
-		t, err := time.Parse("2006-01-02", expiresAtStr)
-		if err != nil {
-			flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Invalid expiry date format (use YYYY-MM-DD).", "error")
-			return
-		}
-		u := t.UTC()
-		expiresAt = &u
-	}
-
-	sess := sessionFromContext(r.Context())
-	actor := service.GrantActor{}
-	if sess != nil {
-		actor = service.GrantActor{
-			AdminUUID:  sess.AdminUUID,
-			MemberUUID: sess.MemberUUID,
-			Perms:      sess.Permissions,
-		}
-	}
-
-	if err := s.moduleAuthService.GrantAuthorization(r.Context(), actor, memberUUID, moduleID, expiresAt, ""); err != nil {
-		msg := "Failed to grant authorization."
-		switch {
-		case errors.Is(err, service.ErrAuthorizationAlreadyExists):
-			msg = "An active authorization already exists for that module."
-		case errors.Is(err, service.ErrGrantOutOfScope):
-			msg = "Your linked member does not currently hold access to that module."
-		case errors.Is(err, service.ErrMemberNotApproved):
-			msg = "This member must be approved before granting door access."
-		case errors.Is(err, service.ErrMemberNotFound):
-			msg = "Member not found."
-		case errors.Is(err, service.ErrMemberUUIDRequired), errors.Is(err, service.ErrModuleIDRequired):
-			msg = "Member UUID and module are required."
-		default:
-			s.logger.Printf("ui grant authorization member=%s module=%s: %v", memberUUID, moduleID, err)
-		}
-		flashRedirect(w, r, "/admin/ui/members/"+memberUUID, msg, "error")
+	doorID := r.FormValue("door_id")
+	expiresAt, ok := parseUIExpiry(r.FormValue("expires_at"))
+	if !ok {
+		flashRedirect(w, r, back, "Invalid expiry date format (use YYYY-MM-DD).", "error")
 		return
 	}
 
-	s.logger.Printf("admin ui: granted authorization member=%s module=%s by=%s", memberUUID, moduleID, actor.AdminUUID)
-	flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Module authorization granted.", "success")
+	actor := grantActorFrom(r)
+	if err := s.doorAuthService.GrantAuthorization(r.Context(), actor, memberUUID, doorID, expiresAt); err != nil {
+		flashRedirect(w, r, back, s.grantErrorMessage("grant authorization", err), "error")
+		return
+	}
+
+	s.logger.Printf("admin ui: granted authorization member=%s door=%s by=%s", memberUUID, doorID, actor.AdminUUID)
+	flashRedirect(w, r, back, "Door access granted.", "success")
 }
 
-// handleUIRevokeAuthorization handles POST /admin/ui/members/{member_uuid}/authorizations/{module_id}/revoke.
+// handleUIRevokeAuthorization handles POST /admin/ui/members/{member_uuid}/authorizations/{door_id}/revoke.
 func (s *Server) handleUIRevokeAuthorization(w http.ResponseWriter, r *http.Request) {
 	memberUUID := r.PathValue("member_uuid")
-	moduleID := r.PathValue("module_id")
+	doorID := r.PathValue("door_id")
+	back := "/admin/ui/members/" + memberUUID
 
-	sess := sessionFromContext(r.Context())
-	actor := service.GrantActor{}
-	if sess != nil {
-		actor = service.GrantActor{
-			AdminUUID:  sess.AdminUUID,
-			MemberUUID: sess.MemberUUID,
-			Perms:      sess.Permissions,
-		}
-	}
-
-	if err := s.moduleAuthService.RevokeAuthorization(r.Context(), actor, memberUUID, moduleID); err != nil {
-		switch {
-		case errors.Is(err, service.ErrAuthorizationNotFound):
-			flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "No active authorization found for that module.", "error")
-		case errors.Is(err, service.ErrGrantOutOfScope):
-			flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Your linked member does not currently hold access to that module.", "error")
-		default:
-			s.logger.Printf("ui revoke authorization member=%s module=%s: %v", memberUUID, moduleID, err)
-			flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Failed to revoke authorization.", "error")
-		}
+	actor := grantActorFrom(r)
+	if err := s.doorAuthService.RevokeAuthorization(r.Context(), actor, memberUUID, doorID); err != nil {
+		flashRedirect(w, r, back, s.grantErrorMessage("revoke authorization", err), "error")
 		return
 	}
 
-	s.logger.Printf("admin ui: revoked authorization member=%s module=%s by=%s", memberUUID, moduleID, actor.AdminUUID)
-	flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Authorization revoked.", "success")
+	s.logger.Printf("admin ui: revoked authorization member=%s door=%s by=%s", memberUUID, doorID, actor.AdminUUID)
+	flashRedirect(w, r, back, "Authorization revoked.", "success")
 }
 
 // ── Route registration ────────────────────────────────────────────────────────
@@ -502,12 +448,12 @@ func (s *Server) uiMemberRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/archive",
 		perm(permissions.MemberArchive, s.handleUIMembersArchive))
 
-	// Module authorization grant/revoke (either _held or _any variant passes the gate;
+	// Door authorization grant/revoke (either _held or _any variant passes the gate;
 	// the service performs the scope check for _held).
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/authorizations",
-		requireUIEitherPermission(permissions.ModuleAuthGrantHeld, permissions.ModuleAuthGrantAny, s.handleUIGrantAuthorization))
-	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/authorizations/{module_id}/revoke",
-		requireUIEitherPermission(permissions.ModuleAuthRevokeHeld, permissions.ModuleAuthRevokeAny, s.handleUIRevokeAuthorization))
+		requireUIEitherPermission(permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny, s.handleUIGrantAuthorization))
+	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/authorizations/{door_id}/revoke",
+		requireUIEitherPermission(permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny, s.handleUIRevokeAuthorization))
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

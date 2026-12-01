@@ -2,14 +2,18 @@
 {{define "content"}}
 <div class="page-header">
   <h1>Modules</h1>
-  <a class="btn btn-primary" href="/admin/ui/modules/new">+ Register Module</a>
+  {{if .ShowAll}}<a class="btn btn-secondary" href="/admin/ui/modules">Hide revoked</a>{{else}}<a class="btn btn-secondary" href="/admin/ui/modules?all=1">Show revoked</a>{{end}}
 </div>
+<p class="text-muted">
+  A module appears here the first time it reports in, under the ID its hardware gives it.
+  Open a discovered module to commission it. Revoking a module is permanent.
+</p>
 <table>
   <thead>
     <tr>
       <th>Module ID</th>
       <th>Display Name</th>
-      <th>Door</th>
+      <th>Door / Location</th>
       <th>Status</th>
       <th>Last Seen</th>
       <th>Firmware</th>
@@ -21,7 +25,7 @@
     <tr>
       <td class="font-mono" style="font-size:.85rem">{{.ModuleID}}</td>
       <td>{{if .DisplayName}}{{.DisplayName}}{{else}}<em class="text-muted">—</em>{{end}}</td>
-      <td class="font-mono text-muted" style="font-size:.8rem">{{if .DoorID}}{{.DoorID}}{{else}}<em>—</em>{{end}}</td>
+      <td class="text-muted" style="font-size:.85rem">{{if .DoorID}}<a class="font-mono" href="/admin/ui/doors/{{.DoorID}}">{{.DoorID}}</a>{{else if .Location}}{{.Location}}{{else}}<em>—</em>{{end}}</td>
       <td>
         {{if eq (print .Status) "active"}}
           <span class="badge badge-green">Active</span>

@@ -43,7 +43,7 @@ type AccessService struct {
 	policy               AccessPolicy
 	eventStore           store.AccessEventStore
 	memberAccessStore    store.MemberAccessStore
-	moduleAuthStore      store.ModuleAuthorizationStore
+	doorAuthStore        store.DoorAuthorizationStore
 	credentialHashSecret []byte
 	logger               *log.Logger
 	audit                auditState
@@ -78,14 +78,15 @@ func (s *AccessService) AuditHealth() AuditHealthSnapshot {
 }
 
 // SetMemberAccessStore wires the member_access store required for access decisions.
-// Must be called (along with SetModuleAuthStore) before calling Validate.
+// Must be called (along with SetDoorAuthStore) before calling Validate.
 func (s *AccessService) SetMemberAccessStore(ms store.MemberAccessStore) {
 	s.memberAccessStore = ms
 }
 
-// SetModuleAuthStore enables the module authorization check in access decisions.
-func (s *AccessService) SetModuleAuthStore(mas store.ModuleAuthorizationStore) {
-	s.moduleAuthStore = mas
+// SetDoorAuthStore wires the door authorization store: which door a module
+// opens, and which members may open that door.
+func (s *AccessService) SetDoorAuthStore(das store.DoorAuthorizationStore) {
+	s.doorAuthStore = das
 }
 
 // SetCredentialHashSecret sets the HMAC key used to hash credential IDs. Must
@@ -104,8 +105,8 @@ func (s *AccessService) Validate() error {
 	if s.memberAccessStore == nil {
 		return errors.New("access service: SetMemberAccessStore was not called")
 	}
-	if s.moduleAuthStore == nil {
-		return errors.New("access service: SetModuleAuthStore was not called")
+	if s.doorAuthStore == nil {
+		return errors.New("access service: SetDoorAuthStore was not called")
 	}
 	return nil
 }
@@ -153,8 +154,8 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 	if s.policy.AllowAll {
 		granted = true
 		reason = "allow_all"
-	} else if s.memberAccessStore != nil && s.moduleAuthStore != nil {
-		// Member access + module authorization path (production path).
+	} else if s.memberAccessStore != nil && s.doorAuthStore != nil {
+		// Member access + door authorization path (production path).
 		rawUID, parseErr := ParseCredentialUID(credentialID)
 		if parseErr != nil {
 			s.recordEvent(ctx, req, false, "invalid_credential_format", now)
@@ -167,18 +168,37 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 				ServerTime: now.Format(time.RFC3339Nano),
 			}, nil
 		}
+		// Grants are on doors: find the door this module opens. Only an
+		// access control unit on a door in service can grant anything.
+		binding, err := s.doorAuthStore.ResolveModuleDoor(ctx, moduleID)
+		if err != nil && !errors.Is(err, store.ErrNotFound) {
+			s.recordEvent(ctx, req, false, "module_lookup_error", now)
+			return types.AccessResponse{}, err
+		}
+		if denyReason := bindingDenyReason(binding, err); denyReason != "" {
+			s.recordEvent(ctx, req, false, denyReason, now)
+			return types.AccessResponse{
+				OK:         true,
+				Known:      true,
+				Granted:    false,
+				Reason:     denyReason,
+				ModuleID:   moduleID,
+				ServerTime: now.Format(time.RFC3339Nano),
+			}, nil
+		}
+
 		credHash := HashCredentialID(rawUID, s.credentialHashSecret)
-		g, r, memberUUID, err := s.decideMemberAccess(ctx, credHash, moduleID, now)
+		g, r, memberUUID, err := s.decideMemberAccess(ctx, credHash, binding.DoorID, now)
 		if err != nil {
 			s.recordEvent(ctx, req, false, "member_lookup_error", now)
 			return types.AccessResponse{}, err
 		}
 		granted, reason, grantedMemberUUID = g, r, memberUUID
 	} else {
-		// Both member-access and module-auth stores are required; reaching here means
+		// Both member-access and door-auth stores are required; reaching here means
 		// Validate() was not called (or was ignored) before serving traffic.
 		// Deny and surface as an internal error — never silently fall through to a
-		// credential-only path that skips per-module authorization.
+		// credential-only path that skips per-door authorization.
 		s.recordEvent(ctx, req, false, "service_misconfigured", now)
 		return types.AccessResponse{}, errors.New("access service: not fully wired — call Validate() before serving")
 	}
@@ -257,12 +277,29 @@ func (s *AccessService) ListEventsByCredential(ctx context.Context, credentialHa
 	return s.eventStore.ListEventsByCredential(ctx, credentialHash, limit)
 }
 
-// decideMemberAccess checks member_access + module_authorizations and returns
+// bindingDenyReason returns the deny reason for a module that cannot open a
+// door, or "" when it can. lookupErr is ResolveModuleDoor's error, already
+// narrowed to nil or ErrNotFound.
+func bindingDenyReason(b store.ModuleDoorBinding, lookupErr error) string {
+	switch {
+	case lookupErr != nil:
+		return "unknown_module"
+	case b.ModuleType != store.ModuleTypeACU:
+		return "module_not_access_point"
+	case b.DoorID == "":
+		return "module_unassigned"
+	case b.DoorRetired:
+		return "door_retired"
+	}
+	return ""
+}
+
+// decideMemberAccess checks member_access + door_authorizations and returns
 // (granted, reason, memberUUID, error). memberUUID is non-empty only on grant.
 func (s *AccessService) decideMemberAccess(
 	ctx context.Context,
 	credHash []byte,
-	moduleID string,
+	doorID string,
 	now time.Time,
 ) (granted bool, reason string, memberUUID string, err error) {
 	member, err := s.memberAccessStore.GetMemberByCredential(ctx, credHash)
@@ -289,7 +326,7 @@ func (s *AccessService) decideMemberAccess(
 		return false, "member_not_provisioned", "", nil
 	}
 
-	auth, err := s.moduleAuthStore.GetAuthorization(ctx, member.UUID, moduleID)
+	auth, err := s.doorAuthStore.GetAuthorization(ctx, member.UUID, doorID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return false, "credential_not_authorized", "", nil

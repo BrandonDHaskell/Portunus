@@ -43,7 +43,7 @@ type UIPageData struct {
 	// Member management pages.
 	Members        []types.MemberInfo
 	Member         *types.MemberInfo
-	Authorizations []types.ModuleAuthorizationInfo
+	Authorizations []types.DoorAuthorizationInfo
 	AccessEvents   []UIAccessEventInfo
 
 	// Module and door management pages.
@@ -53,6 +53,9 @@ type UIPageData struct {
 	// HMAC verification (its NVS secret likely differs from the server's).
 	DeviceAuthFailure *service.DeviceAuthFailure
 	Doors             []types.DoorInfo
+	Door              *types.DoorInfo
+	// ShowAll includes revoked modules / retired doors in list pages.
+	ShowAll bool
 }
 
 // UIAccessEventInfo is a display-ready view of a single access event.
@@ -134,7 +137,7 @@ func permGroups() []PermGroup {
 		{"Admin User Management", "admin_user."},
 		{"Role Management", "role."},
 		{"Member Management", "member."},
-		{"Module Authorizations", "module_auth."},
+		{"Door Access", "door_auth."},
 	}
 
 	all := permissions.All()

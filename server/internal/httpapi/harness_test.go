@@ -45,15 +45,15 @@ type harness struct {
 	Admin  *http.Cookie // bootstrapped "admin" account, must_change_pw cleared
 	Access *service.AccessService
 
-	AdminUsers  *sqlitestore.AdminUserStore
-	Roles       *sqlitestore.RoleStore
-	Members     *sqlitestore.MemberAccessStore
-	ModuleAuths *sqlitestore.ModuleAuthorizationStore
-	Audit       *sqlitestore.AuditStore
-	Auth        *service.AuthService
-	Heartbeat   *service.HeartbeatService
-	Provision   *service.ProvisionService
-	DeviceAuth  *service.DeviceAuthMonitor
+	AdminUsers *sqlitestore.AdminUserStore
+	Roles      *sqlitestore.RoleStore
+	Members    *sqlitestore.MemberAccessStore
+	DoorAuths  *sqlitestore.DoorAuthorizationStore
+	Audit      *sqlitestore.AuditStore
+	Auth       *service.AuthService
+	Heartbeat  *service.HeartbeatService
+	Provision  *service.ProvisionService
+	DeviceAuth *service.DeviceAuthMonitor
 }
 
 func newHarness(t testing.TB, opts harnessOptions) *harness {
@@ -73,14 +73,14 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	sessionStore := sqlitestore.NewSessionStore(conn, writer)
 	roleStore := sqlitestore.NewRoleStore(conn, writer)
 	memberStore := sqlitestore.NewMemberAccessStore(conn, writer)
-	moduleAuthStore := sqlitestore.NewModuleAuthorizationStore(conn, writer)
+	doorAuthStore := sqlitestore.NewDoorAuthorizationStore(conn, writer)
 	auditStore := sqlitestore.NewAuditStore(conn, writer)
 
 	registry := service.NewDeviceRegistry(deviceStore)
 	accessSvc := service.NewAccessService(registry, service.AccessPolicy{AllowAll: opts.AllowAll}, accessEventStore)
 	accessSvc.SetCredentialHashSecret(testCredentialHashSecret)
 	accessSvc.SetMemberAccessStore(memberStore)
-	accessSvc.SetModuleAuthStore(moduleAuthStore)
+	accessSvc.SetDoorAuthStore(doorAuthStore)
 	if err := accessSvc.Validate(); err != nil {
 		t.Fatalf("access Validate: %v", err)
 	}
@@ -110,7 +110,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		AdminUserService:     service.NewAdminUserService(adminUserStore, roleStore, auditStore),
 		RoleService:          service.NewRoleService(roleStore),
 		MemberAccessService:  service.NewMemberAccessService(memberStore, auditStore),
-		ModuleAuthService:    service.NewModuleAuthorizationService(moduleAuthStore, memberStore, auditStore),
+		DoorAuthService:      service.NewDoorAuthorizationService(doorAuthStore, memberStore, auditStore),
 		HMACSecret:           opts.HMACSecret,
 		ReplayStore:          replayStore,
 		DeviceAuthMonitor:    deviceAuth,
@@ -123,7 +123,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	h := &harness{
 		t: t, TS: ts, Conn: conn, Access: accessSvc,
 		AdminUsers: adminUserStore, Roles: roleStore, Members: memberStore,
-		ModuleAuths: moduleAuthStore, Audit: auditStore, Auth: authSvc,
+		DoorAuths: doorAuthStore, Audit: auditStore, Auth: authSvc,
 		Heartbeat: heartbeatSvc, Provision: provisionSvc, DeviceAuth: deviceAuth,
 	}
 	h.Admin = h.loginAs("admin")
@@ -181,13 +181,30 @@ func (h *harness) sessionWith(perms []string, mustChangePW bool) *http.Cookie {
 
 var roleSeq atomic.Int64
 
-// seedKnownModule inserts a commissioned, enabled module so DeviceRegistry
-// reports it as known.
+// seedKnownModule commissions an access control unit on a door of the same
+// ID, so DeviceRegistry reports it as known and a grant on that door opens it.
 func (h *harness) seedKnownModule(moduleID string) {
 	h.t.Helper()
-	_, err := h.Conn.Exec(`INSERT INTO modules(module_id, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES (?,1,1,0,0)`, moduleID)
+	h.seedDoor(moduleID)
+	_, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES (?,?,1,1,0,0)`, moduleID, moduleID)
 	if err != nil {
 		h.t.Fatalf("seedKnownModule %q: %v", moduleID, err)
+	}
+}
+
+// seedDoor inserts a door.
+func (h *harness) seedDoor(doorID string) {
+	h.t.Helper()
+	if _, err := h.Conn.Exec(`INSERT OR IGNORE INTO doors(door_id, name, created_at_ms, updated_at_ms) VALUES (?,?,0,0)`, doorID, doorID); err != nil {
+		h.t.Fatalf("seedDoor %q: %v", doorID, err)
+	}
+}
+
+// discover inserts an uncommissioned module, as its first heartbeat would.
+func (h *harness) discover(moduleID string) {
+	h.t.Helper()
+	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, enabled, created_at_ms, updated_at_ms) VALUES (?,0,0,0)`, moduleID); err != nil {
+		h.t.Fatalf("discover %q: %v", moduleID, err)
 	}
 }
 
@@ -201,9 +218,9 @@ func (h *harness) seedActiveMember(memberUUID string) string {
 	return memberUUID
 }
 
-func (h *harness) grant(memberUUID, moduleID string) {
+func (h *harness) grant(memberUUID, doorID string) {
 	h.t.Helper()
-	if err := h.ModuleAuths.GrantAuthorization(context.Background(), memberUUID, moduleID, "", nil, ""); err != nil {
+	if err := h.DoorAuths.GrantAuthorization(context.Background(), memberUUID, doorID, "", nil); err != nil {
 		h.t.Fatalf("GrantAuthorization: %v", err)
 	}
 }

@@ -62,7 +62,7 @@ func TestDecide_AllowAll_RecordsGrantEvent(t *testing.T) {
 // TestDecide_MisconfiguredService_ReturnsError verifies that Decide returns a
 // hard error (rather than silently granting) when the service is not fully wired.
 // This guards against accidentally falling through to a credential-only path
-// that skips per-module authorization.
+// that skips per-door authorization.
 func TestDecide_MisconfiguredService_ReturnsError(t *testing.T) {
 	svc, es := newTestAccessService([]string{"door-001"}, service.AccessPolicy{})
 	// Neither memberAccessStore nor moduleAuthStore is set — service is misconfigured.
@@ -115,7 +115,7 @@ func TestAccessService_Validate(t *testing.T) {
 	t.Run("missing memberAccessStore", func(t *testing.T) {
 		dbConn, writer := openSvcTestDB(t)
 		svc := newSvc(service.AccessPolicy{})
-		svc.SetModuleAuthStore(sqlitestore.NewModuleAuthorizationStore(dbConn, writer))
+		svc.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(dbConn, writer))
 		if err := svc.Validate(); err == nil {
 			t.Error("expected error when memberAccessStore is missing")
 		}
@@ -125,7 +125,7 @@ func TestAccessService_Validate(t *testing.T) {
 		dbConn, writer := openSvcTestDB(t)
 		svc := newSvc(service.AccessPolicy{})
 		svc.SetMemberAccessStore(sqlitestore.NewMemberAccessStore(dbConn, writer))
-		svc.SetModuleAuthStore(sqlitestore.NewModuleAuthorizationStore(dbConn, writer))
+		svc.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(dbConn, writer))
 		if err := svc.Validate(); err != nil {
 			t.Errorf("expected nil error when fully wired, got: %v", err)
 		}

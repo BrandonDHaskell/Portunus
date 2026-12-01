@@ -2,278 +2,241 @@ package service_test
 
 import (
 	"context"
+	"database/sql"
 	"errors"
 	"testing"
-	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
+	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 )
 
 // errDB is a sentinel that stands in for a real database failure.
 var errDB = errors.New("simulated disk I/O error")
 
-// ── fake stores ───────────────────────────────────────────────────────────────
+// failingModuleStore fails every call with errDB, to prove the service never
+// masks a database failure as a not-found or lifecycle error.
+type failingModuleStore struct{ store.ModuleAdminStore }
 
-type fakeModuleAdminStore struct {
-	modules   map[string]*store.ModuleRecord
-	doors     map[string]*store.DoorRecord
-	returnErr error // injected into every mutating call when non-nil
+func (failingModuleStore) CommissionModule(context.Context, string, string, store.ModuleDetails, store.ModuleType) error {
+	return errDB
+}
+func (failingModuleStore) UpdateModuleDetails(context.Context, string, store.ModuleDetails) (store.ModuleDetails, error) {
+	return store.ModuleDetails{}, errDB
+}
+func (failingModuleStore) RevokeModule(context.Context, string) error { return errDB }
+func (failingModuleStore) GetModule(context.Context, string) (*store.ModuleRecord, error) {
+	return nil, errDB
+}
+func (failingModuleStore) RegisterDoor(context.Context, string, string, string) error { return errDB }
+func (failingModuleStore) GetDoor(context.Context, string) (*store.DoorRecord, error) {
+	return nil, errDB
+}
+func (failingModuleStore) RetireDoor(context.Context, string, string) (int, error) { return 0, errDB }
+
+// newAdminFixture returns an AdminService over migrated in-memory SQLite.
+func newAdminFixture(t *testing.T) (*service.AdminService, *sql.DB) {
+	t.Helper()
+	conn, w := openSvcTestDB(t)
+	return service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil, nil), conn
 }
 
-func newFakeModuleStore() *fakeModuleAdminStore {
-	return &fakeModuleAdminStore{
-		modules: make(map[string]*store.ModuleRecord),
-		doors:   make(map[string]*store.DoorRecord),
+// discover inserts a module row as a heartbeat would: uncommissioned.
+func discover(t *testing.T, conn *sql.DB, moduleID string) {
+	t.Helper()
+	if _, err := conn.Exec(`INSERT INTO modules(module_id, enabled, created_at_ms, updated_at_ms) VALUES (?,0,0,0)`, moduleID); err != nil {
+		t.Fatalf("discover %q: %v", moduleID, err)
 	}
-}
-
-func (f *fakeModuleAdminStore) CommissionModule(_ context.Context, moduleID, doorID, displayName string, moduleType store.ModuleType) error {
-	if f.returnErr != nil {
-		return f.returnErr
-	}
-	now := time.Now().UTC()
-	f.modules[moduleID] = &store.ModuleRecord{
-		ModuleID:       moduleID,
-		DoorID:         doorID,
-		DisplayName:    displayName,
-		ModuleType:     moduleType,
-		Enabled:        true,
-		CommissionedAt: &now,
-		CreatedAt:      now,
-	}
-	return nil
-}
-
-func (f *fakeModuleAdminStore) RevokeModule(_ context.Context, moduleID string) error {
-	if f.returnErr != nil {
-		return f.returnErr
-	}
-	if _, ok := f.modules[moduleID]; !ok {
-		return store.ErrNotFound
-	}
-	f.modules[moduleID].Enabled = false
-	return nil
-}
-
-func (f *fakeModuleAdminStore) DeleteModule(_ context.Context, moduleID string) error {
-	if f.returnErr != nil {
-		return f.returnErr
-	}
-	if _, ok := f.modules[moduleID]; !ok {
-		return store.ErrNotFound
-	}
-	delete(f.modules, moduleID)
-	return nil
-}
-
-func (f *fakeModuleAdminStore) GetModule(_ context.Context, moduleID string) (*store.ModuleRecord, error) {
-	if f.returnErr != nil {
-		return nil, f.returnErr
-	}
-	rec, ok := f.modules[moduleID]
-	if !ok {
-		return nil, nil
-	}
-	return rec, nil
-}
-
-func (f *fakeModuleAdminStore) ListModules(_ context.Context) ([]store.ModuleRecord, error) {
-	if f.returnErr != nil {
-		return nil, f.returnErr
-	}
-	recs := make([]store.ModuleRecord, 0, len(f.modules))
-	for _, r := range f.modules {
-		recs = append(recs, *r)
-	}
-	return recs, nil
-}
-
-func (f *fakeModuleAdminStore) RegisterDoor(_ context.Context, doorID, name, location string) error {
-	if f.returnErr != nil {
-		return f.returnErr
-	}
-	f.doors[doorID] = &store.DoorRecord{
-		DoorID:    doorID,
-		Name:      name,
-		Location:  location,
-		CreatedAt: time.Now().UTC(),
-	}
-	return nil
-}
-
-func (f *fakeModuleAdminStore) ListDoors(_ context.Context) ([]store.DoorRecord, error) {
-	if f.returnErr != nil {
-		return nil, f.returnErr
-	}
-	recs := make([]store.DoorRecord, 0, len(f.doors))
-	for _, r := range f.doors {
-		recs = append(recs, *r)
-	}
-	return recs, nil
-}
-
-func (f *fakeModuleAdminStore) GetDoor(_ context.Context, doorID string) (*store.DoorRecord, error) {
-	if f.returnErr != nil {
-		return nil, f.returnErr
-	}
-	rec, ok := f.doors[doorID]
-	if !ok {
-		return nil, store.ErrNotFound
-	}
-	return rec, nil
-}
-
-func (f *fakeModuleAdminStore) DeleteDoor(_ context.Context, doorID string) error {
-	if f.returnErr != nil {
-		return f.returnErr
-	}
-	if _, ok := f.doors[doorID]; !ok {
-		return store.ErrNotFound
-	}
-	delete(f.doors, doorID)
-	return nil
-}
-
-// ── helper ────────────────────────────────────────────────────────────────────
-
-func newTestAdminService(ms *fakeModuleAdminStore) *service.AdminService {
-	return service.NewAdminService(ms, nil, nil)
 }
 
 // ── B12: not-found vs DB-error propagation ────────────────────────────────────
 
-func TestRevokeModule_NotFound_ReturnsErrModuleNotFound(t *testing.T) {
-	svc := newTestAdminService(newFakeModuleStore())
-	err := svc.RevokeModule(context.Background(), "missing", "test-admin")
-	if !errors.Is(err, service.ErrModuleNotFound) {
-		t.Fatalf("expected ErrModuleNotFound, got: %v", err)
-	}
-}
-
-func TestRevokeModule_DBError_Propagated(t *testing.T) {
-	ms := newFakeModuleStore()
-	ms.returnErr = errDB
-	svc := newTestAdminService(ms)
-	err := svc.RevokeModule(context.Background(), "any", "test-admin")
-	if errors.Is(err, service.ErrModuleNotFound) {
-		t.Fatal("DB error must not be masked as ErrModuleNotFound")
-	}
-	if !errors.Is(err, errDB) {
-		t.Fatalf("expected wrapped errDB, got: %v", err)
-	}
-}
-
-func TestDeleteModule_NotFound_ReturnsErrModuleNotFound(t *testing.T) {
-	svc := newTestAdminService(newFakeModuleStore())
-	err := svc.DeleteModule(context.Background(), "missing", "test-admin")
-	if !errors.Is(err, service.ErrModuleNotFound) {
-		t.Fatalf("expected ErrModuleNotFound, got: %v", err)
-	}
-}
-
-func TestDeleteModule_DBError_Propagated(t *testing.T) {
-	ms := newFakeModuleStore()
-	ms.returnErr = errDB
-	svc := newTestAdminService(ms)
-	err := svc.DeleteModule(context.Background(), "any", "test-admin")
-	if errors.Is(err, service.ErrModuleNotFound) {
-		t.Fatal("DB error must not be masked as ErrModuleNotFound")
-	}
-	if !errors.Is(err, errDB) {
-		t.Fatalf("expected wrapped errDB, got: %v", err)
-	}
-}
-
-func TestDeleteDoor_NotFound_ReturnsErrDoorNotFound(t *testing.T) {
-	svc := newTestAdminService(newFakeModuleStore())
-	err := svc.DeleteDoor(context.Background(), "missing", "test-admin")
-	if !errors.Is(err, service.ErrDoorNotFound) {
-		t.Fatalf("expected ErrDoorNotFound, got: %v", err)
-	}
-}
-
-func TestDeleteDoor_DBError_Propagated(t *testing.T) {
-	ms := newFakeModuleStore()
-	ms.returnErr = errDB
-	svc := newTestAdminService(ms)
-	err := svc.DeleteDoor(context.Background(), "any", "test-admin")
-	if errors.Is(err, service.ErrDoorNotFound) {
-		t.Fatal("DB error must not be masked as ErrDoorNotFound")
-	}
-	if !errors.Is(err, errDB) {
-		t.Fatalf("expected wrapped errDB, got: %v", err)
-	}
-}
-
-// ── register → mutate lifecycle ───────────────────────────────────────────────
-
-func TestAdminService_RegisterRevokeDeleteModule(t *testing.T) {
-	ms := newFakeModuleStore()
-	svc := newTestAdminService(ms)
+func TestAdminService_DBErrorsPropagated(t *testing.T) {
+	svc := service.NewAdminService(failingModuleStore{}, nil, nil)
 	ctx := context.Background()
 
-	if err := ms.RegisterDoor(ctx, "door-main", "Main Door", ""); err != nil {
-		t.Fatalf("RegisterDoor: %v", err)
+	checks := map[string]error{
+		"revoke": svc.RevokeModule(ctx, "any", "adm"),
 	}
+	_, checks["commission"] = svc.CommissionModule(ctx, "any", types.CommissionModuleRequest{
+		ModuleType: string(store.ModuleTypePEU), Location: "desk"}, "adm")
+	_, checks["details"] = svc.UpdateModuleDetails(ctx, "any", types.UpdateModuleDetailsRequest{DisplayName: "x"}, "adm")
+	_, checks["register door"] = svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "d", Name: "D"}, "adm")
+	_, checks["retire door"] = svc.RetireDoor(ctx, "d", "adm")
+	_, checks["get door"] = svc.GetDoor(ctx, "d")
 
-	info, err := svc.RegisterModule(ctx, types.RegisterModuleRequest{ModuleID: "door-001", DoorID: "door-main"}, "test-admin")
-	if err != nil {
-		t.Fatalf("RegisterModule: %v", err)
-	}
-	if info.ModuleID != "door-001" {
-		t.Errorf("expected module_id=door-001, got %q", info.ModuleID)
-	}
-
-	if err := svc.RevokeModule(ctx, "door-001", "test-admin"); err != nil {
-		t.Fatalf("RevokeModule: %v", err)
-	}
-	if err := svc.DeleteModule(ctx, "door-001", "test-admin"); err != nil {
-		t.Fatalf("DeleteModule: %v", err)
-	}
-
-	// Second delete must return not-found, not a panic.
-	if err := svc.DeleteModule(ctx, "door-001", "test-admin"); !errors.Is(err, service.ErrModuleNotFound) {
-		t.Errorf("expected ErrModuleNotFound on second delete, got: %v", err)
+	for name, err := range checks {
+		if !errors.Is(err, errDB) {
+			t.Errorf("%s: expected wrapped errDB, got %v", name, err)
+		}
+		for _, masked := range []error{service.ErrModuleNotFound, service.ErrDoorNotFound, service.ErrModuleRevoked, service.ErrDoorIDTaken} {
+			if errors.Is(err, masked) {
+				t.Errorf("%s: DB error masked as %v", name, masked)
+			}
+		}
 	}
 }
 
-// ── Chunk 2: door validation on RegisterModule ────────────────────────────────
-
-func TestRegisterModule_EmptyDoor_ReturnsErrModuleDoorRequired(t *testing.T) {
-	svc := newTestAdminService(newFakeModuleStore())
-	_, err := svc.RegisterModule(context.Background(), types.RegisterModuleRequest{ModuleID: "m1", DoorID: ""}, "test-admin")
-	if !errors.Is(err, service.ErrModuleDoorRequired) {
-		t.Fatalf("expected ErrModuleDoorRequired, got: %v", err)
-	}
-}
-
-func TestRegisterModule_MissingDoor_ReturnsErrDoorNotFound(t *testing.T) {
-	svc := newTestAdminService(newFakeModuleStore())
-	_, err := svc.RegisterModule(context.Background(), types.RegisterModuleRequest{ModuleID: "m1", DoorID: "nonexistent"}, "test-admin")
-	if !errors.Is(err, service.ErrDoorNotFound) {
-		t.Fatalf("expected ErrDoorNotFound, got: %v", err)
-	}
-}
-
-func TestRegisterModule_ValidDoor_ReachesActiveStatus(t *testing.T) {
-	ms := newFakeModuleStore()
-	svc := newTestAdminService(ms)
+func TestAdminService_NotFound(t *testing.T) {
+	svc, _ := newAdminFixture(t)
 	ctx := context.Background()
 
-	if err := ms.RegisterDoor(ctx, "door-a", "Door A", ""); err != nil {
-		t.Fatalf("RegisterDoor: %v", err)
+	if err := svc.RevokeModule(ctx, "missing", "adm"); !errors.Is(err, service.ErrModuleNotFound) {
+		t.Errorf("revoke: got %v", err)
+	}
+	if _, err := svc.CommissionModule(ctx, "missing", types.CommissionModuleRequest{ModuleType: "provisioning_enrollment_unit", Location: "x"}, "adm"); !errors.Is(err, service.ErrModuleNotFound) {
+		t.Errorf("commission: got %v", err)
+	}
+	if _, err := svc.UpdateModuleDetails(ctx, "missing", types.UpdateModuleDetailsRequest{}, "adm"); !errors.Is(err, service.ErrModuleNotFound) {
+		t.Errorf("details: got %v", err)
+	}
+	if _, err := svc.RetireDoor(ctx, "missing", "adm"); !errors.Is(err, service.ErrDoorNotFound) {
+		t.Errorf("retire: got %v", err)
+	}
+}
+
+// ── commissioning rules ───────────────────────────────────────────────────────
+
+func TestCommissionModule_Validation(t *testing.T) {
+	svc, conn := newAdminFixture(t)
+	ctx := context.Background()
+	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "door-a", Name: "A"}, "adm"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "door-old", Name: "Old"}, "adm"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RetireDoor(ctx, "door-old", "adm"); err != nil {
+		t.Fatal(err)
+	}
+	discover(t, conn, "m1")
+
+	acu := string(store.ModuleTypeACU)
+	peu := string(store.ModuleTypePEU)
+	cases := []struct {
+		name string
+		req  types.CommissionModuleRequest
+		want error
+	}{
+		{"ACU without door", types.CommissionModuleRequest{ModuleType: acu}, service.ErrModuleDoorRequired},
+		{"default type is ACU", types.CommissionModuleRequest{}, service.ErrModuleDoorRequired},
+		{"ACU on missing door", types.CommissionModuleRequest{ModuleType: acu, DoorID: "nope"}, service.ErrDoorNotFound},
+		{"ACU on retired door", types.CommissionModuleRequest{ModuleType: acu, DoorID: "door-old"}, service.ErrDoorRetired},
+		{"PEU with door", types.CommissionModuleRequest{ModuleType: peu, DoorID: "door-a", Location: "x"}, service.ErrModuleDoorNotAllowed},
+		{"PEU without location", types.CommissionModuleRequest{ModuleType: peu}, service.ErrModuleLocationRequired},
+		{"bad type", types.CommissionModuleRequest{ModuleType: "toaster"}, service.ErrInvalidModuleType},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			if _, err := svc.CommissionModule(ctx, "m1", tc.req, "adm"); !errors.Is(err, tc.want) {
+				t.Errorf("got %v, want %v", err, tc.want)
+			}
+		})
+	}
+	if _, err := svc.CommissionModule(ctx, "", types.CommissionModuleRequest{}, "adm"); !errors.Is(err, service.ErrModuleIDRequired) {
+		t.Errorf("empty module id: got %v", err)
+	}
+}
+
+func TestCommissionModule_ACUThenFixed(t *testing.T) {
+	svc, conn := newAdminFixture(t)
+	ctx := context.Background()
+	for _, d := range []string{"door-a", "door-b"} {
+		if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: d, Name: d}, "adm"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	discover(t, conn, "acu-1")
+
+	info, err := svc.CommissionModule(ctx, "acu-1", types.CommissionModuleRequest{DoorID: "door-a", DisplayName: "Front"}, "adm")
+	if err != nil {
+		t.Fatalf("commission: %v", err)
+	}
+	if info.Status != types.ModuleStatusActive || info.DoorID != "door-a" || info.ModuleType != string(store.ModuleTypeACU) {
+		t.Errorf("commissioned module = %+v", info)
 	}
 
-	info, err := svc.RegisterModule(ctx, types.RegisterModuleRequest{ModuleID: "m1", DoorID: "door-a"}, "test-admin")
+	// The door cannot be changed by commissioning again.
+	if _, err := svc.CommissionModule(ctx, "acu-1", types.CommissionModuleRequest{DoorID: "door-b"}, "adm"); !errors.Is(err, service.ErrModuleAlreadyCommissioned) {
+		t.Errorf("re-commission to another door: got %v", err)
+	}
+	// Name and location stay editable.
+	info, err = svc.UpdateModuleDetails(ctx, "acu-1", types.UpdateModuleDetailsRequest{DisplayName: "Front entrance"}, "adm")
+	if err != nil || info.DisplayName != "Front entrance" || info.DoorID != "door-a" {
+		t.Errorf("update details = %+v, %v", info, err)
+	}
+}
+
+func TestCommissionModule_PEUHasLocationNotDoor(t *testing.T) {
+	svc, conn := newAdminFixture(t)
+	ctx := context.Background()
+	discover(t, conn, "peu-1")
+
+	info, err := svc.CommissionModule(ctx, "peu-1", types.CommissionModuleRequest{
+		ModuleType: string(store.ModuleTypePEU), Location: "Front desk"}, "adm")
 	if err != nil {
-		t.Fatalf("RegisterModule: %v", err)
+		t.Fatalf("commission PEU: %v", err)
 	}
-	if info.DoorID != "door-a" {
-		t.Errorf("expected door_id=door-a, got %q", info.DoorID)
+	if info.DoorID != "" || info.Location != "Front desk" {
+		t.Errorf("PEU = %+v", info)
 	}
-	if info.Status != types.ModuleStatusActive {
-		t.Errorf("expected status=active, got %v", info.Status)
+	if _, err := svc.UpdateModuleDetails(ctx, "peu-1", types.UpdateModuleDetailsRequest{DisplayName: "Console"}, "adm"); !errors.Is(err, service.ErrModuleLocationRequired) {
+		t.Errorf("clearing a PEU location: got %v", err)
+	}
+}
+
+func TestRevokeModule_PermanentAndIDNeverReused(t *testing.T) {
+	svc, conn := newAdminFixture(t)
+	ctx := context.Background()
+	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "door-a", Name: "A"}, "adm"); err != nil {
+		t.Fatal(err)
+	}
+	discover(t, conn, "acu-r")
+	if _, err := svc.CommissionModule(ctx, "acu-r", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); err != nil {
+		t.Fatal(err)
+	}
+
+	if err := svc.RevokeModule(ctx, "acu-r", "adm"); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if err := svc.RevokeModule(ctx, "acu-r", "adm"); !errors.Is(err, service.ErrModuleRevoked) {
+		t.Errorf("second revoke: got %v", err)
+	}
+	if _, err := svc.CommissionModule(ctx, "acu-r", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); !errors.Is(err, service.ErrModuleAlreadyCommissioned) && !errors.Is(err, service.ErrModuleRevoked) {
+		t.Errorf("re-commission revoked module: got %v", err)
+	}
+	info, err := svc.GetModule(ctx, "acu-r")
+	if err != nil || info.Status != types.ModuleStatusRevoked {
+		t.Errorf("revoked module = %+v, %v", info, err)
+	}
+}
+
+func TestRetireDoor_ThroughService(t *testing.T) {
+	svc, conn := newAdminFixture(t)
+	ctx := context.Background()
+	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "door-a", Name: "A"}, "adm"); err != nil {
+		t.Fatal(err)
+	}
+	discover(t, conn, "acu-1")
+	if _, err := svc.CommissionModule(ctx, "acu-1", types.CommissionModuleRequest{DoorID: "door-a"}, "adm"); err != nil {
+		t.Fatal(err)
+	}
+
+	if _, err := svc.RetireDoor(ctx, "door-a", "adm"); !errors.Is(err, service.ErrDoorHasActiveModules) {
+		t.Fatalf("retire with active module: got %v", err)
+	}
+	if err := svc.RevokeModule(ctx, "acu-1", "adm"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := svc.RetireDoor(ctx, "door-a", "adm"); err != nil {
+		t.Fatalf("retire: %v", err)
+	}
+	door, err := svc.GetDoor(ctx, "door-a")
+	if err != nil || !door.Retired || door.RetiredAt == "" {
+		t.Errorf("retired door = %+v, %v", door, err)
+	}
+	if _, err := svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "door-a", Name: "A2"}, "adm"); !errors.Is(err, service.ErrDoorIDTaken) {
+		t.Errorf("reuse retired door id: got %v", err)
 	}
 }

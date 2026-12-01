@@ -29,7 +29,7 @@ type Dependencies struct {
 	AdminUserService    *service.AdminUserService
 	RoleService         *service.RoleService
 	MemberAccessService *service.MemberAccessService
-	ModuleAuthService   *service.ModuleAuthorizationService
+	DoorAuthService     *service.DoorAuthorizationService
 	// HMACSecret is the pre-shared key for X-Portunus-Sig verification.
 	// Leave empty to disable HMAC enforcement (not recommended for production).
 	HMACSecret string
@@ -60,7 +60,7 @@ type Server struct {
 	adminUserService     *service.AdminUserService
 	roleService          *service.RoleService
 	memberAccessService  *service.MemberAccessService
-	moduleAuthService    *service.ModuleAuthorizationService
+	doorAuthService      *service.DoorAuthorizationService
 	credentialHashSecret []byte
 	hmacSecret           string
 	replayStore          *replay.Store
@@ -83,7 +83,7 @@ func NewServer(d Dependencies) *Server {
 		adminUserService:     d.AdminUserService,
 		roleService:          d.RoleService,
 		memberAccessService:  d.MemberAccessService,
-		moduleAuthService:    d.ModuleAuthService,
+		doorAuthService:      d.DoorAuthService,
 		credentialHashSecret: d.CredentialHashSecret,
 		hmacSecret:           d.HMACSecret,
 		replayStore:          d.ReplayStore,
@@ -116,20 +116,24 @@ func NewServer(d Dependencies) *Server {
 			requirePermission(permissions.ModuleList, s.handleAdminListModules))
 		mux.HandleFunc("GET /admin/v1/modules/{module_id}",
 			requirePermission(permissions.ModuleGet, s.handleAdminGetModule))
-		mux.HandleFunc("POST /admin/v1/modules",
-			requirePermission(permissions.ModuleRegister, s.handleAdminRegisterModule))
+		// Modules appear by reporting in (their ID comes from the hardware)
+		// and are commissioned from there; none is ever deleted.
+		mux.HandleFunc("POST /admin/v1/modules/{module_id}/commission",
+			requirePermission(permissions.ModuleRegister, s.handleAdminCommissionModule))
+		mux.HandleFunc("POST /admin/v1/modules/{module_id}/details",
+			requirePermission(permissions.ModuleEdit, s.handleAdminUpdateModuleDetails))
 		mux.HandleFunc("POST /admin/v1/modules/{module_id}/revoke",
 			requirePermission(permissions.ModuleRevoke, s.handleAdminRevokeModule))
-		mux.HandleFunc("DELETE /admin/v1/modules/{module_id}",
-			requirePermission(permissions.ModuleDelete, s.handleAdminDeleteModule))
 
 		// Doors
 		mux.HandleFunc("GET /admin/v1/doors",
 			requirePermission(permissions.DoorList, s.handleAdminListDoors))
 		mux.HandleFunc("POST /admin/v1/doors",
 			requirePermission(permissions.DoorRegister, s.handleAdminRegisterDoor))
-		mux.HandleFunc("DELETE /admin/v1/doors/{door_id}",
-			requirePermission(permissions.DoorDelete, s.handleAdminDeleteDoor))
+		mux.HandleFunc("GET /admin/v1/doors/{door_id}",
+			requirePermission(permissions.DoorList, s.handleAdminGetDoor))
+		mux.HandleFunc("POST /admin/v1/doors/{door_id}/retire",
+			requirePermission(permissions.DoorRetire, s.handleAdminRetireDoor))
 
 		d.Logger.Printf("admin API: ENABLED")
 	}
@@ -154,16 +158,16 @@ func NewServer(d Dependencies) *Server {
 			requirePermission(permissions.MemberArchive, s.handleAdminArchiveMember))
 	}
 
-	// ── Module authorization endpoints (session + permission required) ────
-	if d.ModuleAuthService != nil {
-		mux.HandleFunc("GET /admin/v1/modules/{module_id}/authorizations",
-			requirePermission(permissions.ModuleAuthList, s.handleAdminListAuthorizationsByModule))
-		mux.HandleFunc("POST /admin/v1/modules/{module_id}/authorizations",
-			requireEitherPermission(permissions.ModuleAuthGrantHeld, permissions.ModuleAuthGrantAny, s.handleAdminGrantModuleAuthorization))
-		mux.HandleFunc("DELETE /admin/v1/modules/{module_id}/authorizations/{member_uuid}",
-			requireEitherPermission(permissions.ModuleAuthRevokeHeld, permissions.ModuleAuthRevokeAny, s.handleAdminRevokeModuleAuthorization))
+	// ── Door authorization endpoints (session + permission required) ──────
+	if d.DoorAuthService != nil {
+		mux.HandleFunc("GET /admin/v1/doors/{door_id}/authorizations",
+			requirePermission(permissions.DoorAuthList, s.handleAdminListAuthorizationsByDoor))
+		mux.HandleFunc("POST /admin/v1/doors/{door_id}/authorizations",
+			requireEitherPermission(permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny, s.handleAdminGrantDoorAuthorization))
+		mux.HandleFunc("DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}",
+			requireEitherPermission(permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny, s.handleAdminRevokeDoorAuthorization))
 		mux.HandleFunc("GET /admin/v1/members/{member_uuid}/authorizations",
-			requirePermission(permissions.ModuleAuthList, s.handleAdminListAuthorizationsByMember))
+			requirePermission(permissions.DoorAuthList, s.handleAdminListAuthorizationsByMember))
 	}
 
 	// ── Admin UI (HTML) ────────────────────────────────────────────────────

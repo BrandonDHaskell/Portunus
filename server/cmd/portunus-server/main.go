@@ -69,7 +69,7 @@ func main() {
 	sessionStore := sqlitestore.NewSessionStore(dbConn, writer)
 	roleStore := sqlitestore.NewRoleStore(dbConn, writer)
 	memberAccessStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	moduleAuthStore := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	doorAuthStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 	auditStore := sqlitestore.NewAuditStore(dbConn, writer)
 
 	// Services
@@ -104,11 +104,11 @@ func main() {
 
 	// Member access + module authorization services.
 	memberAccessSvc := service.NewMemberAccessService(memberAccessStore, auditStore)
-	moduleAuthSvc := service.NewModuleAuthorizationService(moduleAuthStore, memberAccessStore, auditStore)
+	doorAuthSvc := service.NewDoorAuthorizationService(doorAuthStore, memberAccessStore, auditStore)
 
 	// Enable member_access + module_authorizations path in the access service.
 	accessSvc.SetMemberAccessStore(memberAccessStore)
-	accessSvc.SetModuleAuthStore(moduleAuthStore)
+	accessSvc.SetDoorAuthStore(doorAuthStore)
 	if err := accessSvc.Validate(); err != nil {
 		logger.Fatalf("access service wiring error: %v", err)
 	}
@@ -192,7 +192,7 @@ func main() {
 		AdminUserService:     adminUserSvc,
 		RoleService:          roleSvc,
 		MemberAccessService:  memberAccessSvc,
-		ModuleAuthService:    moduleAuthSvc,
+		DoorAuthService:      doorAuthSvc,
 		HMACSecret:           cfg.HMACSecret,
 		ReplayStore:          sharedReplayStore,
 		DeviceAuthMonitor:    deviceAuthMonitor,

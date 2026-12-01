@@ -12,31 +12,21 @@ import (
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 )
 
-// newModuleAuthSvc builds a ModuleAuthorizationService against an in-memory SQLite DB.
-func newModuleAuthSvc(t *testing.T) (
-	*service.ModuleAuthorizationService,
+// newDoorAuthSvc builds a DoorAuthorizationService against an in-memory SQLite DB.
+func newDoorAuthSvc(t *testing.T) (
+	*service.DoorAuthorizationService,
 	store.MemberAccessStore,
-	store.ModuleAuthorizationStore,
+	store.DoorAuthorizationStore,
 ) {
 	t.Helper()
 	dbConn, writer := openSvcTestDB(t)
 	ms := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	as := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
-	svc := service.NewModuleAuthorizationService(as, ms, nil)
+	as := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
+	svc := service.NewDoorAuthorizationService(as, ms, nil)
 
-	// seed FK parent so module_authorizations.module_id can reference it
-	_, err := dbConn.Exec(
-		`INSERT OR IGNORE INTO modules(module_id, enabled, created_at_ms, updated_at_ms) VALUES (?,1,0,0)`,
-		"woodshop")
-	if err != nil {
-		t.Fatalf("seed module woodshop: %v", err)
-	}
-	_, err = dbConn.Exec(
-		`INSERT OR IGNORE INTO modules(module_id, enabled, created_at_ms, updated_at_ms) VALUES (?,1,0,0)`,
-		"laser")
-	if err != nil {
-		t.Fatalf("seed module laser: %v", err)
-	}
+	// Grants reference doors.
+	seedDoor(t, dbConn, "woodshop")
+	seedDoor(t, dbConn, "laser")
 	return svc, ms, as
 }
 
@@ -45,8 +35,8 @@ func anyActor() service.GrantActor {
 	return service.GrantActor{
 		AdminUUID: "admin-uuid",
 		Perms: map[string]struct{}{
-			permissions.ModuleAuthGrantAny:  {},
-			permissions.ModuleAuthRevokeAny: {},
+			permissions.DoorAuthGrantAny:  {},
+			permissions.DoorAuthRevokeAny: {},
 		},
 	}
 }
@@ -57,8 +47,8 @@ func heldActor(linkedMemberUUID string) service.GrantActor {
 		AdminUUID:  "operator-uuid",
 		MemberUUID: linkedMemberUUID,
 		Perms: map[string]struct{}{
-			permissions.ModuleAuthGrantHeld:  {},
-			permissions.ModuleAuthRevokeHeld: {},
+			permissions.DoorAuthGrantHeld:  {},
+			permissions.DoorAuthRevokeHeld: {},
 		},
 	}
 }
@@ -69,7 +59,7 @@ func seedActiveMemberWithAuth(
 	t *testing.T,
 	ctx context.Context,
 	ms store.MemberAccessStore,
-	as store.ModuleAuthorizationStore,
+	as store.DoorAuthorizationStore,
 	memberUUID, moduleID string,
 ) {
 	t.Helper()
@@ -80,7 +70,7 @@ func seedActiveMemberWithAuth(
 		// member was created as Active directly — ApprovePending would fail; ignore
 		_ = err
 	}
-	if err := as.GrantAuthorization(ctx, memberUUID, moduleID, "", nil, ""); err != nil {
+	if err := as.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization seed %s→%s: %v", memberUUID, moduleID, err)
 	}
 }
@@ -89,8 +79,8 @@ func intPtr(n int) *int { return &n }
 
 // ── _any actor ────────────────────────────────────────────────────────────────
 
-func TestModuleAuthService_Grant_AnyActor_GenesisPath(t *testing.T) {
-	svc, ms, _ := newModuleAuthSvc(t)
+func TestDoorAuthService_Grant_AnyActor_GenesisPath(t *testing.T) {
+	svc, ms, _ := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	target := "member-target"
@@ -98,15 +88,15 @@ func TestModuleAuthService_Grant_AnyActor_GenesisPath(t *testing.T) {
 		t.Fatalf("CreateMember: %v", err)
 	}
 
-	if err := svc.GrantAuthorization(ctx, anyActor(), target, "woodshop", nil, ""); err != nil {
+	if err := svc.GrantAuthorization(ctx, anyActor(), target, "woodshop", nil); err != nil {
 		t.Fatalf("expected success for _any actor, got: %v", err)
 	}
 }
 
 // ── _held actor: success ──────────────────────────────────────────────────────
 
-func TestModuleAuthService_Grant_HeldActor_CanGrantHeldModule(t *testing.T) {
-	svc, ms, as := newModuleAuthSvc(t)
+func TestDoorAuthService_Grant_HeldActor_CanGrantHeldDoor(t *testing.T) {
+	svc, ms, as := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	// operator's linked member holds woodshop
@@ -120,13 +110,13 @@ func TestModuleAuthService_Grant_HeldActor_CanGrantHeldModule(t *testing.T) {
 	}
 
 	actor := heldActor(linkedMember)
-	if err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil, ""); err != nil {
+	if err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil); err != nil {
 		t.Fatalf("expected success granting held module, got: %v", err)
 	}
 }
 
-func TestModuleAuthService_Grant_HeldActor_CannotGrantUnheldModule(t *testing.T) {
-	svc, ms, as := newModuleAuthSvc(t)
+func TestDoorAuthService_Grant_HeldActor_CannotGrantUnheldDoor(t *testing.T) {
+	svc, ms, as := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	// operator's linked member holds woodshop only
@@ -139,7 +129,7 @@ func TestModuleAuthService_Grant_HeldActor_CannotGrantUnheldModule(t *testing.T)
 	}
 
 	actor := heldActor(linkedMember)
-	err := svc.GrantAuthorization(ctx, actor, target, "laser", nil, "")
+	err := svc.GrantAuthorization(ctx, actor, target, "laser", nil)
 	if !errors.Is(err, service.ErrGrantOutOfScope) {
 		t.Fatalf("expected ErrGrantOutOfScope, got: %v", err)
 	}
@@ -147,8 +137,8 @@ func TestModuleAuthService_Grant_HeldActor_CannotGrantUnheldModule(t *testing.T)
 
 // ── _held actor: failure cases ────────────────────────────────────────────────
 
-func TestModuleAuthService_Grant_HeldActor_NoLinkedMember(t *testing.T) {
-	svc, ms, _ := newModuleAuthSvc(t)
+func TestDoorAuthService_Grant_HeldActor_NoLinkedMember(t *testing.T) {
+	svc, ms, _ := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	target := "target-member"
@@ -157,14 +147,14 @@ func TestModuleAuthService_Grant_HeldActor_NoLinkedMember(t *testing.T) {
 	}
 
 	actor := heldActor("") // no linked member
-	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil, "")
+	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil)
 	if !errors.Is(err, service.ErrGrantOutOfScope) {
 		t.Fatalf("expected ErrGrantOutOfScope for unlinked actor, got: %v", err)
 	}
 }
 
-func TestModuleAuthService_Grant_HeldActor_InactiveMember(t *testing.T) {
-	svc, ms, _ := newModuleAuthSvc(t)
+func TestDoorAuthService_Grant_HeldActor_InactiveMember(t *testing.T) {
+	svc, ms, _ := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	// linked member exists but is disabled
@@ -182,14 +172,14 @@ func TestModuleAuthService_Grant_HeldActor_InactiveMember(t *testing.T) {
 	}
 
 	actor := heldActor(linkedMember)
-	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil, "")
+	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil)
 	if !errors.Is(err, service.ErrGrantOutOfScope) {
 		t.Fatalf("expected ErrGrantOutOfScope for inactive linked member, got: %v", err)
 	}
 }
 
-func TestModuleAuthService_Grant_HeldActor_ExpiredAuthorization(t *testing.T) {
-	svc, ms, as := newModuleAuthSvc(t)
+func TestDoorAuthService_Grant_HeldActor_ExpiredAuthorization(t *testing.T) {
+	svc, ms, as := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	linkedMember := "op-member-expired-auth"
@@ -199,7 +189,7 @@ func TestModuleAuthService_Grant_HeldActor_ExpiredAuthorization(t *testing.T) {
 
 	// grant an authorization that has already expired
 	past := time.Now().UTC().Add(-time.Hour)
-	if err := as.GrantAuthorization(ctx, linkedMember, "woodshop", "", &past, ""); err != nil {
+	if err := as.GrantAuthorization(ctx, linkedMember, "woodshop", "", &past); err != nil {
 		t.Fatalf("GrantAuthorization (expired): %v", err)
 	}
 
@@ -209,21 +199,21 @@ func TestModuleAuthService_Grant_HeldActor_ExpiredAuthorization(t *testing.T) {
 	}
 
 	actor := heldActor(linkedMember)
-	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil, "")
+	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil)
 	if !errors.Is(err, service.ErrGrantOutOfScope) {
 		t.Fatalf("expected ErrGrantOutOfScope for expired authorization, got: %v", err)
 	}
 }
 
-func TestModuleAuthService_Grant_HeldActor_RevokedAuthorization(t *testing.T) {
-	svc, ms, as := newModuleAuthSvc(t)
+func TestDoorAuthService_Grant_HeldActor_RevokedAuthorization(t *testing.T) {
+	svc, ms, as := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	linkedMember := "op-member-revoked-auth"
 	if err := ms.CreateMember(ctx, linkedMember, "", store.ProvisioningStatusActive, nil, nil); err != nil {
 		t.Fatalf("CreateMember linked: %v", err)
 	}
-	if err := as.GrantAuthorization(ctx, linkedMember, "woodshop", "", nil, ""); err != nil {
+	if err := as.GrantAuthorization(ctx, linkedMember, "woodshop", "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	if err := as.RevokeAuthorization(ctx, linkedMember, "woodshop", ""); err != nil {
@@ -236,7 +226,7 @@ func TestModuleAuthService_Grant_HeldActor_RevokedAuthorization(t *testing.T) {
 	}
 
 	actor := heldActor(linkedMember)
-	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil, "")
+	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil)
 	if !errors.Is(err, service.ErrGrantOutOfScope) {
 		t.Fatalf("expected ErrGrantOutOfScope for revoked authorization, got: %v", err)
 	}
@@ -244,8 +234,8 @@ func TestModuleAuthService_Grant_HeldActor_RevokedAuthorization(t *testing.T) {
 
 // ── revoke: symmetric ─────────────────────────────────────────────────────────
 
-func TestModuleAuthService_Revoke_AnyActor(t *testing.T) {
-	svc, ms, as := newModuleAuthSvc(t)
+func TestDoorAuthService_Revoke_AnyActor(t *testing.T) {
+	svc, ms, as := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	target := "target-member"
@@ -256,8 +246,8 @@ func TestModuleAuthService_Revoke_AnyActor(t *testing.T) {
 	}
 }
 
-func TestModuleAuthService_Revoke_HeldActor_CanRevokeHeldModule(t *testing.T) {
-	svc, ms, as := newModuleAuthSvc(t)
+func TestDoorAuthService_Revoke_HeldActor_CanRevokeHeldDoor(t *testing.T) {
+	svc, ms, as := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	linkedMember := "op-member"
@@ -272,8 +262,8 @@ func TestModuleAuthService_Revoke_HeldActor_CanRevokeHeldModule(t *testing.T) {
 	}
 }
 
-func TestModuleAuthService_Revoke_HeldActor_CannotRevokeUnheldModule(t *testing.T) {
-	svc, ms, as := newModuleAuthSvc(t)
+func TestDoorAuthService_Revoke_HeldActor_CannotRevokeUnheldDoor(t *testing.T) {
+	svc, ms, as := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	// operator holds woodshop, not laser
@@ -290,8 +280,8 @@ func TestModuleAuthService_Revoke_HeldActor_CannotRevokeUnheldModule(t *testing.
 	}
 }
 
-func TestModuleAuthService_Revoke_HeldActor_NoLinkedMember(t *testing.T) {
-	svc, ms, as := newModuleAuthSvc(t)
+func TestDoorAuthService_Revoke_HeldActor_NoLinkedMember(t *testing.T) {
+	svc, ms, as := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	target := "target-member"
@@ -306,8 +296,8 @@ func TestModuleAuthService_Revoke_HeldActor_NoLinkedMember(t *testing.T) {
 
 // ── no permission ─────────────────────────────────────────────────────────────
 
-func TestModuleAuthService_Grant_NoPermission(t *testing.T) {
-	svc, ms, _ := newModuleAuthSvc(t)
+func TestDoorAuthService_Grant_NoPermission(t *testing.T) {
+	svc, ms, _ := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	target := "target-member"
@@ -316,14 +306,14 @@ func TestModuleAuthService_Grant_NoPermission(t *testing.T) {
 	}
 
 	actor := service.GrantActor{AdminUUID: "nobody", Perms: map[string]struct{}{}}
-	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil, "")
+	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil)
 	if !errors.Is(err, service.ErrGrantOutOfScope) {
 		t.Fatalf("expected ErrGrantOutOfScope for actor with no permissions, got: %v", err)
 	}
 }
 
-func TestModuleAuthService_Revoke_NoPermission(t *testing.T) {
-	svc, ms, as := newModuleAuthSvc(t)
+func TestDoorAuthService_Revoke_NoPermission(t *testing.T) {
+	svc, ms, as := newDoorAuthSvc(t)
 	ctx := context.Background()
 
 	target := "target-member"
@@ -338,31 +328,31 @@ func TestModuleAuthService_Revoke_NoPermission(t *testing.T) {
 
 // ── grants to unapproved members ──────────────────────────────────────────────
 
-func TestModuleAuthService_Grant_PendingMemberRefused(t *testing.T) {
+func TestDoorAuthService_Grant_PendingMemberRefused(t *testing.T) {
 	dbConn, writer := openSvcTestDB(t)
 	ms := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	as := sqlitestore.NewModuleAuthorizationStore(dbConn, writer)
+	as := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
 	audit := sqlitestore.NewAuditStore(dbConn, writer)
-	svc := service.NewModuleAuthorizationService(as, ms, audit)
+	svc := service.NewDoorAuthorizationService(as, ms, audit)
 	ctx := context.Background()
 	seedModule(t, dbConn, "woodshop")
 
 	if err := ms.CreateMember(ctx, "pending-1", "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
-	err := svc.GrantAuthorization(ctx, anyActor(), "pending-1", "woodshop", nil, "")
+	err := svc.GrantAuthorization(ctx, anyActor(), "pending-1", "woodshop", nil)
 	if !errors.Is(err, service.ErrMemberNotApproved) {
 		t.Fatalf("got %v, want ErrMemberNotApproved", err)
 	}
 	if _, err := as.GetAuthorization(ctx, "pending-1", "woodshop"); !errors.Is(err, store.ErrNotFound) {
 		t.Fatalf("authorization row written for a pending member (err=%v)", err)
 	}
-	requireAuditEntry(t, audit, "module_auth.granted", "woodshop")
+	requireAuditEntry(t, audit, "door_auth.granted", "woodshop")
 }
 
-func TestModuleAuthService_Grant_UnknownMember(t *testing.T) {
-	svc, _, _ := newModuleAuthSvc(t)
-	err := svc.GrantAuthorization(context.Background(), anyActor(), "no-such-member", "woodshop", nil, "")
+func TestDoorAuthService_Grant_UnknownMember(t *testing.T) {
+	svc, _, _ := newDoorAuthSvc(t)
+	err := svc.GrantAuthorization(context.Background(), anyActor(), "no-such-member", "woodshop", nil)
 	if !errors.Is(err, service.ErrMemberNotFound) {
 		t.Fatalf("got %v, want ErrMemberNotFound", err)
 	}

@@ -442,6 +442,7 @@ type AccessResponse struct {
 	// Grant: "allow_all" | "credential_allowed"
 	// Deny:  "denied" | "unknown_module" | "invalid_credential_format"
 	//
+	//	| "module_not_access_point" | "module_unassigned" | "door_retired"
 	//	| "credential_not_found"
 	//	| "member_expired" | "member_suspended" | "member_archived"
 	//	| "member_disabled" | "member_pending" | "member_not_provisioned"
