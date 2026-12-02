@@ -167,6 +167,10 @@ func NewServer(d Dependencies) *Server {
 			requirePermission(permissions.MemberDisable, s.handleAdminDisableMember))
 		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/archive",
 			requirePermission(permissions.MemberArchive, s.handleAdminArchiveMember))
+		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/reactivate",
+			requirePermission(permissions.MemberReactivate, s.handleAdminReactivateMember))
+		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/restore",
+			requirePermission(permissions.MemberRestore, s.handleAdminRestoreMember))
 	}
 
 	// ── Door authorization endpoints (session + permission required) ──────

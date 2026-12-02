@@ -73,6 +73,7 @@ var branchSecret = []byte("branch-test-secret")
 type branchFixture struct {
 	ma     store.MemberAccessStore
 	mo     store.DoorAuthorizationStore
+	audit  store.AuditStore
 	member string
 }
 
@@ -83,6 +84,7 @@ func newBranchFixture(t *testing.T) branchFixture {
 	f := branchFixture{
 		ma:     sqlitestore.NewMemberAccessStore(conn, w),
 		mo:     sqlitestore.NewDoorAuthorizationStore(conn, w),
+		audit:  sqlitestore.NewAuditStore(conn, w),
 		member: "abababab-0000-4000-8000-000000000001",
 	}
 	seedModule(t, conn, "door-1")

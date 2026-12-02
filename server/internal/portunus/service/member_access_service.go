@@ -20,8 +20,13 @@ var (
 	ErrCredentialHashRequired      = errors.New("credential_hash is required")
 	ErrDuplicateCredentialActive   = errors.New("credential already assigned to an active member")
 	ErrDuplicateCredentialPending  = errors.New("credential already assigned to a member that has not scanned yet")
-	ErrDuplicateCredentialInactive = errors.New("credential already assigned to an inactive or archived member")
+	ErrDuplicateCredentialInactive = errors.New("credential already assigned to an inactive or archived member: reactivate or restore that member instead")
 	ErrInvalidLabel                = fmt.Errorf("label must be at most %d characters with no control characters", MaxMemberLabelLen)
+	ErrMemberNotInactive           = errors.New("only an inactive member can be reactivated")
+	ErrMemberNotArchived           = errors.New("only an archived member can be restored")
+	ErrNewExpiryRequired           = errors.New("this member's expiry has passed: give a new expiry date, or no expiry")
+	ErrExpiryInPast                = errors.New("the new expiry must be in the future")
+	ErrExpiryConflict              = errors.New("give a new expiry date or no expiry, not both")
 )
 
 // MaxMemberLabelLen is the longest member label, in characters. Migration
@@ -38,6 +43,11 @@ var memberAuditReasons = []auditReason{
 	{ErrDuplicateCredentialPending, "duplicate_credential_pending"},
 	{ErrDuplicateCredentialInactive, "duplicate_credential_inactive"},
 	{ErrInvalidLabel, "invalid_label"},
+	{ErrMemberNotInactive, "member_not_inactive"},
+	{ErrMemberNotArchived, "member_not_archived"},
+	{ErrNewExpiryRequired, "new_expiry_required"},
+	{ErrExpiryInPast, "expiry_in_past"},
+	{ErrExpiryConflict, "expiry_conflict"},
 }
 
 // MemberAccessService manages member records. Every state change is written
@@ -305,4 +315,105 @@ func (s *MemberAccessService) updateMemberPolicy(ctx context.Context, memberUUID
 		return fmt.Errorf("update member policy: %w", err)
 	}
 	return nil
+}
+
+// Reactivate brings an inactive member back to pending_permission_assignment
+// with the doors it kept while inactive, and restarts its inactivity clock. Its
+// next successful scan makes it active.
+//
+// A member whose expiry has passed (always so after a hard expiry) needs a new
+// decision: a future newExpiry, or noExpiry to clear it. After an inactivity
+// lapse neither is needed, but either may be given. A disabled member stays
+// disabled.
+func (s *MemberAccessService) Reactivate(ctx context.Context, memberUUID, actorUUID string, newExpiry *time.Time, noExpiry bool) error {
+	reason, err := s.reactivate(ctx, memberUUID, newExpiry, noExpiry)
+	d := map[string]any{"inactive_reason": string(reason), "no_expiry": noExpiry, "expires_at": nil}
+	if newExpiry != nil {
+		d["expires_at"] = newExpiry.UTC().Format(time.RFC3339)
+	}
+	s.audit(ctx, actorUUID, ActionMemberReactivate, memberUUID, err, d)
+	return err
+}
+
+func (s *MemberAccessService) reactivate(ctx context.Context, memberUUID string, newExpiry *time.Time, noExpiry bool) (store.InactiveReason, error) {
+	memberUUID = strings.TrimSpace(memberUUID)
+	if memberUUID == "" {
+		return "", ErrMemberUUIDRequired
+	}
+	rec, err := s.memberStore.GetMember(ctx, memberUUID)
+	if errors.Is(err, store.ErrNotFound) {
+		return "", ErrMemberNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("reactivate: load member: %w", err)
+	}
+	if rec.State != store.MemberStateInactive {
+		return "", ErrMemberNotInactive
+	}
+	now := time.Now()
+	switch {
+	case newExpiry != nil && noExpiry:
+		return rec.InactiveReason, ErrExpiryConflict
+	case newExpiry != nil && !newExpiry.After(now):
+		return rec.InactiveReason, ErrExpiryInPast
+	case newExpiry == nil && !noExpiry && rec.ExpiresAt != nil && !rec.ExpiresAt.After(now):
+		// Reactivating without a new date would make the member inactive
+		// again at the next sweep; the expiry was an account's decision.
+		return rec.InactiveReason, ErrNewExpiryRequired
+	}
+	if err := s.memberStore.ReactivateMember(ctx, memberUUID, newExpiry, newExpiry != nil || noExpiry); err != nil {
+		switch {
+		case errors.Is(err, store.ErrNotFound):
+			return rec.InactiveReason, ErrMemberNotFound
+		case errors.Is(err, store.ErrMemberNotInactive):
+			return rec.InactiveReason, ErrMemberNotInactive
+		}
+		return rec.InactiveReason, fmt.Errorf("reactivate: %w", err)
+	}
+	return rec.InactiveReason, nil
+}
+
+// Restore brings an archived member back with the doors its most recent
+// archiving revoked, granted again as new rows; see store.RestoreResult for
+// what is skipped and the state it lands in. Each door given back is also
+// recorded as a door_auth.granted entry against that door.
+func (s *MemberAccessService) Restore(ctx context.Context, memberUUID, actorUUID string) (store.RestoreResult, error) {
+	res, err := s.restore(ctx, memberUUID, actorUUID)
+	d := map[string]any{}
+	if err == nil {
+		skipped := make([]map[string]string, 0, len(res.Skipped))
+		for _, sk := range res.Skipped {
+			skipped = append(skipped, map[string]string{"door_id": sk.DoorID, "why": sk.Why})
+		}
+		d["state"], d["restored_doors"], d["skipped_doors"] = string(res.State), res.Restored, skipped
+	}
+	s.audit(ctx, actorUUID, ActionMemberRestore, memberUUID, err, d)
+	for _, door := range res.Restored {
+		writeAudit(ctx, s.auditStore, store.AuditEntry{
+			ActorUUID:    actorUUID,
+			Action:       ActionDoorAuthGranted,
+			ResourceType: "door_authorization",
+			ResourceID:   door,
+			Result:       "success",
+			Details:      auditDetails(map[string]any{"member_uuid": memberUUID, "door_id": door, "via": "restore"}),
+		})
+	}
+	return res, err
+}
+
+func (s *MemberAccessService) restore(ctx context.Context, memberUUID, actorUUID string) (store.RestoreResult, error) {
+	memberUUID = strings.TrimSpace(memberUUID)
+	if memberUUID == "" {
+		return store.RestoreResult{}, ErrMemberUUIDRequired
+	}
+	res, err := s.memberStore.RestoreMember(ctx, memberUUID, actorUUID)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return store.RestoreResult{}, ErrMemberNotFound
+	case errors.Is(err, store.ErrMemberNotArchived):
+		return store.RestoreResult{}, ErrMemberNotArchived
+	case err != nil:
+		return store.RestoreResult{}, fmt.Errorf("restore: %w", err)
+	}
+	return res, nil
 }

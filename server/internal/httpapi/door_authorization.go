@@ -141,6 +141,7 @@ func doorAuthRecordToInfo(rec *store.DoorAuthorizationRecord) types.DoorAuthoriz
 		GrantedAt:       rec.GrantedAt.Format(time.RFC3339),
 		GrantedByUUID:   rec.GrantedByUUID,
 		RevokedByUUID:   rec.RevokedByUUID,
+		RevokedReason:   string(rec.RevokedReason),
 	}
 	if rec.ExpiresAt != nil {
 		info.ExpiresAt = rec.ExpiresAt.Format(time.RFC3339)
