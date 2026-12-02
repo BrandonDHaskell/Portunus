@@ -45,7 +45,7 @@ func main() {
 	defer stop()
 
 	// --- Open / migrate / (dev) seed SQLite
-	dbConn, err := db.Open(ctx, db.Config{Path: cfg.DBPath})
+	dbConn, err := db.Open(ctx, db.Config{Path: cfg.DBPath, Logger: logger})
 	if err != nil {
 		logger.Fatalf("db open/init error: %v", err)
 	}

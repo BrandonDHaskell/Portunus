@@ -510,15 +510,15 @@ Current migration naming convention:
 
 Current flow:
 
-1. Ensure `schema_migrations` exists
-2. Read embedded `.sql` migration files
-3. Parse version from filename
-4. Sort by version
-5. Skip versions already recorded in `schema_migrations`
-6. Apply each pending migration inside a transaction
-7. Insert the applied version into `schema_migrations`
+1. Compare the versions recorded in `schema_migrations` with the embedded files (`db.CheckSchema`)
+2. **Refuse to start** if the database records a version the binary does not embed (`ErrSchemaUnknown`): a newer server migrated it, so this binary is a downgrade, or it is not a Portunus database. Nothing is changed
+3. Ensure `schema_migrations` exists
+4. Apply each pending migration, in version order, inside its own transaction, logging `db: applying migration NNNN_name.sql`
+5. Insert the applied version into `schema_migrations`
 
 If a migration fails, the transaction is rolled back and server startup fails.
+
+Offline tools (the `admin reset-password` command) open the database with `db.OpenExisting` instead: it never creates the file or its directory, opens SQLite without create (`mode=rw`), and refuses unless the schema is exactly the binary's latest, with no pending and no unknown versions.
 
 ### Current migrations
 
@@ -759,7 +759,7 @@ A result other than `ok` means the backup file is corrupt and should not be used
    ```
 4. Restart the server: `sudo systemctl start portunus-server`
 
-On startup, the server applies any pending embedded migrations that were added after the backup was taken. Restoring a backup older than the running binary is fine; running an older binary against a newer schema is not guaranteed (some migrations drop or rebuild tables). To undo a deploy, `task deploy:server:rollback RESTORE_DB=1` restores the binary and its pre-deploy snapshot together.
+On startup, the server applies any pending embedded migrations that were added after the backup was taken. Restoring a backup older than the running binary is fine. An older binary refuses to start against a newer schema (one with migrations it does not embed), since some migrations drop or rebuild tables. To undo a deploy, `task deploy:server:rollback RESTORE_DB=1` restores the binary and its pre-deploy snapshot together.
 
 ---
 

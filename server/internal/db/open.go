@@ -3,7 +3,9 @@ package db
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
+	"log"
 	"os"
 	"path/filepath"
 	"time"
@@ -11,6 +13,8 @@ import (
 
 type Config struct {
 	Path string // e.g. "./data/portunus.db"; ":memory:" for an ephemeral DB
+	// Logger, when set, reports each migration applied at open.
+	Logger *log.Logger
 }
 
 func Open(ctx context.Context, cfg Config) (*sql.DB, error) {
@@ -54,8 +58,8 @@ func Open(ctx context.Context, cfg Config) (*sql.DB, error) {
 		return nil, fmt.Errorf("db ping: %w", err)
 	}
 
-	// Apply migrations.
-	if err := Migrate(ctx, db); err != nil {
+	// Apply pending migrations; refuse a schema this binary does not know.
+	if err := migrate(ctx, db, cfg.Logger); err != nil {
 		_ = db.Close()
 		return nil, err
 	}
@@ -72,4 +76,62 @@ func Open(ctx context.Context, cfg Config) (*sql.DB, error) {
 
 func chmodIfExists(path string, mode os.FileMode) {
 	_ = os.Chmod(path, mode)
+}
+
+// ErrSchemaNotCurrent means OpenExisting found a schema that is not exactly
+// this binary's: pending migrations, unknown ones, or no Portunus schema.
+var ErrSchemaNotCurrent = errors.New("database schema is not current for this binary")
+
+// OpenExisting opens an existing Portunus database for an offline tool. It
+// never creates or migrates anything: the path must be an existing regular
+// file, SQLite opens it read-write without create, and the schema must be
+// exactly this binary's latest. A recovery tool that silently created an
+// empty database, or migrated production as a side effect, would hide the
+// real problem.
+func OpenExisting(ctx context.Context, path string) (*sql.DB, error) {
+	if path == "" {
+		return nil, errors.New("a database path is required")
+	}
+	info, err := os.Stat(path)
+	if err != nil {
+		return nil, fmt.Errorf("database %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("database %s is not a regular file", path)
+	}
+	dsn := fmt.Sprintf(
+		"file:%s?mode=rw&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)",
+		path,
+	)
+	db, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("sql.Open: %w", err)
+	}
+	db.SetMaxOpenConns(1)
+	db.SetMaxIdleConns(1)
+	db.SetConnMaxLifetime(0)
+	pingCtx, cancel := context.WithTimeout(ctx, 3*time.Second)
+	defer cancel()
+	if err := db.PingContext(pingCtx); err != nil {
+		_ = db.Close()
+		return nil, fmt.Errorf("db ping: %w", err)
+	}
+	st, err := CheckSchema(ctx, db)
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	switch {
+	case !st.Tracked:
+		err = fmt.Errorf("%w: %s has no schema_migrations table; it is not a Portunus database", ErrSchemaNotCurrent, path)
+	case len(st.Unknown) > 0:
+		err = fmt.Errorf("%w: it has migration(s) %v that this binary does not know (latest %04d); use the binary the server runs", ErrSchemaNotCurrent, st.Unknown, st.Latest)
+	case len(st.Pending) > 0:
+		err = fmt.Errorf("%w: migration(s) %v are pending; start the server once to apply them, then retry", ErrSchemaNotCurrent, st.Pending)
+	}
+	if err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
 }
