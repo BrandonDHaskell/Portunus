@@ -260,6 +260,16 @@ func (s *Server) handleUIDoorsDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	for _, m := range d.Modules {
+		if m.Status == types.ModuleStatusActive {
+			d.RetireBlockers = append(d.RetireBlockers, m)
+		}
+	}
+	for _, a := range d.Authorizations {
+		if a.RevokedAt == "" {
+			d.ActiveGrants++
+		}
+	}
 	d.Activity = s.recentActivity(r.Context(), r, "door", doorID)
 	d.History = s.history(r.Context(), r, "door", doorID)
 	render.render(w, "doors_detail", d)

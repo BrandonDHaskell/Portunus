@@ -51,6 +51,11 @@ type UIPageData struct {
 	// ActiveGrantDoors are the doors a member holds an active grant on:
 	// what archiving them would revoke.
 	ActiveGrantDoors []string
+	// RetireBlockers are a door's active modules, which must be revoked (or
+	// replaced elsewhere) before the door can be retired; ActiveGrants is how
+	// many grants retiring would revoke.
+	RetireBlockers []types.ModuleInfo
+	ActiveGrants   int
 
 	// Activity is a detail page's recent door decisions; nil when the
 	// session may not read the access log.
