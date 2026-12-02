@@ -133,6 +133,8 @@ func NewServer(d Dependencies) *Server {
 			requirePermission(permissions.ModuleEdit, s.handleAdminUpdateModuleDetails))
 		mux.HandleFunc("POST /admin/v1/modules/{module_id}/revoke",
 			requirePermission(permissions.ModuleRevoke, s.handleAdminRevokeModule))
+		mux.HandleFunc("POST /admin/v1/modules/{module_id}/replace",
+			requireAllPermissions([]string{permissions.ModuleRegister, permissions.ModuleRevoke}, s.handleAdminReplaceModule))
 
 		// Doors
 		mux.HandleFunc("GET /admin/v1/doors",

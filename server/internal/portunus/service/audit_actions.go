@@ -22,6 +22,7 @@ const (
 	ActionModuleCommission    = "module.commission"
 	ActionModuleUpdateDetails = "module.update_details"
 	ActionModuleRevoke        = "module.revoke"
+	ActionModuleReplace       = "module.replace" // hardware swap: names both modules
 	ActionDoorRegister        = "door.register"
 	ActionDoorRetire          = "door.retire"
 
@@ -54,7 +55,7 @@ func AuditActions() []string {
 		ActionMemberPolicyUpdate, ActionMemberLabel, ActionMemberDisable,
 		ActionMemberEnable, ActionMemberArchive, ActionMemberCapture,
 		ActionMemberExpire, ActionArchiveStalePending,
-		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke,
+		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke, ActionModuleReplace,
 		ActionDoorRegister, ActionDoorRetire,
 		ActionDoorAuthGranted, ActionDoorAuthRevoked,
 		ActionRoleCreate, ActionRoleUpdate, ActionRoleDelete, ActionRolePermissionsSet,

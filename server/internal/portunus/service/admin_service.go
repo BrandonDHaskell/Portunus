@@ -57,11 +57,21 @@ var (
 	ErrDoorIDTaken               = store.ErrDoorIDTaken
 	ErrDoorRetired               = store.ErrDoorRetired
 	ErrDoorHasActiveModules      = store.ErrDoorHasActiveModules
+	ErrModuleNotCommissioned     = store.ErrModuleNotCommissioned
+
+	// ErrReplacementNotDiscovered: a replacement must be a discovered module,
+	// never one commissioned before or revoked.
+	ErrReplacementNotDiscovered = errors.New("the replacement must be a discovered module that has never been commissioned")
+	ErrReplaceSameModule        = errors.New("a module cannot replace itself")
 )
 
 // moduleIDPattern is the module ID the firmware derives from the chip's
 // factory base MAC (components/portunus_nvs/include/module_id.hpp).
 var moduleIDPattern = regexp.MustCompile(`^pm-[0-9a-f]{12}$`)
+
+// IsChipModuleID reports whether id has the chip-derived form, the only kind
+// of module ID that can be commissioned.
+func IsChipModuleID(id string) bool { return moduleIDPattern.MatchString(id) }
 
 // AdminService manages modules and doors. Every change is written to the
 // audit log with the acting admin, whichever transport invoked it.
@@ -91,6 +101,9 @@ var adminAuditReasons = []auditReason{
 	{ErrDoorIDTaken, "door_id_taken"},
 	{ErrDoorRetired, "door_retired"},
 	{ErrDoorHasActiveModules, "door_has_active_modules"},
+	{ErrModuleNotCommissioned, "not_commissioned"},
+	{ErrReplacementNotDiscovered, "replacement_not_discovered"},
+	{ErrReplaceSameModule, "same_module"},
 }
 
 func (s *AdminService) audit(ctx context.Context, actorUUID, action, resourceType, resourceID string, err error, details map[string]any) {
@@ -284,6 +297,78 @@ func (s *AdminService) revokeModule(ctx context.Context, moduleID string) error 
 		return fmt.Errorf("revoke module: %w", err)
 	}
 	return nil
+}
+
+// ReplaceModule swaps a commissioned module's hardware: newID, a discovered
+// module, takes over oldID's door (or location, for a console), type and
+// display name, and oldID is revoked, in one transaction. Grants belong to
+// doors, so nobody's access changes. Nothing is rebound: the old module keeps
+// its door and is revoked for good. A failure leaves both as they were.
+func (s *AdminService) ReplaceModule(ctx context.Context, oldID, newID, actorUUID string) (*types.ModuleInfo, error) {
+	oldID, newID = strings.TrimSpace(oldID), strings.TrimSpace(newID)
+	old, err := s.replaceModule(ctx, oldID, newID)
+	details := map[string]any{"new_module_id": newID}
+	if old != nil {
+		details["door_id"], details["location"] = old.DoorID, old.Location
+	}
+	s.audit(ctx, actorUUID, ActionModuleReplace, "module", oldID, err, details)
+	if err != nil {
+		return nil, err
+	}
+	s.audit(ctx, actorUUID, ActionModuleCommission, "module", newID, nil, map[string]any{
+		"door_id": old.DoorID, "module_type": string(old.ModuleType),
+		"display_name": old.DisplayName, "location": old.Location, "replaces": oldID,
+	})
+	s.audit(ctx, actorUUID, ActionModuleRevoke, "module", oldID, nil, map[string]any{"replaced_by": newID})
+
+	rec, err := s.moduleStore.GetModule(ctx, newID)
+	if err != nil {
+		return nil, fmt.Errorf("get module after replace: %w", err)
+	}
+	return moduleRecordToInfo(rec), nil
+}
+
+// replaceModule checks both modules, to say which one is in the wrong
+// state, then swaps them; the store checks again inside its transaction.
+// It returns the old module as it was.
+func (s *AdminService) replaceModule(ctx context.Context, oldID, newID string) (*store.ModuleRecord, error) {
+	if oldID == "" || newID == "" {
+		return nil, ErrModuleIDRequired
+	}
+	if oldID == newID {
+		return nil, ErrReplaceSameModule
+	}
+	if !moduleIDPattern.MatchString(newID) {
+		return nil, ErrModuleIDFormat
+	}
+	// GetModule returns a nil record, not an error, for an unknown module.
+	old, err := s.moduleStore.GetModule(ctx, oldID)
+	if err != nil {
+		return nil, fmt.Errorf("replace module: %w", err)
+	}
+	if old == nil {
+		return nil, ErrModuleNotFound
+	}
+	switch {
+	case old.RevokedAt != nil:
+		return old, ErrModuleRevoked
+	case old.CommissionedAt == nil:
+		return old, ErrModuleNotCommissioned
+	}
+	repl, err := s.moduleStore.GetModule(ctx, newID)
+	if err != nil {
+		return old, fmt.Errorf("replace module: %w", err)
+	}
+	if repl == nil {
+		return old, ErrModuleNotFound
+	}
+	if repl.CommissionedAt != nil || repl.RevokedAt != nil {
+		return old, ErrReplacementNotDiscovered
+	}
+	if err := s.moduleStore.ReplaceModule(ctx, oldID, newID); err != nil {
+		return old, fmt.Errorf("replace module: %w", err)
+	}
+	return old, nil
 }
 
 // ── Credential hashing ───────────────────────────────────────────────────────

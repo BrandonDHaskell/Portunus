@@ -63,6 +63,14 @@ type ModuleAdminStore interface {
 	// returns the previous values. Returns ErrNotFound or ErrModuleRevoked.
 	UpdateModuleDetails(ctx context.Context, moduleID string, details ModuleDetails) (ModuleDetails, error)
 
+	// ReplaceModule swaps hardware in one transaction: newID, a discovered
+	// module, is commissioned with oldID's door (or location), type and
+	// display name, then oldID is revoked. Nothing is rebound: oldID keeps
+	// its door for history. Errors: ErrNotFound, ErrModuleNotCommissioned or
+	// ErrModuleRevoked for oldID; ErrModuleAlreadyCommissioned or
+	// ErrModuleRevoked for newID. Any failure leaves both unchanged.
+	ReplaceModule(ctx context.Context, oldID, newID string) error
+
 	// RevokeModule permanently revokes a module (sets revoked_at_ms,
 	// enabled=0). Returns ErrNotFound or ErrModuleRevoked.
 	RevokeModule(ctx context.Context, moduleID string) error

@@ -286,6 +286,28 @@ func requireUIEitherPermission(perm1, perm2 string, next http.HandlerFunc) http.
 	}
 }
 
+// requireUIAllPermissions is requireAllPermissions for UI routes.
+func requireUIAllPermissions(perms []string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess := sessionFromContext(r.Context())
+		if sess == nil {
+			http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
+			return
+		}
+		if sess.MustChangePW {
+			http.Redirect(w, r, "/admin/ui/change-password", http.StatusSeeOther)
+			return
+		}
+		for _, p := range perms {
+			if !sess.HasPermission(p) {
+				http.Redirect(w, r, "/admin/ui/?flash=Insufficient+permissions&ft=error", http.StatusSeeOther)
+				return
+			}
+		}
+		next(w, r)
+	}
+}
+
 // flashRedirect redirects with a flash message and type as query params.
 func flashRedirect(w http.ResponseWriter, r *http.Request, dest, msg, flashType string) {
 	u := dest + "?flash=" + url.QueryEscape(msg) + "&ft=" + url.QueryEscape(flashType)

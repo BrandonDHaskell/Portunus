@@ -337,6 +337,26 @@ Permanently revoke a module (sets `enabled=0`, records `revoked_at`). The module
 
 **Response (404):** module not found. **Response (409):** `module_revoked` (already revoked).
 
+#### POST /admin/v1/modules/{module_id}/replace
+
+Replace a commissioned module's hardware. The new module, a discovered one with a chip-derived ID that has never been commissioned, is commissioned with this module's door (or location, for a provisioning console), type and display name, and this module is revoked permanently, in one transaction: if either step fails, neither happens. Grants belong to doors, so nobody's access changes. Nothing is rebound: the old module keeps its door, revoked, as history. Requires both `module.register` and `module.revoke`.
+
+**Request:**
+
+```json
+{ "new_module_id": "pm-a1b2c3d4e5f6" }
+```
+
+**Response (200):**
+
+```json
+{ "ok": true, "replaced_module_id": "pm-dcb4d9142518", "module": { "module_id": "pm-a1b2c3d4e5f6", "door_id": "front", "status": "active", "...": "..." } }
+```
+
+**Response (400):** `invalid_module_id` (the new ID is not chip-derived), `same_module`. **Response (404):** either module not found. **Response (409):** `module_not_commissioned` or `module_revoked` (the old module is not in service), `replacement_not_discovered` (the new module was commissioned or revoked before).
+
+Audited as `module.replace` (naming both IDs), plus `module.commission` for the new module and `module.revoke` for the old one.
+
 ---
 
 ### Doors

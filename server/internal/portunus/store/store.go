@@ -17,6 +17,7 @@ var ErrNotFound = errors.New("record not found")
 var (
 	ErrModuleAlreadyCommissioned = errors.New("module is already commissioned")
 	ErrModuleRevoked             = errors.New("module is revoked")
+	ErrModuleNotCommissioned     = errors.New("module is not commissioned")
 	ErrDoorIDTaken               = errors.New("door ID is already in use")
 	ErrDoorRetired               = errors.New("door is retired")
 	ErrDoorHasActiveModules      = errors.New("door still has active modules")

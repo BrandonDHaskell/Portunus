@@ -3,6 +3,8 @@ package httpapi
 import (
 	"errors"
 	"net/http"
+	"slices"
+	"strings"
 	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
@@ -425,6 +427,11 @@ func (s *Server) uiModuleRoutes(mux *http.ServeMux) {
 		perm(permissions.ModuleEdit, s.handleUIModulesDetails))
 	mux.HandleFunc("POST /admin/ui/modules/{module_id}/revoke",
 		perm(permissions.ModuleRevoke, s.handleUIModulesRevoke))
+	replacePerms := []string{permissions.ModuleRegister, permissions.ModuleRevoke}
+	mux.HandleFunc("GET /admin/ui/modules/{module_id}/replace",
+		requireUIAllPermissions(replacePerms, s.handleUIModulesReplaceForm))
+	mux.HandleFunc("POST /admin/ui/modules/{module_id}/replace",
+		requireUIAllPermissions(replacePerms, s.handleUIModulesReplace))
 
 	// Doors
 	mux.HandleFunc("GET /admin/ui/doors",
@@ -443,4 +450,81 @@ func (s *Server) uiModuleRoutes(mux *http.ServeMux) {
 		requireUIEitherPermission(permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny, s.handleUIDoorsGrantAuthorization))
 	mux.HandleFunc("POST /admin/ui/doors/{door_id}/authorizations/{member_uuid}/revoke",
 		requireUIEitherPermission(permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny, s.handleUIDoorsRevokeAuthorization))
+}
+
+// ── Module replacement ─────────────────────────────────────────────────────────
+
+// handleUIModulesReplaceForm serves GET /admin/ui/modules/{module_id}/replace:
+// what replacing the hardware does, and the discovered modules to choose from.
+func (s *Server) handleUIModulesReplaceForm(w http.ResponseWriter, r *http.Request) {
+	moduleID := r.PathValue("module_id")
+	mod, err := s.adminService.GetModule(r.Context(), moduleID)
+	if err != nil {
+		if errors.Is(err, service.ErrModuleNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.logger.Printf("ui replace form %s: %v", moduleID, err)
+		flashRedirect(w, r, "/admin/ui/modules", "Failed to load module.", "error")
+		return
+	}
+	if mod.Status != types.ModuleStatusActive {
+		flashRedirect(w, r, "/admin/ui/modules/"+moduleID, "Only a commissioned module in service can be replaced.", "error")
+		return
+	}
+	d := newUIPageData(r, "modules")
+	d.Module = mod
+	if mod.DoorID != "" {
+		if door, err := s.adminService.GetDoor(r.Context(), mod.DoorID); err == nil {
+			d.Door = door
+		}
+	}
+	mods, err := s.adminService.ListModules(r.Context())
+	if err != nil {
+		s.logger.Printf("ui replace form: list modules: %v", err)
+	}
+	// Candidates: discovered, never commissioned, and with the chip-derived ID
+	// only real hardware reports. Most recently heard from first: the new
+	// module was most likely just powered on.
+	for _, m := range mods {
+		if m.Status == types.ModuleStatusDiscovered && service.IsChipModuleID(m.ModuleID) {
+			d.Modules = append(d.Modules, m)
+		}
+	}
+	slices.SortStableFunc(d.Modules, func(a, b types.ModuleInfo) int { return strings.Compare(b.LastSeenAt, a.LastSeenAt) })
+	render.render(w, "modules_replace", d)
+}
+
+// handleUIModulesReplace handles POST /admin/ui/modules/{module_id}/replace.
+func (s *Server) handleUIModulesReplace(w http.ResponseWriter, r *http.Request) {
+	oldID := r.PathValue("module_id")
+	form := "/admin/ui/modules/" + oldID + "/replace"
+	newID := strings.TrimSpace(r.FormValue("new_module_id"))
+	info, err := s.adminService.ReplaceModule(r.Context(), oldID, newID, actorOf(r))
+	if err != nil {
+		var msg string
+		switch {
+		case errors.Is(err, service.ErrModuleIDRequired):
+			msg = "Choose the new module."
+		case errors.Is(err, service.ErrModuleNotFound):
+			msg = "That module was not found."
+		case errors.Is(err, service.ErrReplacementNotDiscovered):
+			msg = "The new module must be a discovered module that has never been commissioned."
+		case errors.Is(err, service.ErrModuleIDFormat):
+			msg = "The new module's ID is not chip-derived (pm- and 12 hex digits); it cannot be commissioned."
+		case errors.Is(err, service.ErrReplaceSameModule):
+			msg = "A module cannot replace itself."
+		case errors.Is(err, service.ErrModuleRevoked), errors.Is(err, service.ErrModuleNotCommissioned):
+			flashRedirect(w, r, "/admin/ui/modules/"+oldID, "Only a commissioned module in service can be replaced.", "error")
+			return
+		default:
+			s.logger.Printf("ui replace module %s: %v", oldID, err)
+			msg = "Failed to replace the module."
+		}
+		flashRedirect(w, r, form, msg, "error")
+		return
+	}
+	s.logger.Printf("admin ui: replaced module %s with %s", oldID, info.ModuleID)
+	flashRedirect(w, r, "/admin/ui/modules/"+info.ModuleID,
+		"Replaced "+oldID+" with "+info.ModuleID+". "+oldID+" is revoked; access to the door is unchanged.", "success")
 }

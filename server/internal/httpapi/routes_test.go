@@ -13,84 +13,89 @@ import (
 )
 
 // guardedRoute is one admin route and the permission(s) its guard requires.
-// With two perms the guard accepts either one (requireEitherPermission).
+// With two perms the guard accepts either one (requireEitherPermission),
+// unless all is set: then it requires every one (requireAllPermissions).
 type guardedRoute struct {
 	pattern string // "METHOD /path/{param}" exactly as registered
 	perms   []string
+	all     bool
 }
 
 var restRoutes = []guardedRoute{
-	{"GET /admin/v1/modules", []string{permissions.ModuleList}},
-	{"GET /admin/v1/modules/{module_id}", []string{permissions.ModuleGet}},
-	{"POST /admin/v1/modules/{module_id}/commission", []string{permissions.ModuleRegister}},
-	{"POST /admin/v1/modules/{module_id}/details", []string{permissions.ModuleEdit}},
-	{"POST /admin/v1/modules/{module_id}/revoke", []string{permissions.ModuleRevoke}},
-	{"GET /admin/v1/doors", []string{permissions.DoorList}},
-	{"POST /admin/v1/doors", []string{permissions.DoorRegister}},
-	{"GET /admin/v1/doors/{door_id}", []string{permissions.DoorList}},
-	{"POST /admin/v1/doors/{door_id}/retire", []string{permissions.DoorRetire}},
-	{"GET /admin/v1/members", []string{permissions.MemberList}},
-	{"GET /admin/v1/members/pending", []string{permissions.MemberList}},
-	{"GET /admin/v1/access-events", []string{permissions.AccessLogList}},
-	{"GET /admin/v1/audit", []string{permissions.AuditLogList}},
-	{"GET /admin/v1/members/{member_uuid}", []string{permissions.MemberView}},
-	{"POST /admin/v1/members", []string{permissions.MemberEnroll}},
-	{"POST /admin/v1/members/{member_uuid}/credential", []string{permissions.MemberEnroll}},
-	{"POST /admin/v1/members/{member_uuid}/approve", []string{permissions.MemberEnroll}},
-	{"POST /admin/v1/members/{member_uuid}/disable", []string{permissions.MemberDisable}},
-	{"POST /admin/v1/members/{member_uuid}/archive", []string{permissions.MemberArchive}},
-	{"GET /admin/v1/doors/{door_id}/authorizations", []string{permissions.DoorAuthList}},
-	{"POST /admin/v1/doors/{door_id}/authorizations", []string{permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny}},
-	{"DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}", []string{permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny}},
-	{"GET /admin/v1/members/{member_uuid}/authorizations", []string{permissions.DoorAuthList}},
+	{pattern: "GET /admin/v1/modules", perms: []string{permissions.ModuleList}},
+	{pattern: "GET /admin/v1/modules/{module_id}", perms: []string{permissions.ModuleGet}},
+	{pattern: "POST /admin/v1/modules/{module_id}/commission", perms: []string{permissions.ModuleRegister}},
+	{pattern: "POST /admin/v1/modules/{module_id}/details", perms: []string{permissions.ModuleEdit}},
+	{pattern: "POST /admin/v1/modules/{module_id}/revoke", perms: []string{permissions.ModuleRevoke}},
+	{pattern: "GET /admin/v1/doors", perms: []string{permissions.DoorList}},
+	{pattern: "POST /admin/v1/doors", perms: []string{permissions.DoorRegister}},
+	{pattern: "GET /admin/v1/doors/{door_id}", perms: []string{permissions.DoorList}},
+	{pattern: "POST /admin/v1/doors/{door_id}/retire", perms: []string{permissions.DoorRetire}},
+	{pattern: "GET /admin/v1/members", perms: []string{permissions.MemberList}},
+	{pattern: "GET /admin/v1/members/pending", perms: []string{permissions.MemberList}},
+	{pattern: "GET /admin/v1/access-events", perms: []string{permissions.AccessLogList}},
+	{pattern: "POST /admin/v1/modules/{module_id}/replace", perms: []string{permissions.ModuleRegister, permissions.ModuleRevoke}, all: true},
+	{pattern: "GET /admin/v1/audit", perms: []string{permissions.AuditLogList}},
+	{pattern: "GET /admin/v1/members/{member_uuid}", perms: []string{permissions.MemberView}},
+	{pattern: "POST /admin/v1/members", perms: []string{permissions.MemberEnroll}},
+	{pattern: "POST /admin/v1/members/{member_uuid}/credential", perms: []string{permissions.MemberEnroll}},
+	{pattern: "POST /admin/v1/members/{member_uuid}/approve", perms: []string{permissions.MemberEnroll}},
+	{pattern: "POST /admin/v1/members/{member_uuid}/disable", perms: []string{permissions.MemberDisable}},
+	{pattern: "POST /admin/v1/members/{member_uuid}/archive", perms: []string{permissions.MemberArchive}},
+	{pattern: "GET /admin/v1/doors/{door_id}/authorizations", perms: []string{permissions.DoorAuthList}},
+	{pattern: "POST /admin/v1/doors/{door_id}/authorizations", perms: []string{permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny}},
+	{pattern: "DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}", perms: []string{permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny}},
+	{pattern: "GET /admin/v1/members/{member_uuid}/authorizations", perms: []string{permissions.DoorAuthList}},
 }
 
 var uiRoutes = []guardedRoute{
-	{"GET /admin/ui/users", []string{permissions.AdminUserList}},
-	{"GET /admin/ui/users/new", []string{permissions.AdminUserCreate}},
-	{"POST /admin/ui/users", []string{permissions.AdminUserCreate}},
-	{"GET /admin/ui/users/{uuid}", []string{permissions.AdminUserList}},
-	{"POST /admin/ui/users/{uuid}/role", []string{permissions.AdminUserEdit}},
-	{"POST /admin/ui/users/{uuid}/disable", []string{permissions.AdminUserDisable}},
-	{"POST /admin/ui/users/{uuid}/enable", []string{permissions.AdminUserDisable}},
-	{"POST /admin/ui/users/{uuid}/expiry", []string{permissions.AdminUserEdit}},
-	{"POST /admin/ui/users/{uuid}/member", []string{permissions.AdminUserEdit}},
-	{"GET /admin/ui/roles", []string{permissions.RoleList}},
-	{"GET /admin/ui/roles/new", []string{permissions.RoleCreate}},
-	{"POST /admin/ui/roles", []string{permissions.RoleCreate}},
-	{"GET /admin/ui/roles/{role_id}", []string{permissions.RoleList}},
-	{"POST /admin/ui/roles/{role_id}", []string{permissions.RoleEdit}},
-	{"POST /admin/ui/roles/{role_id}/permissions", []string{permissions.RoleAssignPermission}},
-	{"POST /admin/ui/roles/{role_id}/delete", []string{permissions.RoleDelete}},
-	{"GET /admin/ui/members", []string{permissions.MemberList}},
-	{"GET /admin/ui/members/pending", []string{permissions.MemberList}},
-	{"GET /admin/ui/access-events", []string{permissions.AccessLogList}},
-	{"POST /admin/ui/users/{uuid}/reset-password", []string{permissions.AdminUserEdit}},
-	{"GET /admin/ui/audit", []string{permissions.AuditLogList}},
-	{"GET /admin/ui/members/new", []string{permissions.MemberEnroll}},
-	{"POST /admin/ui/members", []string{permissions.MemberEnroll}},
-	{"GET /admin/ui/members/{member_uuid}", []string{permissions.MemberView}},
-	{"GET /admin/ui/members/{member_uuid}/edit", []string{permissions.MemberEdit}},
-	{"POST /admin/ui/members/{member_uuid}/edit", []string{permissions.MemberEdit}},
-	{"POST /admin/ui/members/{member_uuid}/approve", []string{permissions.MemberEnroll}},
-	{"POST /admin/ui/members/{member_uuid}/credential", []string{permissions.MemberEnroll}},
-	{"POST /admin/ui/members/{member_uuid}/disable", []string{permissions.MemberDisable}},
-	{"POST /admin/ui/members/{member_uuid}/enable", []string{permissions.MemberDisable}},
-	{"POST /admin/ui/members/{member_uuid}/archive", []string{permissions.MemberArchive}},
-	{"POST /admin/ui/members/{member_uuid}/authorizations", []string{permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny}},
-	{"POST /admin/ui/members/{member_uuid}/authorizations/{door_id}/revoke", []string{permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny}},
-	{"GET /admin/ui/modules", []string{permissions.ModuleList}},
-	{"GET /admin/ui/modules/{module_id}", []string{permissions.ModuleGet}},
-	{"POST /admin/ui/modules/{module_id}/commission", []string{permissions.ModuleRegister}},
-	{"POST /admin/ui/modules/{module_id}/details", []string{permissions.ModuleEdit}},
-	{"POST /admin/ui/modules/{module_id}/revoke", []string{permissions.ModuleRevoke}},
-	{"GET /admin/ui/doors", []string{permissions.DoorList}},
-	{"GET /admin/ui/doors/new", []string{permissions.DoorRegister}},
-	{"POST /admin/ui/doors", []string{permissions.DoorRegister}},
-	{"GET /admin/ui/doors/{door_id}", []string{permissions.DoorList}},
-	{"POST /admin/ui/doors/{door_id}/retire", []string{permissions.DoorRetire}},
-	{"POST /admin/ui/doors/{door_id}/authorizations", []string{permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny}},
-	{"POST /admin/ui/doors/{door_id}/authorizations/{member_uuid}/revoke", []string{permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny}},
+	{pattern: "GET /admin/ui/users", perms: []string{permissions.AdminUserList}},
+	{pattern: "GET /admin/ui/users/new", perms: []string{permissions.AdminUserCreate}},
+	{pattern: "POST /admin/ui/users", perms: []string{permissions.AdminUserCreate}},
+	{pattern: "GET /admin/ui/users/{uuid}", perms: []string{permissions.AdminUserList}},
+	{pattern: "POST /admin/ui/users/{uuid}/role", perms: []string{permissions.AdminUserEdit}},
+	{pattern: "POST /admin/ui/users/{uuid}/disable", perms: []string{permissions.AdminUserDisable}},
+	{pattern: "POST /admin/ui/users/{uuid}/enable", perms: []string{permissions.AdminUserDisable}},
+	{pattern: "POST /admin/ui/users/{uuid}/expiry", perms: []string{permissions.AdminUserEdit}},
+	{pattern: "POST /admin/ui/users/{uuid}/member", perms: []string{permissions.AdminUserEdit}},
+	{pattern: "GET /admin/ui/roles", perms: []string{permissions.RoleList}},
+	{pattern: "GET /admin/ui/roles/new", perms: []string{permissions.RoleCreate}},
+	{pattern: "POST /admin/ui/roles", perms: []string{permissions.RoleCreate}},
+	{pattern: "GET /admin/ui/roles/{role_id}", perms: []string{permissions.RoleList}},
+	{pattern: "POST /admin/ui/roles/{role_id}", perms: []string{permissions.RoleEdit}},
+	{pattern: "POST /admin/ui/roles/{role_id}/permissions", perms: []string{permissions.RoleAssignPermission}},
+	{pattern: "POST /admin/ui/roles/{role_id}/delete", perms: []string{permissions.RoleDelete}},
+	{pattern: "GET /admin/ui/members", perms: []string{permissions.MemberList}},
+	{pattern: "GET /admin/ui/members/pending", perms: []string{permissions.MemberList}},
+	{pattern: "GET /admin/ui/access-events", perms: []string{permissions.AccessLogList}},
+	{pattern: "GET /admin/ui/modules/{module_id}/replace", perms: []string{permissions.ModuleRegister, permissions.ModuleRevoke}, all: true},
+	{pattern: "POST /admin/ui/modules/{module_id}/replace", perms: []string{permissions.ModuleRegister, permissions.ModuleRevoke}, all: true},
+	{pattern: "POST /admin/ui/users/{uuid}/reset-password", perms: []string{permissions.AdminUserEdit}},
+	{pattern: "GET /admin/ui/audit", perms: []string{permissions.AuditLogList}},
+	{pattern: "GET /admin/ui/members/new", perms: []string{permissions.MemberEnroll}},
+	{pattern: "POST /admin/ui/members", perms: []string{permissions.MemberEnroll}},
+	{pattern: "GET /admin/ui/members/{member_uuid}", perms: []string{permissions.MemberView}},
+	{pattern: "GET /admin/ui/members/{member_uuid}/edit", perms: []string{permissions.MemberEdit}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/edit", perms: []string{permissions.MemberEdit}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/approve", perms: []string{permissions.MemberEnroll}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/credential", perms: []string{permissions.MemberEnroll}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/disable", perms: []string{permissions.MemberDisable}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/enable", perms: []string{permissions.MemberDisable}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/archive", perms: []string{permissions.MemberArchive}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/authorizations", perms: []string{permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/authorizations/{door_id}/revoke", perms: []string{permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny}},
+	{pattern: "GET /admin/ui/modules", perms: []string{permissions.ModuleList}},
+	{pattern: "GET /admin/ui/modules/{module_id}", perms: []string{permissions.ModuleGet}},
+	{pattern: "POST /admin/ui/modules/{module_id}/commission", perms: []string{permissions.ModuleRegister}},
+	{pattern: "POST /admin/ui/modules/{module_id}/details", perms: []string{permissions.ModuleEdit}},
+	{pattern: "POST /admin/ui/modules/{module_id}/revoke", perms: []string{permissions.ModuleRevoke}},
+	{pattern: "GET /admin/ui/doors", perms: []string{permissions.DoorList}},
+	{pattern: "GET /admin/ui/doors/new", perms: []string{permissions.DoorRegister}},
+	{pattern: "POST /admin/ui/doors", perms: []string{permissions.DoorRegister}},
+	{pattern: "GET /admin/ui/doors/{door_id}", perms: []string{permissions.DoorList}},
+	{pattern: "POST /admin/ui/doors/{door_id}/retire", perms: []string{permissions.DoorRetire}},
+	{pattern: "POST /admin/ui/doors/{door_id}/authorizations", perms: []string{permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny}},
+	{pattern: "POST /admin/ui/doors/{door_id}/authorizations/{member_uuid}/revoke", perms: []string{permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny}},
 }
 
 // sessionOnlyRoutes need a session but no specific permission.
@@ -194,6 +199,17 @@ func TestRoutePermissionMatrix_REST(t *testing.T) {
 			if resp := h.hit(rt.pattern, h.sessionWith(allPermsExcept(rt.perms...), false)); resp.StatusCode != http.StatusForbidden || restGuardRejection(t, resp) != "forbidden" {
 				t.Errorf("missing %v: %d, want 403 forbidden", rt.perms, resp.StatusCode)
 			}
+			if rt.all {
+				for _, p := range rt.perms {
+					if got := restGuardRejection(t, h.hit(rt.pattern, h.sessionWith(allPermsExcept(p), false))); got != "forbidden" {
+						t.Errorf("all but %s: guard %q, want forbidden", p, got)
+					}
+				}
+				if got := restGuardRejection(t, h.hit(rt.pattern, h.sessionWith(rt.perms, false))); got != "" {
+					t.Errorf("all of %v: guard rejected (%s), should admit it", rt.perms, got)
+				}
+				return
+			}
 			for _, p := range rt.perms {
 				if got := restGuardRejection(t, h.hit(rt.pattern, h.sessionWith([]string{p}, false))); got != "" {
 					t.Errorf("only %s: guard rejected (%s), should admit it", p, got)
@@ -215,6 +231,17 @@ func TestRoutePermissionMatrix_UI(t *testing.T) {
 			}
 			if got := uiGuardRejection(h.hit(rt.pattern, h.sessionWith(allPermsExcept(rt.perms...), false))); got != "forbidden" {
 				t.Errorf("missing %v: rejection %q, want forbidden", rt.perms, got)
+			}
+			if rt.all {
+				for _, p := range rt.perms {
+					if got := uiGuardRejection(h.hit(rt.pattern, h.sessionWith(allPermsExcept(p), false))); got != "forbidden" {
+						t.Errorf("all but %s: rejection %q, want forbidden", p, got)
+					}
+				}
+				if got := uiGuardRejection(h.hit(rt.pattern, h.sessionWith(rt.perms, false))); got != "" {
+					t.Errorf("all of %v: rejected (%s), guard should admit it", rt.perms, got)
+				}
+				return
 			}
 			for _, p := range rt.perms {
 				if got := uiGuardRejection(h.hit(rt.pattern, h.sessionWith([]string{p}, false))); got != "" {

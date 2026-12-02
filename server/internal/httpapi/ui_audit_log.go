@@ -36,6 +36,7 @@ var auditActionTexts = map[string]string{
 	service.ActionModuleCommission:        "Commissioned module",
 	service.ActionModuleUpdateDetails:     "Changed module name or location",
 	service.ActionModuleRevoke:            "Revoked module",
+	service.ActionModuleReplace:           "Replaced module hardware",
 	service.ActionDoorRegister:            "Registered door",
 	service.ActionDoorRetire:              "Retired door",
 	service.ActionDoorAuthGranted:         "Granted door access",

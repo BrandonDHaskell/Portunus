@@ -131,6 +131,7 @@ func (f uiFixture) pages() []string {
 		"/admin/ui/doors/front",
 		"/admin/ui/doors/rear",
 		"/admin/ui/modules/pm-0000000000e1",
+		"/admin/ui/modules/pm-0000000000a1/replace",
 		"/admin/ui/access-events",
 		"/admin/ui/access-events?result=denied&member=" + f.member,
 		"/admin/ui/access-events?until=2001-01-01",

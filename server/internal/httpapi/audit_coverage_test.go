@@ -83,7 +83,11 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 		{"rest revoke grant", func(f uiFixture) {
 			rest(http.MethodDelete, "/admin/v1/doors/back/authorizations/"+f.pending, nil)(f)
 		}, "door_auth.revoked", fixed("back")},
-		{"rest module revoke", rest(http.MethodPost, "/admin/v1/modules/pm-0000000000b2/revoke", nil), "module.revoke", fixed("pm-0000000000b2")},
+		{"rest module replace", func(f uiFixture) {
+			f.discover("pm-0000000000b3")
+			rest(http.MethodPost, "/admin/v1/modules/pm-0000000000b2/replace", map[string]string{"new_module_id": "pm-0000000000b3"})(f)
+		}, "module.replace", fixed("pm-0000000000b2")},
+		{"rest module revoke", rest(http.MethodPost, "/admin/v1/modules/pm-0000000000b3/revoke", nil), "module.revoke", fixed("pm-0000000000b3")},
 		{"rest door retire", rest(http.MethodPost, "/admin/v1/doors/back/retire", nil), "door.retire", fixed("back")},
 	}
 
