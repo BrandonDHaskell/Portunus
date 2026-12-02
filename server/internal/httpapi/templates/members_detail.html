@@ -4,7 +4,7 @@
   <h1>Member Detail</h1>
   <div class="actions">
     {{with .Member}}
-    <a class="btn btn-secondary" href="/admin/ui/members/{{.UUID}}/edit">Edit Policy</a>
+    <a class="btn btn-secondary" href="/admin/ui/members/{{.UUID}}/edit">Edit</a>
     {{end}}
     <a class="btn btn-secondary" href="/admin/ui/members">← Members</a>
   </div>
@@ -14,6 +14,10 @@
 <!-- ── Identity ──────────────────────────────────────────────────────────── -->
 <div class="card">
   <h2 class="mt-0">Identity</h2>
+  <div class="form-group">
+    <label>Label</label>
+    <div class="mt-xs" id="member-label">{{if .Label}}{{.Label}}{{else}}<span class="text-muted">None. Set one on <a href="/admin/ui/members/{{.UUID}}/edit">Edit</a>.</span>{{end}}</div>
+  </div>
   <div class="form-group">
     <label>UUID</label>
     <div class="row-center">
@@ -135,7 +139,10 @@
     {{end}}
 
     <!-- Archive -->
-    <form method="POST" action="/admin/ui/members/{{.UUID}}/archive">
+    <form class="row-center" method="POST" action="/admin/ui/members/{{.UUID}}/archive">
+      {{if .Label}}
+      <label class="text-sm"><input type="checkbox" name="clear_label" value="1" checked> Also clear the label</label>
+      {{end}}
       <button class="btn btn-danger" type="submit"
         data-confirm="Archive this member? This cannot be easily undone.">Archive</button>
     </form>

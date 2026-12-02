@@ -5,6 +5,7 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -377,7 +378,7 @@ func TestMemberAccessStore_ArchiveMember(t *testing.T) {
 
 	uuid := "66666666-aaaa-4aaa-8aaa-666666666666"
 	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil)
-	_ = ms.ArchiveMember(ctx, uuid, "admin-uuid")
+	_ = ms.ArchiveMember(ctx, uuid, "admin-uuid", false)
 
 	rec, _ := ms.GetMember(ctx, uuid)
 	if rec.Status != store.MemberStatusArchived {
@@ -638,7 +639,7 @@ func TestMemberAccessStore_ArchivedPendingLeavesQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := ms.ArchiveMember(ctx, "p-archived", "admin-1"); err != nil {
+	if err := ms.ArchiveMember(ctx, "p-archived", "admin-1", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -661,5 +662,66 @@ func TestMemberAccessStore_ArchivedPendingLeavesQueue(t *testing.T) {
 	after, _ := ms.GetMember(ctx, "p-archived")
 	if after.ArchivedByUUID != "admin-1" || !after.ArchivedAt.Equal(*before.ArchivedAt) {
 		t.Errorf("sweep rewrote an existing archive: by %q at %v (was %q at %v)", after.ArchivedByUUID, after.ArchivedAt, before.ArchivedByUUID, before.ArchivedAt)
+	}
+}
+
+func TestMemberAccessStore_Label(t *testing.T) {
+	conn := openTestDB(t)
+	w := newTestWriter(t, conn)
+	ctx := context.Background()
+	ms := sqlitestore.NewMemberAccessStore(conn, w)
+	const id = "eeeeeeee-0000-4000-8000-00000000000a"
+	if err := ms.CreateMember(ctx, id, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	label := func() string {
+		t.Helper()
+		rec, err := ms.GetMember(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return rec.Label
+	}
+	if got := label(); got != "" {
+		t.Errorf("new member label = %q, want none", got)
+	}
+	if err := ms.SetMemberLabel(ctx, id, "Ada Lovelace"); err != nil || label() != "Ada Lovelace" {
+		t.Errorf("set: err %v, label %q", err, label())
+	}
+	var isNull bool
+	if err := ms.SetMemberLabel(ctx, id, ""); err != nil {
+		t.Fatal(err)
+	}
+	if err := conn.QueryRow(`SELECT label IS NULL FROM member_access WHERE uuid = ?`, id).Scan(&isNull); err != nil || !isNull {
+		t.Errorf("clearing should store NULL, got null=%v err=%v", isNull, err)
+	}
+	if err := ms.SetMemberLabel(ctx, "no-such-member", "x"); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown member: %v, want ErrNotFound", err)
+	}
+	// The schema backs up the service's length limit.
+	if _, err := conn.Exec(`UPDATE member_access SET label = ? WHERE uuid = ?`, strings.Repeat("x", 101), id); err == nil {
+		t.Error("a 101-character label passed the CHECK constraint")
+	}
+
+	// Archiving keeps the label unless asked to clear it.
+	if err := ms.SetMemberLabel(ctx, id, "Ada Lovelace"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.ArchiveMember(ctx, id, "admin-1", false); err != nil || label() != "Ada Lovelace" {
+		t.Errorf("archive without clearing: err %v, label %q", err, label())
+	}
+	const id2 = "eeeeeeee-0000-4000-8000-00000000000b"
+	if err := ms.CreateMember(ctx, id2, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.SetMemberLabel(ctx, id2, "Grace Hopper"); err != nil {
+		t.Fatal(err)
+	}
+	if err := ms.ArchiveMember(ctx, id2, "admin-1", true); err != nil {
+		t.Fatal(err)
+	}
+	rec, _ := ms.GetMember(ctx, id2)
+	if rec.Label != "" || rec.Status != store.MemberStatusArchived {
+		t.Errorf("archive with clearing: status %s, label %q", rec.Status, rec.Label)
 	}
 }

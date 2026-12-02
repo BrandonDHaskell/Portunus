@@ -74,7 +74,7 @@ func TestUIMembers_ProvisionApproveEdit(t *testing.T) {
 
 	edit := "/admin/ui/members/" + newUUID + "/edit"
 	f.expectFlash(edit, url.Values{"expires_at": {"2030-13-01"}}, edit, "error", "Invalid expiry date")
-	f.expectFlash(edit, url.Values{"expires_at": {"2030-06-01"}, "inactivity_limit_days": {"60"}}, "/admin/ui/members/"+newUUID, "success", "policy updated")
+	f.expectFlash(edit, url.Values{"expires_at": {"2030-06-01"}, "inactivity_limit_days": {"60"}}, "/admin/ui/members/"+newUUID, "success", "Member updated")
 	rec := f.memberRec(newUUID)
 	if rec.ExpiresAt == nil || rec.ExpiresAt.Format("2006-01-02") != "2030-06-01" || rec.InactivityLimitDays == nil || *rec.InactivityLimitDays != 60 {
 		t.Fatalf("policy not stored: expires=%v inactivity=%v", rec.ExpiresAt, rec.InactivityLimitDays)

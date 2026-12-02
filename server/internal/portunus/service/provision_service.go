@@ -111,7 +111,7 @@ func (s *ProvisionService) capture(
 	if err := s.memberStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		// The member row exists without a credential; archive it so it does
 		// not sit in the pending queue as an approvable empty record.
-		if aerr := s.memberStore.ArchiveMember(ctx, memberUUID, ""); aerr != nil {
+		if aerr := s.memberStore.ArchiveMember(ctx, memberUUID, "", false); aerr != nil {
 			err = errors.Join(err, fmt.Errorf("archive orphaned capture %s: %w", memberUUID, aerr))
 		}
 		if errors.Is(err, store.ErrMemberCredentialConflict) {

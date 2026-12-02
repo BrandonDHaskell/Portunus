@@ -416,6 +416,7 @@ List all members.
   "members": [
     {
       "uuid": "550e8400-e29b-41d4-a716-446655440000",
+      "label": "Ada Lovelace",
       "credential_hash": "a1b2c3d4e5f6ab78…",
       "status": "active",
       "enabled": true,
@@ -541,6 +542,8 @@ Disable a member. The member record is retained but `enabled` is set to `false`.
 #### POST /admin/v1/members/{member_uuid}/archive
 
 Archive a member. Sets `status` to `archived` and records `archived_at` and `archived_by_uuid` from the session. Archived members cannot be re-activated — provision a new member if access needs to be restored.
+
+Optional query parameter `clear_label=true` also clears the member's `label` in the same transaction. Members are never deleted, so this is how their name leaves the system. Default `false`; any other value returns `400 invalid_clear_label`.
 
 **Response (200):**
 

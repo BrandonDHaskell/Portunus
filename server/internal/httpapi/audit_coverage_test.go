@@ -37,6 +37,9 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 		{"ui member policy", func(f uiFixture) {
 			form("/admin/ui/members/"+f.member+"/edit", url.Values{"inactivity_limit_days": {"45"}})(f)
 		}, "member.policy_update", member},
+		{"ui member label", func(f uiFixture) {
+			form("/admin/ui/members/"+f.member+"/edit", url.Values{"label": {"Alicia Example"}})(f)
+		}, "member.label", member},
 		{"ui attach credential", func(f uiFixture) {
 			form("/admin/ui/members/"+f.pending+"/credential", url.Values{"credential_id": {"04:11:22:33"}})(f)
 		}, "member.credential_attach", func(f uiFixture) string { return f.pending }},

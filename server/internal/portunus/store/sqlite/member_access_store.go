@@ -143,18 +143,33 @@ func (s *MemberAccessStore) UpdateLastAccess(ctx context.Context, uuid string, t
 	})
 }
 
-func (s *MemberAccessStore) ArchiveMember(ctx context.Context, uuid, archivedByUUID string) error {
+func (s *MemberAccessStore) ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) error {
 	now := time.Now().UTC().UnixMilli()
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 UPDATE member_access
-   SET status = 'archived', archived_at_ms = ?, archived_by_uuid = ?
+   SET status = 'archived', archived_at_ms = ?, archived_by_uuid = ?,
+       label = CASE WHEN ? THEN NULL ELSE label END
  WHERE uuid = ?;
-`, now, archivedByUUID, uuid)
+`, now, archivedByUUID, clearLabel, uuid)
 		if err != nil {
 			return fmt.Errorf("ArchiveMember: %w", err)
 		}
 		return requireOneRow(res, "ArchiveMember")
+	})
+}
+
+func (s *MemberAccessStore) SetMemberLabel(ctx context.Context, uuid, label string) error {
+	var v any // "" is stored as NULL: no label
+	if label != "" {
+		v = label
+	}
+	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, `UPDATE member_access SET label = ? WHERE uuid = ?;`, v, uuid)
+		if err != nil {
+			return fmt.Errorf("SetMemberLabel: %w", err)
+		}
+		return requireOneRow(res, "SetMemberLabel")
 	})
 }
 
@@ -288,7 +303,7 @@ SELECT uuid, credential_hash, status, enabled,
        expires_at_ms, inactivity_limit_days, activated_at_ms, last_access_at_ms,
        created_at_ms, COALESCE(created_by_uuid,''),
        COALESCE(promoted_from_uuid,''), provisioning_status,
-       archived_at_ms, COALESCE(archived_by_uuid,'')
+       archived_at_ms, COALESCE(archived_by_uuid,''), COALESCE(label,'')
 FROM member_access`
 
 type rowScanner interface {
@@ -306,13 +321,13 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		createdMs                   int64
 		createdBy, promotedFrom     string
 		archivedMs                  sql.NullInt64
-		archivedBy                  string
+		archivedBy, label           string
 	)
 	err := row.Scan(
 		&uuid, &credHash, &statusStr, &enabled,
 		&expiresMs, &inactivityDays, &activatedMs, &lastAccessMs,
 		&createdMs, &createdBy, &promotedFrom, &provStatus,
-		&archivedMs, &archivedBy,
+		&archivedMs, &archivedBy, &label,
 	)
 	if err != nil {
 		return nil, err
@@ -326,6 +341,7 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		CreatedAt:          time.UnixMilli(createdMs).UTC(),
 		CreatedByUUID:      createdBy,
 		PromotedFromUUID:   promotedFrom,
+		Label:              label,
 		ProvisioningStatus: store.ProvisioningStatus(provStatus),
 		ArchivedByUUID:     archivedBy,
 	}

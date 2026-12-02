@@ -46,6 +46,9 @@ type MemberAccessRecord struct {
 	ProvisioningStatus  ProvisioningStatus
 	ArchivedAt          *time.Time
 	ArchivedByUUID      string
+	// Label is the operator's optional free-text name for the member ("" =
+	// none). Personal data: archiving can clear it.
+	Label string
 }
 
 // MemberAccessStore manages the member_access lifecycle.
@@ -85,9 +88,14 @@ type MemberAccessStore interface {
 	// UpdateLastAccess records the time of a granted access event.
 	UpdateLastAccess(ctx context.Context, uuid string, t time.Time) error
 
+	// SetMemberLabel sets the member's label; "" clears it. The caller
+	// validates the text. Returns ErrNotFound if the member does not exist.
+	SetMemberLabel(ctx context.Context, uuid, label string) error
+
 	// ArchiveMember transitions a member to archived status and records who
 	// performed the action and when.
-	ArchiveMember(ctx context.Context, uuid, archivedByUUID string) error
+	// With clearLabel it also clears the label, in the same transaction.
+	ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) error
 
 	// ExpireByHardDeadline sets status = 'expired' for all active records
 	// where expires_at_ms is non-null and <= cutoff. Returns the number of rows

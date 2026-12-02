@@ -40,7 +40,10 @@ type UIPageData struct {
 	MustChange bool
 
 	// Member management pages.
-	Members        []types.MemberInfo
+	Members []types.MemberInfo
+	// MemberLabels maps member UUID to label, for tables that list members
+	// by UUID (a door's grants). Members without a label are absent.
+	MemberLabels   map[string]string
 	Member         *types.MemberInfo
 	Authorizations []types.DoorAuthorizationInfo
 	AccessEvents   []UIAccessEventInfo
