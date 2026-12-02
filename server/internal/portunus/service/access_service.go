@@ -126,7 +126,7 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 
 	known, err := s.registry.IsKnown(ctx, moduleID)
 	if err != nil {
-		s.recordEvent(ctx, req, false, ReasonModuleLookupError, now)
+		s.recordEvent(ctx, req, false, ReasonModuleLookupError, "", now)
 		return types.AccessResponse{}, err
 	}
 	_ = s.registry.NoteSeen(ctx, moduleID, known)
@@ -141,7 +141,7 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 			ServerTime: now.Format(time.RFC3339Nano),
 		}
 
-		s.recordEvent(ctx, req, false, ReasonUnknownModule, now)
+		s.recordEvent(ctx, req, false, ReasonUnknownModule, "", now)
 
 		return resp, nil
 	}
@@ -149,7 +149,7 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 	// Decision logic
 	granted := false
 	reason := ReasonDenied //nolint:ineffassign // defensive: every branch below sets reason or returns, but one added later must still read as a deny
-	var grantedMemberUUID string
+	var memberUUID string  // the matched member, granted or denied; "" if none
 
 	if s.policy.AllowAll {
 		granted = true
@@ -158,7 +158,7 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 		// Member access + door authorization path (production path).
 		rawUID, parseErr := ParseCredentialUID(credentialID)
 		if parseErr != nil {
-			s.recordEvent(ctx, req, false, ReasonInvalidCredentialFormat, now)
+			s.recordEvent(ctx, req, false, ReasonInvalidCredentialFormat, "", now)
 			return types.AccessResponse{
 				OK:         true,
 				Known:      true,
@@ -172,11 +172,11 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 		// access control unit on a door in service can grant anything.
 		binding, err := s.doorAuthStore.ResolveModuleDoor(ctx, moduleID)
 		if err != nil && !errors.Is(err, store.ErrNotFound) {
-			s.recordEvent(ctx, req, false, ReasonModuleLookupError, now)
+			s.recordEvent(ctx, req, false, ReasonModuleLookupError, "", now)
 			return types.AccessResponse{}, err
 		}
 		if denyReason := bindingDenyReason(binding, err); denyReason != "" {
-			s.recordEvent(ctx, req, false, denyReason, now)
+			s.recordEvent(ctx, req, false, denyReason, "", now)
 			return types.AccessResponse{
 				OK:         true,
 				Known:      true,
@@ -188,26 +188,27 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 		}
 
 		credHash := HashCredentialID(rawUID, s.credentialHashSecret)
-		g, r, memberUUID, err := s.decideMemberAccess(ctx, credHash, binding.DoorID, now)
+		g, r, matched, err := s.decideMemberAccess(ctx, credHash, binding.DoorID, now)
 		if err != nil {
-			s.recordEvent(ctx, req, false, ReasonMemberLookupError, now)
+			s.recordEvent(ctx, req, false, ReasonMemberLookupError, "", now)
 			return types.AccessResponse{}, err
 		}
-		granted, reason, grantedMemberUUID = g, r, memberUUID
+		granted, reason, memberUUID = g, r, matched
 	} else {
 		// Both member-access and door-auth stores are required; reaching here means
 		// Validate() was not called (or was ignored) before serving traffic.
 		// Deny and surface as an internal error — never silently fall through to a
 		// credential-only path that skips per-door authorization.
-		s.recordEvent(ctx, req, false, ReasonServiceMisconfigured, now)
+		s.recordEvent(ctx, req, false, ReasonServiceMisconfigured, "", now)
 		return types.AccessResponse{}, errors.New("access service: not fully wired — call Validate() before serving")
 	}
 
-	if granted && grantedMemberUUID != "" {
-		_ = s.memberAccessStore.UpdateLastAccess(ctx, grantedMemberUUID, now)
+	// Only a grant counts as access for the inactivity policy.
+	if granted && memberUUID != "" {
+		_ = s.memberAccessStore.UpdateLastAccess(ctx, memberUUID, now)
 	}
 
-	s.recordEvent(ctx, req, granted, reason, now)
+	s.recordEvent(ctx, req, granted, reason, memberUUID, now)
 
 	return types.AccessResponse{
 		OK:         true,
@@ -229,6 +230,7 @@ func (s *AccessService) recordEvent(
 	req types.AccessRequest,
 	granted bool,
 	reason string,
+	memberUUID string,
 	decidedAt time.Time,
 ) {
 	rec := store.AccessEventRecord{
@@ -237,6 +239,7 @@ func (s *AccessService) recordEvent(
 		DoorClosed: req.DoorClosed,
 		Granted:    granted,
 		Reason:     reason,
+		MemberUUID: memberUUID,
 		DecidedAt:  decidedAt,
 	}
 
@@ -271,12 +274,6 @@ func (s *AccessService) recordEvent(
 	s.audit.mu.Unlock()
 }
 
-// ListEventsByCredential returns recent access events for the given credential
-// hash, newest-first, capped at limit rows. Used by the member detail UI.
-func (s *AccessService) ListEventsByCredential(ctx context.Context, credentialHash []byte, limit int) ([]store.AccessEventRecord, error) {
-	return s.eventStore.ListEventsByCredential(ctx, credentialHash, limit)
-}
-
 // bindingDenyReason returns the deny reason for a module that cannot open a
 // door, or "" when it can. lookupErr is ResolveModuleDoor's error, already
 // narrowed to nil or ErrNotFound.
@@ -295,7 +292,9 @@ func bindingDenyReason(b store.ModuleDoorBinding, lookupErr error) string {
 }
 
 // decideMemberAccess checks member_access + door_authorizations and returns
-// (granted, reason, memberUUID, error). memberUUID is non-empty only on grant.
+// (granted, reason, memberUUID, error). memberUUID is the member whose
+// credential matched, on grants and denials alike, so the access log can name
+// who was turned away; it is empty only when no member matched.
 func (s *AccessService) decideMemberAccess(
 	ctx context.Context,
 	credHash []byte,
@@ -311,34 +310,34 @@ func (s *AccessService) decideMemberAccess(
 	}
 
 	if member.Status != store.MemberStatusActive {
-		return false, MemberStatusReason(member.Status), "", nil
+		return false, MemberStatusReason(member.Status), member.UUID, nil
 	}
 	if !member.Enabled {
-		return false, ReasonMemberDisabled, "", nil
+		return false, ReasonMemberDisabled, member.UUID, nil
 	}
 	// Approval is where expiry and inactivity policy are applied, so a member
 	// that has not been approved never opens a door, whatever rows it holds.
 	switch member.ProvisioningStatus {
 	case store.ProvisioningStatusActive:
 	case store.ProvisioningStatusPendingAuthorization:
-		return false, ReasonMemberPending, "", nil
+		return false, ReasonMemberPending, member.UUID, nil
 	default:
-		return false, ReasonMemberNotProvisioned, "", nil
+		return false, ReasonMemberNotProvisioned, member.UUID, nil
 	}
 
 	auth, err := s.doorAuthStore.GetAuthorization(ctx, member.UUID, doorID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return false, ReasonCredentialNotAuthorized, "", nil
+			return false, ReasonCredentialNotAuthorized, member.UUID, nil
 		}
 		return false, "", "", err
 	}
 
 	if auth.RevokedAt != nil {
-		return false, ReasonAuthorizationRevoked, "", nil
+		return false, ReasonAuthorizationRevoked, member.UUID, nil
 	}
 	if auth.ExpiresAt != nil && auth.ExpiresAt.Before(now) {
-		return false, ReasonAuthorizationExpired, "", nil
+		return false, ReasonAuthorizationExpired, member.UUID, nil
 	}
 
 	return true, ReasonCredentialAllowed, member.UUID, nil

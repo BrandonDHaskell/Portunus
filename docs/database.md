@@ -337,6 +337,7 @@ Append-only audit log of access decisions.
 | `decision_reason` | TEXT | NOT NULL | Reason string from the decision path |
 | `policy_version` | INTEGER | nullable | Present in schema but not currently written by `AccessEventStore` |
 | `decided_at_ms` | INTEGER | NOT NULL | Server-side decision time |
+| `member_uuid` | TEXT | nullable, FK → `member_access(uuid)` ON DELETE SET NULL | The member whose credential matched, on grants and denials alike; NULL when no member matched (unknown card, unreadable card, unknown module). Added in migration `0034`. Rows recorded before `0034` were backfilled best effort: see the migration table |
 
 #### What the current access path records
 
@@ -350,6 +351,7 @@ Append-only audit log of access decisions.
 - `decision_granted`
 - `decision_reason`
 - `decided_at_ms`
+- `member_uuid` when the credential matched a member, granted or denied
 
 `AccessEventStore.RecordEvent()` resolves `door_id` from the module’s current assignment in the `modules` table at insert time.
 
@@ -431,6 +433,16 @@ Replaced the `cards` indexes dropped with that table. Migration `0016` later dro
 | Index | Table | Columns | Current purpose |
 |---|---|---|---|
 | `idx_access_events_received` | `access_events` | `received_at_ms` | Time-range queries: the dashboard's denials in the last 24 hours and the access log |
+
+### Migration `0034` — access log filters
+
+The access log pages newest first by `access_event_id`, the rowid, which SQLite stores as the last column of every index. A single-column index on a filter therefore returns its rows already in page order, without sorting the matches.
+
+| Index | Table | Columns | Current purpose |
+|---|---|---|---|
+| `idx_access_events_door` | `access_events` | `door_id` | Access log filtered by door; a door's recent activity |
+| `idx_access_events_member` | `access_events` | `member_uuid` | Access log filtered by member; a member's recent activity |
+| `idx_access_events_module` | `access_events` | `module_id` | Access log filtered by module; a module's recent activity |
 
 ### Migration `0005` — RBAC
 
@@ -541,6 +553,7 @@ If a migration fails, the transaction is rolled back and server startup fails.
 | `0031` | `0031_access_events_time_index.sql` | Adds `idx_access_events_received` on `access_events(received_at_ms)`; the `0016` rebuild had left only the per-credential index, so time-range queries scanned the table |
 | `0032` | `0032_seed_access_log_permission.sql` | Seeds `access_log.list` for `admin` and `operator` (bringing them to 30 and 13); `viewer` does not get it, since the access log records where people went |
 | `0033` | `0033_member_label.sql` | Adds the optional `member_access.label` (1 to 100 characters, checked), so members can be named in lists and logs |
+| `0034` | `0034_access_events_member.sql` | Adds `access_events.member_uuid` and indexes on `door_id`, `member_uuid` and `module_id`. Backfills `member_uuid` best effort through members' current credentials, only for events newer than the member's creation: events from a reissued card's old card stay NULL, and a card reassigned to a member who already existed can be misattributed, since there is no credential history. Rows recorded after `0034` are exact |
 
 ### Current compatibility note
 

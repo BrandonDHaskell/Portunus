@@ -80,15 +80,10 @@ func (s *Server) handleUIMembersDetail(w http.ResponseWriter, r *http.Request) {
 		d.Doors = s.activeDoors(r)
 	}
 
-	// Recent access events (only if a credential is attached).
-	if len(rec.CredentialHash) == 32 && s.accessService != nil {
-		events, err := s.accessService.ListEventsByCredential(r.Context(), rec.CredentialHash, 50)
-		if err != nil {
-			s.logger.Printf("ui list access events for member %s: %v", memberUUID, err)
-		} else {
-			d.AccessEvents = accessEventsToUI(events)
-		}
-	}
+	// Recent door decisions about this member, by member rather than by
+	// card so a reissued card keeps its history; only for sessions that may
+	// read the access log.
+	d.Activity = s.recentActivity(r.Context(), r, "member", memberUUID)
 
 	render.render(w, "members_detail", d)
 }
@@ -493,19 +488,6 @@ func memberRecsToInfos(recs []store.MemberAccessRecord) []types.MemberInfo {
 	out := make([]types.MemberInfo, len(recs))
 	for i := range recs {
 		out[i] = memberRecordToInfo(&recs[i])
-	}
-	return out
-}
-
-func accessEventsToUI(recs []store.AccessEventRecord) []UIAccessEventInfo {
-	out := make([]UIAccessEventInfo, len(recs))
-	for i, r := range recs {
-		out[i] = UIAccessEventInfo{
-			ModuleID:   r.ModuleID,
-			ReceivedAt: r.ReceivedAt.Format("2006-01-02 15:04:05 UTC"),
-			Granted:    r.Granted,
-			Reason:     r.Reason,
-		}
 	}
 	return out
 }

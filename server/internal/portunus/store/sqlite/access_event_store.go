@@ -105,6 +105,11 @@ func (s *AccessEventStore) RecordEvent(ctx context.Context, rec store.AccessEven
 		credentialHash = rec.CredentialHash
 	}
 
+	var memberUUID any
+	if rec.MemberUUID != "" {
+		memberUUID = rec.MemberUUID
+	}
+
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		// Resolve door_id from the module's current assignment.
 		// Returns NULL if the module has no door, which is fine — the column is nullable.
@@ -119,11 +124,11 @@ SELECT door_id FROM modules WHERE module_id = ?;
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO access_events(
   module_id, door_id, received_at_ms, requested_at_ms, door_closed,
-  credential_hash, decision_granted, decision_reason, decided_at_ms
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?);
+  credential_hash, decision_granted, decision_reason, decided_at_ms, member_uuid
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 `,
 			rec.ModuleID, doorID, receivedMs, requestedMs, doorClosed,
-			credentialHash, granted, rec.Reason, decidedMs,
+			credentialHash, granted, rec.Reason, decidedMs, memberUUID,
 		); err != nil {
 			return fmt.Errorf("RecordEvent insert: %w", err)
 		}
@@ -134,7 +139,7 @@ INSERT INTO access_events(
 
 // eventColumns are the columns ListEvents scans, in order.
 const eventColumns = `access_event_id, module_id, door_id, received_at_ms, requested_at_ms, door_closed,
-       credential_hash, decision_granted, decision_reason, decided_at_ms`
+       credential_hash, decision_granted, decision_reason, decided_at_ms, member_uuid`
 
 // eventWhere builds the WHERE clause shared by ListEvents and CountEvents.
 func eventWhere(f store.AccessEventFilter) (string, []any) {
@@ -151,6 +156,22 @@ func eventWhere(f store.AccessEventFilter) (string, []any) {
 	if !f.Since.IsZero() {
 		conds = append(conds, "received_at_ms >= ?")
 		args = append(args, f.Since.UTC().UnixMilli())
+	}
+	if !f.Until.IsZero() {
+		conds = append(conds, "received_at_ms < ?")
+		args = append(args, f.Until.UTC().UnixMilli())
+	}
+	for _, c := range []struct{ col, v string }{
+		{"door_id", f.DoorID}, {"module_id", f.ModuleID}, {"member_uuid", f.MemberUUID}, {"decision_reason", f.Reason},
+	} {
+		if c.v != "" {
+			conds = append(conds, c.col+" = ?")
+			args = append(args, c.v)
+		}
+	}
+	if f.Before > 0 {
+		conds = append(conds, "access_event_id < ?")
+		args = append(args, f.Before)
 	}
 	if len(conds) == 0 {
 		return "", nil
@@ -178,17 +199,18 @@ func (s *AccessEventStore) ListEvents(ctx context.Context, f store.AccessEventFi
 	var out []store.AccessEventRecord
 	for rows.Next() {
 		var rec store.AccessEventRecord
-		var doorID sql.NullString
+		var doorID, memberUUID sql.NullString
 		var receivedMs, decidedMs int64
 		var requestedMs, doorClosed sql.NullInt64
 		var granted int
 		if err := rows.Scan(
 			&rec.ID, &rec.ModuleID, &doorID, &receivedMs, &requestedMs, &doorClosed,
-			&rec.CredentialHash, &granted, &rec.Reason, &decidedMs,
+			&rec.CredentialHash, &granted, &rec.Reason, &decidedMs, &memberUUID,
 		); err != nil {
 			return nil, fmt.Errorf("ListEvents scan: %w", err)
 		}
 		rec.DoorID = doorID.String
+		rec.MemberUUID = memberUUID.String
 		rec.ReceivedAt = time.UnixMilli(receivedMs).UTC()
 		rec.DecidedAt = time.UnixMilli(decidedMs).UTC()
 		if requestedMs.Valid {

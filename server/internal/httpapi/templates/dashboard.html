@@ -65,22 +65,11 @@
 
 {{if .ShowDenials}}
 <div class="card" id="recent-denials">
-  <h2 class="mt-0">Recent denials</h2>
-  <table>
-    <thead><tr><th>When</th><th>Door</th><th>Module</th><th>Reason</th></tr></thead>
-    <tbody>
-    {{range .RecentDenials}}
-    <tr>
-      <td class="text-sm nowrap">{{relTime .ReceivedAt}}</td>
-      <td class="text-sm">{{if .DoorID}}<a class="font-mono" href="/admin/ui/doors/{{.DoorID}}">{{.DoorID}}</a>{{else}}<span class="text-muted">—</span>{{end}}</td>
-      <td class="text-sm"><a class="font-mono" href="/admin/ui/modules/{{.ModuleID}}">{{.ModuleID}}</a></td>
-      <td class="text-sm" title="{{.Reason}}">{{reasonText .Reason}}</td>
-    </tr>
-    {{else}}
-    <tr><td colspan="4" class="empty-row text-muted">No denials recorded.</td></tr>
-    {{end}}
-    </tbody>
-  </table>
+  <div class="section-header">
+    <h2 class="section-title">Recent denials</h2>
+    <a class="text-sm" href="/admin/ui/access-events?result=denied">All denials →</a>
+  </div>
+  {{template "accessLogTable" (accessLogTable .RecentDenials)}}
 </div>
 {{end}}
 

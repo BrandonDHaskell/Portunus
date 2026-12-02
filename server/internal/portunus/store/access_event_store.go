@@ -9,9 +9,12 @@ import (
 type AccessEventRecord struct {
 	// ID and DoorID are filled on read; RecordEvent ignores them (the door is
 	// resolved from the module's binding at insert time).
-	ID             int64
-	DoorID         string
-	ModuleID       string
+	ID       int64
+	DoorID   string
+	ModuleID string
+	// MemberUUID is the member whose credential matched, granted or denied;
+	// "" when no member was identified (unknown card, unknown module, ...).
+	MemberUUID     string
 	ReceivedAt     time.Time
 	RequestedAt    *time.Time // optional device-reported timestamp
 	DoorClosed     *bool
@@ -29,11 +32,20 @@ type AccessEventStore interface {
 	ListEventsByCredential(ctx context.Context, credentialHash []byte, limit int) ([]AccessEventRecord, error)
 }
 
-// AccessEventFilter selects access events. The zero value selects all.
+// AccessEventFilter selects access events. The zero value selects all; set
+// fields combine with AND.
 type AccessEventFilter struct {
-	Granted *bool     // nil: both granted and denied
-	Since   time.Time // zero: no lower bound; otherwise received at or after
-	Limit   int       // ListEvents only; 0 or less means 50
+	Granted    *bool     // nil: both granted and denied
+	Since      time.Time // zero: no lower bound; otherwise received at or after
+	Until      time.Time // zero: no upper bound; otherwise received before
+	DoorID     string
+	ModuleID   string
+	MemberUUID string
+	Reason     string
+	// Before is a keyset cursor: only events with a smaller access_event_id,
+	// that is, recorded earlier. 0 starts at the newest.
+	Before int64
+	Limit  int // ListEvents only; 0 or less means 50
 }
 
 // AccessEventReader lists and counts recorded access decisions, newest first.

@@ -1,0 +1,72 @@
+{{define "title"}}Access log — Portunus Admin{{end}}
+{{define "content"}}
+{{with .AccessLog}}
+<div class="page-header"><h1>Access log</h1></div>
+
+<div class="card">
+  <form class="form-row" method="GET" action="/admin/ui/access-events" id="log-filters"
+        hx-get="/admin/ui/access-events" hx-target="#log-results" hx-select="#log-results" hx-swap="outerHTML" hx-push-url="true">
+    <div class="form-group m-0">
+      <label for="f-door">Door</label>
+      <select id="f-door" name="door">
+        <option value="">Any door</option>
+        {{range .Doors}}<option value="{{.DoorID}}" {{if eq ($.AccessLog.Filter.Get "door") .DoorID}}selected{{end}}>{{.Name}}{{if .Retired}} (retired){{end}}</option>{{end}}
+      </select>
+    </div>
+    <div class="form-group m-0">
+      <label for="f-module">Module</label>
+      <select id="f-module" name="module">
+        <option value="">Any module</option>
+        {{range .Modules}}<option value="{{.ModuleID}}" {{if eq ($.AccessLog.Filter.Get "module") .ModuleID}}selected{{end}}>{{.ModuleID}}{{if .DisplayName}} · {{.DisplayName}}{{end}}</option>{{end}}
+      </select>
+    </div>
+    <div class="form-group m-0">
+      <label for="f-member">Member UUID</label>
+      <input id="f-member" name="member" type="text" class="font-mono" value="{{.Filter.Get "member"}}" placeholder="Any member">
+    </div>
+    <div class="form-group m-0">
+      <label for="f-result">Result</label>
+      <select id="f-result" name="result">
+        <option value="">Any</option>
+        <option value="granted" {{if eq (.Filter.Get "result") "granted"}}selected{{end}}>Granted</option>
+        <option value="denied" {{if eq (.Filter.Get "result") "denied"}}selected{{end}}>Denied</option>
+      </select>
+    </div>
+    <div class="form-group m-0">
+      <label for="f-reason">Reason</label>
+      <select id="f-reason" name="reason">
+        <option value="">Any reason</option>
+        {{range .Reasons}}<option value="{{.Code}}" {{if eq ($.AccessLog.Filter.Get "reason") .Code}}selected{{end}}>{{.Text}}</option>{{end}}
+      </select>
+    </div>
+    <div class="form-group m-0">
+      <label for="f-since">From</label>
+      <input id="f-since" name="since" type="date" value="{{dateValue (.Filter.Get "since")}}">
+    </div>
+    <div class="form-group m-0">
+      <label for="f-until">To (inclusive)</label>
+      <input id="f-until" name="until" type="date" value="{{dateValue (.Filter.Get "until")}}">
+    </div>
+    <button class="btn btn-primary" type="submit">Filter</button>
+    <a class="btn btn-secondary" href="/admin/ui/access-events">Clear</a>
+  </form>
+  <p class="text-muted text-sm mt-1 mb-0">Times are UTC. Door decisions are listed newest first.</p>
+</div>
+
+<div id="log-results">
+  {{if .Error}}<div class="flash error" role="alert">Invalid filter: {{.Error}}</div>
+  {{else}}
+  {{if .MemberLabel}}<p class="text-muted">Showing decisions for <strong>{{.MemberLabel}}</strong>.</p>{{end}}
+  <div class="card">
+    {{template "accessLogTable" .Table}}
+    {{if or .NewestURL .OlderURL}}
+    <div class="actions mt-2">
+      {{if .NewestURL}}<a class="btn btn-secondary btn-sm" href="{{.NewestURL}}">← Newest</a>{{end}}
+      {{if .OlderURL}}<a class="btn btn-secondary btn-sm" href="{{.OlderURL}}" id="log-older">Older →</a>{{end}}
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}

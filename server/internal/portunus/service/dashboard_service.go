@@ -13,7 +13,8 @@ import (
 )
 
 // DashboardService answers the admin dashboard's question, "is anything
-// wrong right now?". It only reads.
+// wrong right now?". It only reads. The dashboard's list of recent denials
+// comes from AccessLogService, like every other list of door decisions.
 type DashboardService struct {
 	modules    store.ModuleAdminStore
 	health     store.HeartbeatHealthReader
@@ -147,21 +148,4 @@ func (s *DashboardService) PendingCount(ctx context.Context) (int, error) {
 func (s *DashboardService) DenialsWithin(ctx context.Context, d time.Duration) (int, error) {
 	denied := false
 	return s.events.CountEvents(ctx, store.AccessEventFilter{Granted: &denied, Since: s.now().Add(-d)})
-}
-
-// RecentDenials returns the latest denied door decisions, newest first.
-func (s *DashboardService) RecentDenials(ctx context.Context, limit int) ([]types.AccessEvent, error) {
-	denied := false
-	recs, err := s.events.ListEvents(ctx, store.AccessEventFilter{Granted: &denied, Limit: limit})
-	if err != nil {
-		return nil, err
-	}
-	out := make([]types.AccessEvent, 0, len(recs))
-	for _, r := range recs {
-		out = append(out, types.AccessEvent{
-			ID: r.ID, ModuleID: r.ModuleID, DoorID: r.DoorID,
-			ReceivedAt: r.ReceivedAt, Granted: r.Granted, Reason: r.Reason,
-		})
-	}
-	return out, nil
 }
