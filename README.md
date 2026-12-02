@@ -210,6 +210,7 @@ Portunus/
 | [API reference](docs/api.md) | HTTP and gRPC endpoint documentation (device + admin) |
 | [Troubleshooting](docs/troubleshooting.md) | Common errors and fixes for server, firmware, connectivity, and auth |
 | [IEC 62443 gap analysis](docs/iec62443_gap_analysis.md) | Security assessment against the Purdue model and IEC 62443 SL2, with the hardening roadmap |
+| [Log archiving plan](docs/log_archive_plan.md) | Planned: moving old access and audit records to an archive file without losing any, plus the docs cohesion pass |
 
 ---
 

@@ -649,7 +649,7 @@ Current behavior:
 - Deletes rows where `received_at_ms` is older than the computed cutoff
 - Logs how many rows were deleted when the count is non-zero
 
-Only heartbeat history is pruned today. `access_events` are retained indefinitely by the current implementation.
+Heartbeats are the only records Portunus removes. `access_events` and `audit_log` are kept in the main database forever; moving old rows to an archive file, without losing any, is planned in the [log archiving plan](log_archive_plan.md).
 
 ---
 
