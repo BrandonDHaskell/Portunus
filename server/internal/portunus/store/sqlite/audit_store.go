@@ -3,7 +3,9 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/google/uuid"
@@ -67,22 +69,27 @@ func (s *AuditStore) ListAuditEntries(ctx context.Context, limit int) ([]store.A
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, `
-SELECT id, occurred_at_ms,
-       COALESCE(actor_uuid, ''), actor_type,
-       action,
-       COALESCE(resource_type, ''), COALESCE(resource_id, ''),
-       COALESCE(details, ''), COALESCE(ip_address, ''),
-       result
-FROM audit_log
-ORDER BY occurred_at_ms DESC
-LIMIT ?;
-`, limit)
+	rows, err := s.db.QueryContext(ctx, `SELECT `+auditColumns+` FROM audit_log
+ORDER BY occurred_at_ms DESC, id DESC
+LIMIT ?;`, limit)
 	if err != nil {
 		return nil, fmt.Errorf("ListAuditEntries: %w", err)
 	}
 	defer rows.Close()
 
+	return scanAuditRows(rows)
+}
+
+// auditColumns are the columns scanAuditRows reads, in order.
+const auditColumns = `id, occurred_at_ms,
+       COALESCE(actor_uuid, ''), actor_type,
+       action,
+       COALESCE(resource_type, ''), COALESCE(resource_id, ''),
+       COALESCE(details, ''), COALESCE(ip_address, ''),
+       result`
+
+func scanAuditRows(rows *sql.Rows) ([]store.AuditEntry, error) {
+	defer rows.Close()
 	var entries []store.AuditEntry
 	for rows.Next() {
 		var (
@@ -96,13 +103,91 @@ LIMIT ?;
 			&e.Action, &e.ResourceType, &e.ResourceID,
 			&e.Details, &e.IPAddress, &e.Result,
 		); err != nil {
-			return nil, fmt.Errorf("ListAuditEntries scan: %w", err)
+			return nil, fmt.Errorf("audit scan: %w", err)
 		}
 		e.OccurredAt = time.UnixMilli(occurredMs).UTC()
 		e.ActorType = store.ActorType(actorType)
 		entries = append(entries, e)
 	}
 	return entries, rows.Err()
+}
+
+// auditSubjectConds are the fixed conditions for each History subject; the
+// subject's ID is bound to every ?. A door grant's member is only in its
+// details, and older entries for console accounts hold plain text there, so
+// the JSON is read only when it is valid (CASE guarantees the order).
+var auditSubjectConds = map[string]string{
+	store.AuditSubjectMember: `((resource_type IN ('member', 'member_access') AND resource_id = ?)
+    OR (resource_type = 'door_authorization'
+        AND CASE WHEN json_valid(details) THEN json_extract(details, '$.member_uuid') END = ?))`,
+	store.AuditSubjectDoor:      `(resource_type IN ('door', 'door_authorization') AND resource_id = ?)`,
+	store.AuditSubjectModule:    `(resource_type = 'module' AND resource_id = ?)`,
+	store.AuditSubjectAdminUser: `(resource_type = 'admin_user' AND resource_id = ?)`,
+	store.AuditSubjectRole:      `(resource_type = 'role' AND resource_id = ?)`,
+}
+
+// ListAudit returns entries matching f, newest first.
+func (s *AuditStore) ListAudit(ctx context.Context, f store.AuditFilter) ([]store.AuditEntry, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	var conds []string
+	var args []any
+	for _, c := range []struct{ col, v string }{
+		{"actor_uuid", f.ActorUUID}, {"action", f.Action}, {"resource_id", f.ResourceID}, {"result", f.Result},
+	} {
+		if c.v != "" {
+			conds = append(conds, c.col+" = ?")
+			args = append(args, c.v)
+		}
+	}
+	switch len(f.ResourceTypes) {
+	case 0:
+	case 1:
+		conds = append(conds, "resource_type = ?")
+		args = append(args, f.ResourceTypes[0])
+	default:
+		list, err := json.Marshal(f.ResourceTypes)
+		if err != nil {
+			return nil, fmt.Errorf("ListAudit: %w", err)
+		}
+		conds = append(conds, "resource_type IN (SELECT value FROM json_each(?))")
+		args = append(args, string(list))
+	}
+	if f.Subject != nil {
+		cond, ok := auditSubjectConds[f.Subject.Kind]
+		if !ok {
+			return nil, fmt.Errorf("ListAudit: unknown subject kind %q", f.Subject.Kind)
+		}
+		conds = append(conds, cond)
+		for range strings.Count(cond, "?") {
+			args = append(args, f.Subject.ID)
+		}
+	}
+	if !f.Since.IsZero() {
+		conds = append(conds, "occurred_at_ms >= ?")
+		args = append(args, f.Since.UTC().UnixMilli())
+	}
+	if !f.Until.IsZero() {
+		conds = append(conds, "occurred_at_ms < ?")
+		args = append(args, f.Until.UTC().UnixMilli())
+	}
+	if f.Before != nil {
+		conds = append(conds, "(occurred_at_ms, id) < (?, ?)")
+		args = append(args, f.Before.OccurredAtMS, f.Before.ID)
+	}
+	where := ""
+	if len(conds) > 0 {
+		where = "WHERE " + strings.Join(conds, " AND ")
+	}
+	// where holds only fixed condition text; every value is a bound argument.
+	query := `SELECT ` + auditColumns + ` FROM audit_log ` + where + ` ORDER BY occurred_at_ms DESC, id DESC LIMIT ?` //nolint:gosec // G202: where is built from constant fragments
+	rows, err := s.db.QueryContext(ctx, query, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("ListAudit: %w", err)
+	}
+	return scanAuditRows(rows)
 }
 
 // nullStr converts an empty string to nil for nullable TEXT columns.

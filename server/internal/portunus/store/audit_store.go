@@ -39,3 +39,47 @@ type AuditStore interface {
 	// ListAuditEntries returns recent entries, newest first, capped by limit.
 	ListAuditEntries(ctx context.Context, limit int) ([]AuditEntry, error)
 }
+
+// AuditSubject names the thing an audit History panel is about. Its entries
+// are not only those with it as the resource: a member's door grants are
+// recorded against the door, with the member in the details.
+type AuditSubject struct {
+	Kind string // one of the AuditSubject* constants
+	ID   string
+}
+
+// Audit History subjects.
+const (
+	AuditSubjectMember    = "member" // its entries, and door grants naming it
+	AuditSubjectDoor      = "door"   // its entries, and grants on it
+	AuditSubjectModule    = "module"
+	AuditSubjectAdminUser = "admin_user"
+	AuditSubjectRole      = "role"
+)
+
+// AuditCursor is a keyset position in newest-first order: entries strictly
+// older than (OccurredAt, ID). IDs are random UUIDs, so time orders the
+// entries and the ID only breaks ties.
+type AuditCursor struct {
+	OccurredAtMS int64
+	ID           string
+}
+
+// AuditFilter selects audit entries; set fields combine with AND.
+type AuditFilter struct {
+	ActorUUID     string
+	Action        string
+	ResourceTypes []string // any of these; empty: any type
+	ResourceID    string
+	Subject       *AuditSubject
+	Result        string    // "success" or "failure"; "" for both
+	Since         time.Time // inclusive; zero: unbounded
+	Until         time.Time // exclusive; zero: unbounded
+	Before        *AuditCursor
+	Limit         int // 0 or less means 50
+}
+
+// AuditReader lists audit entries, newest first.
+type AuditReader interface {
+	ListAudit(ctx context.Context, f AuditFilter) ([]AuditEntry, error)
+}
