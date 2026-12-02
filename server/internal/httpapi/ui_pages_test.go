@@ -97,12 +97,10 @@ func (h *harness) getPage(path string, c *http.Cookie) (*http.Response, string) 
 	return resp, string(b)
 }
 
-// Every page must render completely. Template execution errors are dropped
-// after the 200 header is sent, so a broken page shows up as a document that
-// never reaches </html>.
-func TestUI_EveryPageRenders(t *testing.T) {
-	f := newUIFixture(t)
-	pages := []string{
+// pages lists every admin UI page the fixture can render, one per template
+// state the fixture seeds.
+func (f uiFixture) pages() []string {
+	return []string{
 		"/admin/ui/",
 		"/admin/ui/change-password",
 		"/admin/ui/users",
@@ -130,6 +128,14 @@ func TestUI_EveryPageRenders(t *testing.T) {
 		"/admin/ui/doors/rear",
 		"/admin/ui/modules/pm-0000000000e1",
 	}
+}
+
+// Every page must render completely. Template execution errors are dropped
+// after the 200 header is sent, so a broken page shows up as a document that
+// never reaches </html>.
+func TestUI_EveryPageRenders(t *testing.T) {
+	f := newUIFixture(t)
+	pages := f.pages()
 	for _, p := range pages {
 		t.Run(p, func(t *testing.T) {
 			resp, body := f.getPage(p, f.Admin)

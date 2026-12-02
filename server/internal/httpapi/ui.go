@@ -176,6 +176,26 @@ func permGroups() []PermGroup {
 	return result
 }
 
+// uiContentSecurityPolicy lets admin UI pages load scripts, styles and
+// images only from this server, run no inline script or style, send forms
+// and requests only here, and never be framed. A script injected into a page
+// through some future escaping bug cannot run, and the console cannot be
+// embedded in another site to trick a click (clickjacking).
+const uiContentSecurityPolicy = "default-src 'none'; script-src 'self'; style-src 'self'; " +
+	"img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'"
+
+// uiSecurityHeaders adds the admin UI's Content-Security-Policy to every
+// response under /admin/ui, including redirects and error pages. Device and
+// REST routes are not pages and are left alone.
+func uiSecurityHeaders(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path == "/admin/ui" || strings.HasPrefix(r.URL.Path, "/admin/ui/") {
+			w.Header().Set("Content-Security-Policy", uiContentSecurityPolicy)
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
 // staticHandler serves embedded static files under /admin/ui/static/.
 func staticHandler() http.Handler {
 	sub, _ := fs.Sub(uiFS, "static")
