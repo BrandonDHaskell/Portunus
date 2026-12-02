@@ -229,6 +229,8 @@ func NewServer(d Dependencies) *Server {
 	var handler http.Handler = mux
 
 	if d.AuthService != nil {
+		// Inside the session middleware: it needs the session.
+		handler = s.uiNavBadges(handler)
 		handler = sessionMiddleware(d.AuthService, handler)
 		// Outside the session check, so its redirects carry the policy too.
 		handler = uiSecurityHeaders(handler)

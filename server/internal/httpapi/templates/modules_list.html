@@ -2,12 +2,42 @@
 {{define "content"}}
 <div class="page-header">
   <h1>Modules</h1>
-  {{if .ShowAll}}<a class="btn btn-secondary" href="/admin/ui/modules">Hide revoked</a>{{else}}<a class="btn btn-secondary" href="/admin/ui/modules?all=1">Show revoked</a>{{end}}
 </div>
 <p class="text-muted">
   A module appears here the first time it reports in, under the ID its hardware gives it.
   Open a discovered module to commission it. Revoking a module is permanent.
 </p>
+<form class="form-row card" method="GET" action="/admin/ui/modules" id="list-filters"
+      hx-get="/admin/ui/modules" hx-target="#list-results" hx-select="#list-results" hx-swap="outerHTML" hx-push-url="true">
+  <div class="form-group m-0 grow">
+    <label for="f-q">Search</label>
+    <input id="f-q" name="q" type="search" value="{{.List.Filter.Get "q"}}" placeholder="ID, name or location">
+  </div>
+  <div class="form-group m-0">
+    <label for="f-state">State</label>
+    <select id="f-state" name="state">
+      <option value="" {{if eq ($.List.Filter.Get "state") ""}}selected{{end}}>In use (not revoked)</option>
+      <option value="all" {{if eq ($.List.Filter.Get "state") "all"}}selected{{end}}>All, revoked too</option>
+      <option value="discovered" {{if eq ($.List.Filter.Get "state") "discovered"}}selected{{end}}>Discovered</option>
+      <option value="commissioned" {{if eq ($.List.Filter.Get "state") "commissioned"}}selected{{end}}>Commissioned</option>
+      <option value="stale" {{if eq ($.List.Filter.Get "state") "stale"}}selected{{end}}>Stale</option>
+      <option value="never_seen" {{if eq ($.List.Filter.Get "state") "never_seen"}}selected{{end}}>Never seen</option>
+      <option value="revoked" {{if eq ($.List.Filter.Get "state") "revoked"}}selected{{end}}>Revoked</option>
+    </select>
+  </div>
+  <div class="form-group m-0">
+    <label for="f-type">Type</label>
+    <select id="f-type" name="type">
+      <option value="" {{if eq ($.List.Filter.Get "type") ""}}selected{{end}}>Any</option>
+      <option value="access_control_unit" {{if eq ($.List.Filter.Get "type") "access_control_unit"}}selected{{end}}>Access control unit</option>
+      <option value="provisioning_enrollment_unit" {{if eq ($.List.Filter.Get "type") "provisioning_enrollment_unit"}}selected{{end}}>Enrollment console</option>
+    </select>
+  </div>
+  <button class="btn btn-primary" type="submit">Filter</button>
+  <a class="btn btn-secondary" href="/admin/ui/modules">Clear</a>
+</form>
+<div id="list-results">
+{{template "listError" .List}}
 <table>
   <thead>
     <tr>
@@ -37,7 +67,7 @@
           <span class="badge">{{.Status}}</span>
         {{end}}
       </td>
-      <td class="text-muted text-sm">{{if .LastSeenAt}}{{.LastSeenAt}}{{else}}<em>Never</em>{{end}}</td>
+      <td class="text-sm nowrap">{{relTime .LastSeenTime}}{{if index $.List.Stale .ModuleID}} <span class="badge badge-yellow" title="Not heard from within the stale threshold">Stale</span>{{end}}</td>
       <td class="text-muted text-sm">{{if .LastFWVersion}}{{.LastFWVersion}}{{else}}<em>—</em>{{end}}</td>
       <td>
         <a class="btn btn-secondary btn-sm" href="/admin/ui/modules/{{.ModuleID}}">View</a>
@@ -48,4 +78,6 @@
   {{end}}
   </tbody>
 </table>
+{{template "listPager" .List}}
+</div>
 {{end}}

@@ -517,6 +517,7 @@ func moduleRecordToInfo(rec *store.ModuleRecord) *types.ModuleInfo {
 	}
 	if rec.LastSeenAt != nil {
 		info.LastSeenAt = rec.LastSeenAt.Format(time.RFC3339)
+		info.LastSeenTime = rec.LastSeenAt
 	}
 	return info
 }

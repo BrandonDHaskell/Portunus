@@ -1,5 +1,7 @@
 package types
 
+import "time"
+
 // ── Module admin types ──────────────────────────────────────────────────────
 
 // ModuleStatus is the derived lifecycle state of a module, computed from the
@@ -47,10 +49,12 @@ type ModuleInfo struct {
 	CommissionedAt string       `json:"commissioned_at,omitempty"`
 	RevokedAt      string       `json:"revoked_at,omitempty"`
 	LastSeenAt     string       `json:"last_seen_at,omitempty"`
-	LastIP         string       `json:"last_ip,omitempty"`
-	LastFWVersion  string       `json:"last_fw_version,omitempty"`
-	LastWiFiRSSI   *int         `json:"last_wifi_rssi,omitempty"`
-	CreatedAt      string       `json:"created_at"`
+	// LastSeenTime is LastSeenAt as a time, for display; nil if never seen.
+	LastSeenTime  *time.Time `json:"-"`
+	LastIP        string     `json:"last_ip,omitempty"`
+	LastFWVersion string     `json:"last_fw_version,omitempty"`
+	LastWiFiRSSI  *int       `json:"last_wifi_rssi,omitempty"`
+	CreatedAt     string     `json:"created_at"`
 }
 
 type ListModulesResponse struct {

@@ -60,6 +60,8 @@ type MemberLabelReader interface {
 
 // MemberAccessStore manages the member_access lifecycle.
 type MemberAccessStore interface {
+	MemberPager
+
 	// CreateMember inserts a new member_access row with the given identity and
 	// policy. uuid must be a v4 UUID string. createdByUUID may be empty for
 	// bootstrap scenarios.
