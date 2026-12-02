@@ -6,20 +6,20 @@
 </div>
 
 <div class="card">
-  <p class="hint" style="margin-top:0">
+  <p class="hint mt-0">
     A door is a logical entry point (e.g. "Server Room", "Front Entrance").
     One or more access modules can be assigned to it. The door ID is a
     stable identifier used in access event logs and authorization records.
   </p>
-  <form method="POST" action="/admin/ui/doors" style="max-width:32rem">
+  <form class="maxw-32rem" method="POST" action="/admin/ui/doors">
     <div class="form-group">
-      <label for="door_id">Door ID <span style="color:var(--danger)">*</span></label>
+      <label for="door_id">Door ID <span class="text-danger">*</span></label>
       <input id="door_id" name="door_id" type="text" class="font-mono"
         placeholder="e.g. front-entrance" required autofocus>
       <p class="hint">Lowercase letters, numbers, and hyphens. Cannot be changed after creation.</p>
     </div>
     <div class="form-group">
-      <label for="name">Name <span style="color:var(--danger)">*</span></label>
+      <label for="name">Name <span class="text-danger">*</span></label>
       <input id="name" name="name" type="text"
         placeholder="e.g. Front Entrance" required>
     </div>

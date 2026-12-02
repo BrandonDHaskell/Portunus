@@ -18,12 +18,12 @@
   <a href="/admin/ui/modules" {{if eq .ActivePage "modules"}}class="active"{{end}}>Modules</a>
   <a href="/admin/ui/doors" {{if eq .ActivePage "doors"}}class="active"{{end}}>Doors</a>
   <span class="nav-user">{{.Session.Username}} ({{.Session.RoleID}}) &nbsp;
-    <form method="POST" action="/admin/ui/logout" style="display:inline">
+    <form class="inline-form" method="POST" action="/admin/ui/logout">
       <button class="btn btn-secondary btn-sm" type="submit">Sign out</button>
     </form>
   </span>
   {{end}}
-  <button id="theme-toggle" onclick="toggleTheme()" title="Toggle light/dark theme" style="background:none;border:none;cursor:pointer;font-size:16px;padding:0 .25rem;line-height:1;color:var(--text-muted)">☾</button>
+  <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" title="Toggle light/dark theme">☾</button>
 </nav>
 <main>
   {{if .Flash}}<div class="flash {{.FlashType}}">{{.Flash}}</div>{{end}}

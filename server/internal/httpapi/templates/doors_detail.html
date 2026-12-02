@@ -7,9 +7,9 @@
 
 {{with .Door}}
 <!-- ── Identity ──────────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem">
-  <h2 style="margin-top:0">{{.Name}}</h2>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+<div class="card">
+  <h2 class="mt-0">{{.Name}}</h2>
+  <div class="grid-2">
     <div class="form-group">
       <label>Door ID</label>
       <input type="text" class="font-mono" value="{{.DoorID}}" readonly>
@@ -20,7 +20,7 @@
     </div>
     <div class="form-group">
       <label>Status</label>
-      <div style="margin-top:.25rem">
+      <div class="mt-xs">
         {{if .Retired}}<span class="badge badge-red">Retired {{.RetiredAt}}</span>{{else}}<span class="badge badge-green">In service</span>{{end}}
       </div>
     </div>
@@ -33,8 +33,8 @@
 {{end}}
 
 <!-- ── Modules ───────────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem">
-  <h2 style="margin-top:0">Modules</h2>
+<div class="card">
+  <h2 class="mt-0">Modules</h2>
   <p class="text-muted">Every module ever commissioned on this door. Replacing hardware leaves the door's access untouched.</p>
   {{if .Modules}}
   <table>
@@ -44,11 +44,11 @@
     <tbody>
     {{range .Modules}}
       <tr>
-        <td class="font-mono" style="font-size:.85rem"><a href="/admin/ui/modules/{{.ModuleID}}">{{.ModuleID}}</a></td>
+        <td class="font-mono text-sm"><a href="/admin/ui/modules/{{.ModuleID}}">{{.ModuleID}}</a></td>
         <td>{{if .DisplayName}}{{.DisplayName}}{{else}}<em class="text-muted">—</em>{{end}}</td>
         <td>{{if eq (print .Status) "active"}}<span class="badge badge-green">Active</span>{{else if eq (print .Status) "revoked"}}<span class="badge badge-red">Revoked</span>{{else}}<span class="badge">{{.Status}}</span>{{end}}</td>
-        <td class="text-muted" style="font-size:.85rem">{{if .CommissionedAt}}{{.CommissionedAt}}{{else}}—{{end}}</td>
-        <td class="text-muted" style="font-size:.85rem">{{if .RevokedAt}}{{.RevokedAt}}{{else}}—{{end}}</td>
+        <td class="text-muted text-sm">{{if .CommissionedAt}}{{.CommissionedAt}}{{else}}—{{end}}</td>
+        <td class="text-muted text-sm">{{if .RevokedAt}}{{.RevokedAt}}{{else}}—{{end}}</td>
       </tr>
     {{end}}
     </tbody>
@@ -59,11 +59,11 @@
 </div>
 
 <!-- ── Door access ───────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem">
-  <h2 style="margin-top:0">Member Access</h2>
+<div class="card">
+  <h2 class="mt-0">Member Access</h2>
 
   {{if .Authorizations}}
-  <table style="margin-bottom:1rem">
+  <table class="mb-2">
     <thead>
       <tr>
         <th>Member UUID</th>
@@ -77,12 +77,12 @@
     <tbody>
     {{range .Authorizations}}
       <tr>
-        <td class="font-mono" style="font-size:.8rem"><a href="/admin/ui/members/{{.MemberUUID}}">{{.MemberUUID}}</a></td>
-        <td class="text-muted" style="font-size:.85rem">{{.GrantedAt}}</td>
-        <td class="font-mono text-muted" style="font-size:.8rem">
+        <td class="font-mono text-xs"><a href="/admin/ui/members/{{.MemberUUID}}">{{.MemberUUID}}</a></td>
+        <td class="text-muted text-sm">{{.GrantedAt}}</td>
+        <td class="font-mono text-muted text-xs">
           {{if .GrantedByUUID}}{{.GrantedByUUID}}{{else}}<em>system</em>{{end}}
         </td>
-        <td class="text-muted" style="font-size:.85rem">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}—{{end}}</td>
+        <td class="text-muted text-sm">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}—{{end}}</td>
         <td>{{if .RevokedAt}}<span class="badge badge-red">Revoked</span>{{else}}<span class="badge badge-green">Active</span>{{end}}</td>
         <td>
           {{if not .RevokedAt}}
@@ -101,11 +101,10 @@
   {{end}}
 
   {{if and .Members .Door}}{{if not .Door.Retired}}
-  <details style="margin-top:1rem">
-    <summary class="btn btn-secondary" style="display:inline-block;cursor:pointer">+ Grant Access</summary>
-    <form method="POST" action="/admin/ui/doors/{{.Door.DoorID}}/authorizations"
-          style="margin-top:1rem;display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
-      <div class="form-group" style="margin:0">
+  <details class="mt-2">
+    <summary class="btn btn-secondary">+ Grant Access</summary>
+    <form class="form-row mt-2" method="POST" action="/admin/ui/doors/{{.Door.DoorID}}/authorizations">
+      <div class="form-group m-0">
         <label for="member_uuid">Member</label>
         <select id="member_uuid" name="member_uuid" required>
           <option value="">— Select member —</option>
@@ -116,7 +115,7 @@
           {{end}}
         </select>
       </div>
-      <div class="form-group" style="margin:0">
+      <div class="form-group m-0">
         <label for="auth_expires_at">Expires (optional)</label>
         <input id="auth_expires_at" name="expires_at" type="date">
       </div>
@@ -128,8 +127,8 @@
 
 {{with .Door}}{{if not .Retired}}
 <!-- ── Retire ────────────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem">
-  <h2 style="margin-top:0">Retire</h2>
+<div class="card">
+  <h2 class="mt-0">Retire</h2>
   <p class="text-muted">
     Retiring is permanent: every active grant on this door is revoked (and kept as history), and
     the door ID is never reused. Revoke the door's active modules first.
