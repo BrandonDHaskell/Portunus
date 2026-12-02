@@ -22,6 +22,15 @@ func TestReasonTexts(t *testing.T) {
 			t.Errorf("reasonTexts has %q, which is not in service.DecisionReasons", code)
 		}
 	}
+	// A retired reason is one Decide no longer produces; old rows keep it.
+	for code := range retiredReasonTexts {
+		if slices.Contains(reasons, code) {
+			t.Errorf("retiredReasonTexts has %q, which Decide still produces", code)
+		}
+		if reasonText(code) == code {
+			t.Errorf("retired reason %q has no text", code)
+		}
+	}
 }
 
 func TestReasonText(t *testing.T) {

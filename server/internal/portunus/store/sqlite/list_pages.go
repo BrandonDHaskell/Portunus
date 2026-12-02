@@ -61,11 +61,8 @@ func (s *MemberAccessStore) ListMembersPage(ctx context.Context, f store.MemberL
 	if f.Search != "" {
 		c.add(`(label LIKE ? ESCAPE '\' OR uuid LIKE ? ESCAPE '\')`, likeContains(f.Search), likePrefix(strings.ToLower(f.Search)))
 	}
-	if f.Status != "" {
-		c.add("status = ?", string(f.Status))
-	}
-	if f.Provisioning != "" {
-		c.add("provisioning_status = ?", string(f.Provisioning))
+	if f.State != "" {
+		c.add("lifecycle_state = ?", string(f.State))
 	}
 	c.cursor("uuid", f.Before)
 	query := memberAccessSelectSQL + c.where() + ` ORDER BY created_at_ms DESC, uuid DESC LIMIT ?` //nolint:gosec // G202: conditions are fixed text; values are bound

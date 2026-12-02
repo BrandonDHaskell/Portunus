@@ -20,7 +20,18 @@ type DoorAuthorizationRecord struct {
 	ExpiresAt       *time.Time
 	RevokedAt       *time.Time
 	RevokedByUUID   string
+	RevokedReason   RevokedReason // empty for grants revoked before migration 0038
 }
+
+// RevokedReason says why a door grant was revoked, so restoring an archived
+// member can give back exactly the doors archiving took.
+type RevokedReason string
+
+const (
+	RevokedReasonAccount        RevokedReason = "account"
+	RevokedReasonMemberArchived RevokedReason = "member_archived"
+	RevokedReasonDoorRetired    RevokedReason = "door_retired"
+)
 
 // ModuleDoorBinding is what the access decision needs to know about the
 // module a card was tapped on: what kind of module it is and which door it
@@ -37,13 +48,18 @@ type DoorAuthorizationStore interface {
 	// GrantAuthorization creates a new authorization. Returns
 	// ErrAuthorizationAlreadyExists if an active (non-revoked) authorization
 	// already exists for the (memberUUID, doorID) pair.
-	// grantedByUUID may be empty for automated grants.
+	// grantedByUUID may be empty for automated grants. In the same write a
+	// created member moves to pending_permission_assignment; promoted reports
+	// whether it did.
 	GrantAuthorization(ctx context.Context, memberUUID, doorID, grantedByUUID string,
-		expiresAt *time.Time) error
+		expiresAt *time.Time) (promoted bool, err error)
 
-	// RevokeAuthorization soft-deletes the authorization by setting
-	// revoked_at_ms. Returns ErrNotFound if no active authorization exists.
-	RevokeAuthorization(ctx context.Context, memberUUID, doorID, revokedByUUID string) error
+	// RevokeAuthorization revokes the authorization (revoked_at_ms set,
+	// revoked_reason account; the row is kept). Returns ErrNotFound if no
+	// active authorization exists. In the same write a
+	// pending_permission_assignment member left with no active grant moves
+	// back to created; demoted reports whether it did.
+	RevokeAuthorization(ctx context.Context, memberUUID, doorID, revokedByUUID string) (demoted bool, err error)
 
 	// GetAuthorization returns the most recent authorization for the
 	// (memberUUID, doorID) pair, or ErrNotFound.

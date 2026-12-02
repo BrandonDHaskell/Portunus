@@ -94,15 +94,16 @@ func TestDecisionReasons_AreTheOnlyReasons(t *testing.T) {
 		}
 	}
 
-	statuses := stringConsts(t, parseGoFile(t, "../store/member_access_store.go"), "MemberStatus")
-	if len(statuses) < 2 {
-		t.Fatalf("found only %d MemberStatus constants; did their declaration change?", len(statuses))
+	states := stringConsts(t, parseGoFile(t, "../store/member_access_store.go"), "MemberState")
+	if len(states) != len(store.MemberStates()) {
+		t.Fatalf("found %d MemberState constants, MemberStates lists %d; did their declaration change?", len(states), len(store.MemberStates()))
 	}
-	for name, v := range statuses {
-		reason := service.MemberStatusReason(store.MemberStatus(v))
-		if v == string(store.MemberStatusActive) {
+	for name, v := range states {
+		st := store.MemberState(v)
+		reason := service.MemberStateReason(st)
+		if st.CanOpenDoors() {
 			if slices.Contains(all, reason) {
-				t.Errorf("%s is listed, but an active member is never denied for status", reason)
+				t.Errorf("%s is listed, but a member in %s is never denied for its state", reason, st)
 			}
 			continue
 		}

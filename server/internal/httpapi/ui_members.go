@@ -15,14 +15,15 @@ import (
 
 // ── List ─────────────────────────────────────────────────────────────────────
 
-// handleUIMembersPending serves GET /admin/ui/members/pending.
+// handleUIMembersPending serves GET /admin/ui/members/pending: the members
+// waiting for a door (state created), oldest first.
 func (s *Server) handleUIMembersPending(w http.ResponseWriter, r *http.Request) {
 	d := newUIPageData(r, "members")
 
-	recs, err := s.memberAccessService.ListPendingAuthorizations(r.Context())
+	recs, err := s.memberAccessService.ListCreated(r.Context())
 	if err != nil {
-		s.logger.Printf("ui list pending authorizations: %v", err)
-		d.Flash = "Failed to load pending authorizations."
+		s.logger.Printf("ui list members waiting for a door: %v", err)
+		d.Flash = "Failed to load the members waiting for a door."
 		d.FlashType = "error"
 	} else {
 		d.Members = memberRecsToInfos(recs)
@@ -172,66 +173,6 @@ func (s *Server) handleUIMembersAttachCredential(w http.ResponseWriter, r *http.
 
 	s.logger.Printf("admin ui: attached credential to member %s", memberUUID)
 	flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Credential attached.", "success")
-}
-
-// handleUIMembersApprove handles POST /admin/ui/members/{member_uuid}/approve.
-func (s *Server) handleUIMembersApprove(w http.ResponseWriter, r *http.Request) {
-	memberUUID := r.PathValue("member_uuid")
-	if err := r.ParseForm(); err != nil {
-		flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Invalid form submission.", "error")
-		return
-	}
-
-	expiresAtStr := r.FormValue("expires_at")
-	inactivityStr := r.FormValue("inactivity_limit_days")
-
-	var expiresAt *time.Time
-	if expiresAtStr != "" {
-		t, err := time.Parse("2006-01-02", expiresAtStr)
-		if err != nil {
-			flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Invalid expiry date format (use YYYY-MM-DD).", "error")
-			return
-		}
-		u := t.UTC()
-		expiresAt = &u
-	}
-
-	// Inactivity is required at approval time.
-	if inactivityStr == "" {
-		flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Inactivity limit is required when approving a member.", "error")
-		return
-	}
-	var inactivityDays int
-	if _, err := parseIntFormValue(inactivityStr, &inactivityDays); err != nil || inactivityDays < 1 {
-		flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Inactivity limit must be a positive number.", "error")
-		return
-	}
-
-	sess := sessionFromContext(r.Context())
-	approvedBy := ""
-	if sess != nil {
-		approvedBy = sess.AdminUUID
-	}
-
-	if err := s.memberAccessService.ApprovePending(r.Context(), memberUUID, approvedBy, expiresAt, &inactivityDays); err != nil {
-		msg := "Failed to approve member."
-		switch {
-		case errors.Is(err, service.ErrMemberNotFound):
-			http.NotFound(w, r)
-			return
-		case errors.Is(err, service.ErrMemberNotPending):
-			msg = "Member is not pending authorization."
-		case errors.Is(err, service.ErrInactivityLimitRequired):
-			msg = "Inactivity limit is required."
-		default:
-			s.logger.Printf("ui approve pending member %s: %v", memberUUID, err)
-		}
-		flashRedirect(w, r, "/admin/ui/members/"+memberUUID, msg, "error")
-		return
-	}
-
-	s.logger.Printf("admin ui: approved pending member %s by %s", memberUUID, approvedBy)
-	flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Member approved and activated.", "success")
 }
 
 // handleUIMembersEdit serves GET /admin/ui/members/{member_uuid}/edit.
@@ -462,8 +403,6 @@ func (s *Server) uiMemberRoutes(mux *http.ServeMux) {
 		perm(permissions.MemberEdit, s.handleUIMembersEdit))
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/edit",
 		perm(permissions.MemberEdit, s.handleUIMembersUpdate))
-	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/approve",
-		perm(permissions.MemberEnroll, s.handleUIMembersApprove))
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/credential",
 		perm(permissions.MemberEnroll, s.handleUIMembersAttachCredential))
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/disable",

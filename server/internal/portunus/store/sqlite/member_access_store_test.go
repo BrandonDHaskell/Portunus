@@ -32,13 +32,7 @@ func TestMigration_MemberAccessIndexes(t *testing.T) {
 	conn := openTestDB(t)
 	ctx := context.Background()
 
-	indexes := []string{
-		"idx_member_access_credential_active",
-		"idx_member_access_expires",
-		"idx_member_access_last_access",
-		"idx_member_access_pending",
-	}
-	for _, idx := range indexes {
+	for _, idx := range []string{"idx_member_access_state", "idx_member_access_state_expires"} {
 		var name string
 		err := conn.QueryRowContext(ctx,
 			`SELECT name FROM sqlite_master WHERE type='index' AND name=?`, idx,
@@ -58,7 +52,7 @@ func TestMemberAccessStore_CreateMember_InsertsRow(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "11111111-1111-4111-8111-111111111111"
-	if err := ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 
@@ -71,6 +65,8 @@ func TestMemberAccessStore_CreateMember_InsertsRow(t *testing.T) {
 	}
 }
 
+// A new member starts in created, enabled, with its state clock set. The
+// retired status columns keep their defaults.
 func TestMemberAccessStore_CreateMember_DefaultsCorrect(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
@@ -78,43 +74,22 @@ func TestMemberAccessStore_CreateMember_DefaultsCorrect(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "22222222-2222-4222-8222-222222222222"
-	_ = ms.CreateMember(ctx, uuid, "operator-uuid", store.ProvisioningStatusActive, nil, nil)
-
-	var status string
-	var enabled int
-	var provStatus string
-	if err := conn.QueryRowContext(ctx,
-		`SELECT status, enabled, provisioning_status FROM member_access WHERE uuid = ?`, uuid,
-	).Scan(&status, &enabled, &provStatus); err != nil {
-		t.Fatalf("read member_access row: %v", err)
+	if err := ms.CreateMember(ctx, uuid, "operator-uuid", nil, nil); err != nil {
+		t.Fatal(err)
 	}
 
-	if status != "active" {
-		t.Errorf("expected status=active, got %q", status)
+	rec, err := ms.GetMember(ctx, uuid)
+	if err != nil {
+		t.Fatal(err)
 	}
-	if enabled != 1 {
-		t.Errorf("expected enabled=1, got %d", enabled)
+	if rec.State != store.MemberStateCreated || !rec.Enabled || rec.InactiveReason != "" {
+		t.Errorf("new member = state %q enabled %v reason %q, want created, enabled, no reason", rec.State, rec.Enabled, rec.InactiveReason)
 	}
-	if provStatus != "active" {
-		t.Errorf("expected provisioning_status=active, got %q", provStatus)
+	if rec.StateChangedAt.IsZero() || !rec.StateChangedAt.Equal(rec.CreatedAt) {
+		t.Errorf("state_changed_at = %v, want the creation time %v", rec.StateChangedAt, rec.CreatedAt)
 	}
-}
-
-func TestMemberAccessStore_CreateMember_PendingAuthorization(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	ms := sqlitestore.NewMemberAccessStore(conn, w)
-	ctx := context.Background()
-
-	uuid := "33333333-3333-4333-8333-333333333333"
-	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusPendingAuthorization, nil, nil)
-
-	var provStatus string
-	if err := conn.QueryRowContext(ctx, `SELECT provisioning_status FROM member_access WHERE uuid = ?`, uuid).Scan(&provStatus); err != nil {
-		t.Fatalf("read provisioning_status: %v", err)
-	}
-	if provStatus != "pending_authorization" {
-		t.Errorf("expected pending_authorization, got %q", provStatus)
+	if rec.CreatedByUUID != "operator-uuid" || rec.ActivatedAt != nil {
+		t.Errorf("created_by %q activated_at %v", rec.CreatedByUUID, rec.ActivatedAt)
 	}
 }
 
@@ -126,7 +101,7 @@ func TestMemberAccessStore_CreateMember_WithExpiry(t *testing.T) {
 
 	uuid := "44444444-4444-4444-8444-444444444444"
 	exp := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, &exp, nil)
+	_ = ms.CreateMember(ctx, uuid, "", &exp, nil)
 
 	var expiresMs sql.NullInt64
 	if err := conn.QueryRowContext(ctx, `SELECT expires_at_ms FROM member_access WHERE uuid = ?`, uuid).Scan(&expiresMs); err != nil {
@@ -157,7 +132,7 @@ func TestMemberAccessStore_GetMember_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "55555555-5555-4555-8555-555555555555"
-	_ = ms.CreateMember(ctx, uuid, "op-uuid", store.ProvisioningStatusActive, nil, nil)
+	_ = ms.CreateMember(ctx, uuid, "op-uuid", nil, nil)
 
 	rec, err := ms.GetMember(ctx, uuid)
 	if err != nil {
@@ -179,7 +154,7 @@ func TestMemberAccessStore_GetMemberByCredential_Found(t *testing.T) {
 
 	uuid := "66666666-6666-4666-8666-666666666666"
 	hash := randomHash(t)
-	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil)
+	_ = ms.CreateMember(ctx, uuid, "", nil, nil)
 	_ = ms.AttachCredential(ctx, uuid, hash)
 
 	rec, err := ms.GetMemberByCredential(ctx, hash)
@@ -204,7 +179,7 @@ func TestMemberAccessStore_ListMembers_ReturnsAll(t *testing.T) {
 		"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
 	}
 	for _, id := range uuids {
-		_ = ms.CreateMember(ctx, id, "", store.ProvisioningStatusActive, nil, nil)
+		_ = ms.CreateMember(ctx, id, "", nil, nil)
 	}
 
 	members, err := ms.ListMembers(ctx)
@@ -216,63 +191,60 @@ func TestMemberAccessStore_ListMembers_ReturnsAll(t *testing.T) {
 	}
 }
 
-func TestMemberAccessStore_ListPendingAuthorizations_FiltersCorrectly(t *testing.T) {
+// ListCreated lists only the members waiting for a door, oldest first.
+func TestMemberAccessStore_ListCreated(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
+	as := sqlitestore.NewDoorAuthorizationStore(conn, w)
 	ctx := context.Background()
+	seedDoor(t, conn, "front")
 
-	pendingID := "cccccccc-cccc-4ccc-8ccc-cccccccccccc"
-	activeID := "dddddddd-dddd-4ddd-8ddd-dddddddddddd"
-	_ = ms.CreateMember(ctx, pendingID, "", store.ProvisioningStatusPendingAuthorization, nil, nil)
-	_ = ms.CreateMember(ctx, activeID, "", store.ProvisioningStatusActive, nil, nil)
+	for _, id := range []string{"c-waiting", "c-has-door", "c-archived"} {
+		if err := ms.CreateMember(ctx, id, "", nil, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := as.GrantAuthorization(ctx, "c-has-door", "front", "", nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := ms.ArchiveMember(ctx, "c-archived", "admin-1", false); err != nil {
+		t.Fatal(err)
+	}
 
-	pending, err := ms.ListPendingAuthorizations(ctx)
+	created, err := ms.ListCreated(ctx)
 	if err != nil {
-		t.Fatalf("ListPendingAuthorizations: %v", err)
+		t.Fatal(err)
 	}
-	for _, m := range pending {
-		if m.ProvisioningStatus != store.ProvisioningStatusPendingAuthorization {
-			t.Errorf("non-pending record in list: %q", m.UUID)
-		}
-	}
-	found := false
-	for _, m := range pending {
-		if m.UUID == pendingID {
-			found = true
-		}
-	}
-	if !found {
-		t.Errorf("expected pending member %q in list", pendingID)
+	if len(created) != 1 || created[0].UUID != "c-waiting" {
+		t.Fatalf("ListCreated = %+v, want only c-waiting", created)
 	}
 }
 
 // ── Status / Enabled mutations ────────────────────────────────────────────────
 
-func TestMemberAccessStore_SetStatus(t *testing.T) {
+// The status and provisioning_status columns are retired (migration 0038):
+// the database refuses any write that would give them meaning again.
+func TestMemberAccessStore_OldStatusColumnsAreRetired(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
 	ctx := context.Background()
 
 	uuid := "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil)
-	_ = ms.SetStatus(ctx, uuid, store.MemberStatusSuspended)
-
-	rec, _ := ms.GetMember(ctx, uuid)
-	if rec.Status != store.MemberStatusSuspended {
-		t.Errorf("expected suspended, got %q", rec.Status)
+	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+		t.Fatal(err)
 	}
-}
-
-func TestMemberAccessStore_SetStatus_NotFound(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	ms := sqlitestore.NewMemberAccessStore(conn, w)
-
-	err := ms.SetStatus(context.Background(), "ghost-uuid", store.MemberStatusSuspended)
-	if err != store.ErrNotFound {
-		t.Errorf("expected ErrNotFound, got %v", err)
+	for name, q := range map[string]string{
+		"status":              `UPDATE member_access SET status = 'expired' WHERE uuid = ?`,
+		"provisioning_status": `UPDATE member_access SET provisioning_status = 'pending_authorization' WHERE uuid = ?`,
+	} {
+		if _, err := conn.ExecContext(ctx, q, uuid); err == nil || !strings.Contains(err.Error(), "retired") {
+			t.Errorf("writing %s: %v, want the retired-column trigger", name, err)
+		}
+	}
+	if _, err := conn.ExecContext(ctx, `INSERT INTO member_access(uuid, status, created_at_ms) VALUES ('x', 'expired', 0)`); err == nil {
+		t.Error("inserting a member with a non-default status should be refused")
 	}
 }
 
@@ -283,7 +255,7 @@ func TestMemberAccessStore_SetEnabled_False(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "ffffffff-ffff-4fff-8fff-ffffffffffff"
-	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil)
+	_ = ms.CreateMember(ctx, uuid, "", nil, nil)
 	_ = ms.SetEnabled(ctx, uuid, false)
 
 	rec, _ := ms.GetMember(ctx, uuid)
@@ -302,7 +274,7 @@ func TestMemberAccessStore_AttachCredential_Success(t *testing.T) {
 
 	uuid := "11111111-aaaa-4aaa-8aaa-111111111111"
 	hash := randomHash(t)
-	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil)
+	_ = ms.CreateMember(ctx, uuid, "", nil, nil)
 
 	if err := ms.AttachCredential(ctx, uuid, hash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
@@ -324,8 +296,8 @@ func TestMemberAccessStore_AttachCredential_DuplicateConflict(t *testing.T) {
 	uuid2 := "33333333-aaaa-4aaa-8aaa-333333333333"
 	hash := randomHash(t)
 
-	_ = ms.CreateMember(ctx, uuid1, "", store.ProvisioningStatusActive, nil, nil)
-	_ = ms.CreateMember(ctx, uuid2, "", store.ProvisioningStatusActive, nil, nil)
+	_ = ms.CreateMember(ctx, uuid1, "", nil, nil)
+	_ = ms.CreateMember(ctx, uuid2, "", nil, nil)
 	_ = ms.AttachCredential(ctx, uuid1, hash)
 
 	err := ms.AttachCredential(ctx, uuid2, hash)
@@ -347,48 +319,89 @@ func TestMemberAccessStore_AttachCredential_InvalidHashLength(t *testing.T) {
 
 // ── UpdateLastAccess ──────────────────────────────────────────────────────────
 
-func TestMemberAccessStore_UpdateLastAccess(t *testing.T) {
+// A granted scan records the time; the first one by a member waiting for its
+// first scan makes it active, once, and sets activated_at.
+func TestMemberAccessStore_RecordGrantedAccess(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
+	as := sqlitestore.NewDoorAuthorizationStore(conn, w)
 	ctx := context.Background()
+	seedDoor(t, conn, "front")
 
 	uuid := "55555555-aaaa-4aaa-8aaa-555555555555"
-	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil)
-
-	accessTime := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
-	_ = ms.UpdateLastAccess(ctx, uuid, accessTime)
-
-	rec, _ := ms.GetMember(ctx, uuid)
-	if rec.LastAccessAt == nil {
-		t.Fatal("expected last_access_at to be set")
+	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+		t.Fatal(err)
 	}
-	if !rec.LastAccessAt.Equal(accessTime) {
-		t.Errorf("unexpected last_access_at: %v", rec.LastAccessAt)
+	if _, err := as.GrantAuthorization(ctx, uuid, "front", "", nil); err != nil {
+		t.Fatal(err)
+	}
+
+	first := time.Date(2026, 6, 1, 12, 0, 0, 0, time.UTC)
+	activated, err := ms.RecordGrantedAccess(ctx, uuid, first)
+	if err != nil || !activated {
+		t.Fatalf("first scan: activated %v, err %v; want activated", activated, err)
+	}
+	rec, _ := ms.GetMember(ctx, uuid)
+	if rec.State != store.MemberStateActive || rec.ActivatedAt == nil || !rec.ActivatedAt.Equal(first) ||
+		rec.LastAccessAt == nil || !rec.LastAccessAt.Equal(first) || !rec.StateChangedAt.Equal(first) {
+		t.Fatalf("after first scan = %+v", rec)
+	}
+
+	second := first.Add(time.Hour)
+	if activated, err := ms.RecordGrantedAccess(ctx, uuid, second); err != nil || activated {
+		t.Fatalf("second scan: activated %v, err %v; want no state change", activated, err)
+	}
+	rec, _ = ms.GetMember(ctx, uuid)
+	if !rec.LastAccessAt.Equal(second) || !rec.ActivatedAt.Equal(first) || !rec.StateChangedAt.Equal(first) {
+		t.Errorf("after second scan: last %v activated %v changed %v", rec.LastAccessAt, rec.ActivatedAt, rec.StateChangedAt)
+	}
+
+	if _, err := ms.RecordGrantedAccess(ctx, "no-such-member", second); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown member: %v, want ErrNotFound", err)
 	}
 }
 
 // ── ArchiveMember ─────────────────────────────────────────────────────────────
 
+// Archiving moves the member to archived and revokes its active grants,
+// marking them as revoked by archiving so a restore can give them back.
 func TestMemberAccessStore_ArchiveMember(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
+	as := sqlitestore.NewDoorAuthorizationStore(conn, w)
 	ctx := context.Background()
+	seedDoor(t, conn, "front")
+	seedDoor(t, conn, "lab")
 
 	uuid := "66666666-aaaa-4aaa-8aaa-666666666666"
-	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil)
-	_, _ = ms.ArchiveMember(ctx, uuid, "admin-uuid", false)
+	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	for _, d := range []string{"front", "lab"} {
+		if _, err := as.GrantAuthorization(ctx, uuid, d, "", nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := as.RevokeAuthorization(ctx, uuid, "lab", "admin-uuid"); err != nil {
+		t.Fatal(err)
+	}
+	doors, err := ms.ArchiveMember(ctx, uuid, "admin-uuid", false)
+	if err != nil || len(doors) != 1 || doors[0] != "front" {
+		t.Fatalf("ArchiveMember revoked %v, %v; want [front]", doors, err)
+	}
 
 	rec, _ := ms.GetMember(ctx, uuid)
-	if rec.Status != store.MemberStatusArchived {
-		t.Errorf("expected archived status, got %q", rec.Status)
+	if rec.State != store.MemberStateArchived || rec.ArchivedAt == nil || rec.ArchivedByUUID != "admin-uuid" {
+		t.Errorf("after archive = state %q at %v by %q", rec.State, rec.ArchivedAt, rec.ArchivedByUUID)
 	}
-	if rec.ArchivedAt == nil {
-		t.Error("expected archived_at_ms to be set")
-	}
-	if rec.ArchivedByUUID != "admin-uuid" {
-		t.Errorf("expected archived_by_uuid=admin-uuid, got %q", rec.ArchivedByUUID)
+	grants, _ := as.ListByMember(ctx, uuid)
+	for _, g := range grants {
+		want := map[string]store.RevokedReason{"front": store.RevokedReasonMemberArchived, "lab": store.RevokedReasonAccount}[g.DoorID]
+		if g.RevokedAt == nil || g.RevokedReason != want {
+			t.Errorf("%s grant revoked at %v for %q, want %q", g.DoorID, g.RevokedAt, g.RevokedReason, want)
+		}
 	}
 }
 
@@ -404,8 +417,8 @@ func TestMigration_CredentialHashUniqueConstraint(t *testing.T) {
 	uuid1 := "77777777-aaaa-4aaa-8aaa-777777777777"
 	uuid2 := "88888888-aaaa-4aaa-8aaa-888888888888"
 
-	_ = ms.CreateMember(ctx, uuid1, "", store.ProvisioningStatusActive, nil, nil)
-	_ = ms.CreateMember(ctx, uuid2, "", store.ProvisioningStatusActive, nil, nil)
+	_ = ms.CreateMember(ctx, uuid1, "", nil, nil)
+	_ = ms.CreateMember(ctx, uuid2, "", nil, nil)
 	_ = ms.AttachCredential(ctx, uuid1, hash)
 
 	// Direct SQL to bypass the pre-check: the DB constraint must still fire.
@@ -418,200 +431,88 @@ func TestMigration_CredentialHashUniqueConstraint(t *testing.T) {
 
 // ── ApprovePending ────────────────────────────────────────────────────────────
 
-func TestMemberAccessStore_ApprovePending_HappyPath(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	ms := sqlitestore.NewMemberAccessStore(conn, w)
-	ctx := context.Background()
-
-	memberUUID := "approve-001"
-	if err := ms.CreateMember(ctx, memberUUID, "",
-		store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
-		t.Fatalf("CreateMember: %v", err)
-	}
-
-	expiresAt := time.Now().UTC().Add(48 * time.Hour).Truncate(time.Millisecond)
-	inactivity := 10
-	if err := ms.ApprovePending(ctx, memberUUID, "admin-001", &expiresAt, &inactivity); err != nil {
-		t.Fatalf("ApprovePending: %v", err)
-	}
-
-	rec, err := ms.GetMember(ctx, memberUUID)
-	if err != nil {
-		t.Fatalf("GetMember: %v", err)
-	}
-	if rec.ProvisioningStatus != store.ProvisioningStatusActive {
-		t.Errorf("provisioning_status = %q, want active", rec.ProvisioningStatus)
-	}
-	if rec.Status != store.MemberStatusActive {
-		t.Errorf("status = %q, want active", rec.Status)
-	}
-	if rec.CreatedByUUID != "admin-001" {
-		t.Errorf("created_by_uuid = %q, want admin-001", rec.CreatedByUUID)
-	}
-	if rec.ActivatedAt == nil {
-		t.Fatal("ActivatedAt should not be nil after approval")
-	}
-	if rec.ExpiresAt == nil {
-		t.Fatal("ExpiresAt should not be nil")
-	}
-	diff := rec.ExpiresAt.Sub(expiresAt)
-	if diff < -time.Millisecond || diff > time.Millisecond {
-		t.Errorf("ExpiresAt = %v, want ~%v", rec.ExpiresAt, expiresAt)
-	}
-	if rec.InactivityLimitDays == nil || *rec.InactivityLimitDays != 10 {
-		t.Errorf("inactivity_limit_days = %v, want 10", rec.InactivityLimitDays)
-	}
-}
-
-func TestMemberAccessStore_ApprovePending_NotFound(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	ms := sqlitestore.NewMemberAccessStore(conn, w)
-
-	err := ms.ApprovePending(context.Background(), "no-such-uuid", "", nil, nil)
-	if err == nil || !errors.Is(err, store.ErrNotFound) {
-		t.Errorf("expected store.ErrNotFound, got %v", err)
-	}
-}
-
-func TestMemberAccessStore_ApprovePending_NotPending(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	ms := sqlitestore.NewMemberAccessStore(conn, w)
-	ctx := context.Background()
-
-	memberUUID := "approve-active-001"
-	if err := ms.CreateMember(ctx, memberUUID, "",
-		store.ProvisioningStatusActive, nil, nil); err != nil {
-		t.Fatalf("CreateMember: %v", err)
-	}
-
-	err := ms.ApprovePending(ctx, memberUUID, "", nil, nil)
-	if err == nil || !errors.Is(err, store.ErrMemberNotPending) {
-		t.Errorf("expected store.ErrMemberNotPending, got %v", err)
-	}
-}
-
 // ── ArchiveStalePending ───────────────────────────────────────────────────────
 
-func TestMemberAccessStore_ArchiveStalePending_ArchivesOldRow(t *testing.T) {
+// setStateChanged back-dates when a member entered its current state.
+func setStateChanged(t *testing.T, conn *sql.DB, uuid string, at time.Time) {
+	t.Helper()
+	if _, err := conn.Exec(`UPDATE member_access SET state_changed_at_ms = ? WHERE uuid = ?`, at.UTC().UnixMilli(), uuid); err != nil {
+		t.Fatalf("back-date %s: %v", uuid, err)
+	}
+}
+
+func TestMemberAccessStore_ArchiveStaleCreated_ArchivesOldRow(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
 	ctx := context.Background()
 
 	uuid := "stale-001"
-	if err := ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
+	setStateChanged(t, conn, uuid, time.Now().Add(-8*24*time.Hour))
 
-	// Back-date created_at_ms to 8 days ago.
-	past := time.Now().UTC().Add(-8 * 24 * time.Hour).UnixMilli()
-	if _, err := conn.ExecContext(ctx, `UPDATE member_access SET created_at_ms = ? WHERE uuid = ?`, past, uuid); err != nil {
-		t.Fatalf("back-date: %v", err)
+	n, err := ms.ArchiveStaleCreated(ctx, time.Now().UTC(), 7)
+	if err != nil || n != 1 {
+		t.Fatalf("ArchiveStaleCreated = %d, %v; want 1", n, err)
 	}
-
-	n, err := ms.ArchiveStalePending(ctx, time.Now().UTC(), 7)
-	if err != nil {
-		t.Fatalf("ArchiveStalePending: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("expected 1 archived row, got %d", n)
-	}
-
-	rec, err := ms.GetMember(ctx, uuid)
-	if err != nil {
-		t.Fatalf("GetMember: %v", err)
-	}
-	if rec.Status != store.MemberStatusArchived {
-		t.Errorf("status = %q, want archived", rec.Status)
-	}
-	if rec.ArchivedAt == nil {
-		t.Error("archived_at_ms should be set")
-	}
-	if rec.ArchivedByUUID != "" {
-		t.Errorf("archived_by_uuid should be empty for system action, got %q", rec.ArchivedByUUID)
+	rec, _ := ms.GetMember(ctx, uuid)
+	if rec.State != store.MemberStateArchived || rec.ArchivedAt == nil || rec.ArchivedByUUID != "" {
+		t.Errorf("after sweep = state %q at %v by %q; want archived by the system", rec.State, rec.ArchivedAt, rec.ArchivedByUUID)
 	}
 }
 
-func TestMemberAccessStore_ArchiveStalePending_KeepsYoungRow(t *testing.T) {
+func TestMemberAccessStore_ArchiveStaleCreated_KeepsYoungRow(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
 	ctx := context.Background()
 
 	uuid := "fresh-001"
-	if err := ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
-
-	// Row is brand-new; TTL is 7 days — should not be archived.
-	n, err := ms.ArchiveStalePending(ctx, time.Now().UTC(), 7)
-	if err != nil {
-		t.Fatalf("ArchiveStalePending: %v", err)
+	n, err := ms.ArchiveStaleCreated(ctx, time.Now().UTC(), 7)
+	if err != nil || n != 0 {
+		t.Fatalf("ArchiveStaleCreated = %d, %v; want 0", n, err)
 	}
-	if n != 0 {
-		t.Errorf("expected 0 archived rows, got %d", n)
-	}
-
-	rec, _ := ms.GetMember(ctx, uuid)
-	if rec.Status != store.MemberStatusActive {
-		t.Errorf("status = %q, want active (untouched)", rec.Status)
+	if rec, _ := ms.GetMember(ctx, uuid); rec.State != store.MemberStateCreated {
+		t.Errorf("state = %q, want created (untouched)", rec.State)
 	}
 }
 
-func TestMemberAccessStore_ArchiveStalePending_ZeroTTLDisabled(t *testing.T) {
+// The worker skips the sweep when the TTL is 0; the store only has to run it
+// without error if called.
+func TestMemberAccessStore_ArchiveStaleCreated_ZeroTTL(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
-	ctx := context.Background()
-
-	uuid := "stale-disabled-001"
-	if err := ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
-		t.Fatalf("CreateMember: %v", err)
-	}
-	past := time.Now().UTC().Add(-100 * 24 * time.Hour).UnixMilli()
-	if _, err := conn.ExecContext(ctx, `UPDATE member_access SET created_at_ms = ? WHERE uuid = ?`, past, uuid); err != nil {
-		t.Fatalf("back-date: %v", err)
-	}
-
-	// TTL=0: the caller (expiry worker) skips the call entirely, but the store
-	// itself should treat ttlDays=0 as archiving everything older than epoch,
-	// which means everything. This test documents behaviour when called with 0,
-	// though the worker never does so.  The acceptance criterion is that the
-	// worker skips; the store just executes what it's told.
-	//
-	// We verify the worker-level disable separately in the expiry_worker tests.
-	// Here we just confirm the store doesn't panic with ttlDays=0.
-	_, err := ms.ArchiveStalePending(ctx, time.Now().UTC(), 0)
-	if err != nil {
-		t.Fatalf("ArchiveStalePending(ttl=0): %v", err)
+	if _, err := ms.ArchiveStaleCreated(context.Background(), time.Now().UTC(), 0); err != nil {
+		t.Fatalf("ArchiveStaleCreated(ttl=0): %v", err)
 	}
 }
 
-func TestMemberAccessStore_ArchiveStalePending_SkipsActiveRows(t *testing.T) {
+// A member that got a door is no longer waiting, however old.
+func TestMemberAccessStore_ArchiveStaleCreated_SkipsMembersWithDoors(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
+	as := sqlitestore.NewDoorAuthorizationStore(conn, w)
 	ctx := context.Background()
+	seedDoor(t, conn, "front")
 
-	uuid := "active-old-001"
-	if err := ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil); err != nil {
-		t.Fatalf("CreateMember: %v", err)
+	uuid := "pending-old-001"
+	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+		t.Fatal(err)
 	}
-	// Back-date so it would match the age predicate if it were pending.
-	past := time.Now().UTC().Add(-30 * 24 * time.Hour).UnixMilli()
-	if _, err := conn.ExecContext(ctx, `UPDATE member_access SET created_at_ms = ? WHERE uuid = ?`, past, uuid); err != nil {
-		t.Fatalf("back-date: %v", err)
+	if _, err := as.GrantAuthorization(ctx, uuid, "front", "", nil); err != nil {
+		t.Fatal(err)
 	}
+	setStateChanged(t, conn, uuid, time.Now().Add(-30*24*time.Hour))
 
-	n, err := ms.ArchiveStalePending(ctx, time.Now().UTC(), 7)
-	if err != nil {
-		t.Fatalf("ArchiveStalePending: %v", err)
-	}
-	if n != 0 {
-		t.Errorf("expected 0 archived rows (active row must be skipped), got %d", n)
+	if n, err := ms.ArchiveStaleCreated(ctx, time.Now().UTC(), 7); err != nil || n != 0 {
+		t.Errorf("ArchiveStaleCreated = %d, %v; want 0 (the member has a door)", n, err)
 	}
 }
 
@@ -626,16 +527,16 @@ func randomHash(t *testing.T) []byte {
 	return b
 }
 
-// An archived capture is finished business: it leaves the pending queue and
-// the stale-capture sweep does not touch it again.
-func TestMemberAccessStore_ArchivedPendingLeavesQueue(t *testing.T) {
+// An archived member is finished business: the stale sweep does not touch
+// it again.
+func TestMemberAccessStore_ArchivedLeavesStaleSweepAlone(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
 	ctx := context.Background()
 
 	for _, id := range []string{"p-live", "p-archived"} {
-		if err := ms.CreateMember(ctx, id, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
+		if err := ms.CreateMember(ctx, id, "", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -643,16 +544,8 @@ func TestMemberAccessStore_ArchivedPendingLeavesQueue(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	pending, err := ms.ListPendingAuthorizations(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(pending) != 1 || pending[0].UUID != "p-live" {
-		t.Fatalf("pending queue = %d entries, want only p-live", len(pending))
-	}
-
 	before, _ := ms.GetMember(ctx, "p-archived")
-	n, err := ms.ArchiveStalePending(ctx, time.Now().Add(365*24*time.Hour), 1)
+	n, err := ms.ArchiveStaleCreated(ctx, time.Now().Add(365*24*time.Hour), 1)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -671,7 +564,7 @@ func TestMemberAccessStore_Label(t *testing.T) {
 	ctx := context.Background()
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
 	const id = "eeeeeeee-0000-4000-8000-00000000000a"
-	if err := ms.CreateMember(ctx, id, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, id, "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	label := func() string {
@@ -711,7 +604,7 @@ func TestMemberAccessStore_Label(t *testing.T) {
 		t.Errorf("archive without clearing: err %v, label %q", err, label())
 	}
 	const id2 = "eeeeeeee-0000-4000-8000-00000000000b"
-	if err := ms.CreateMember(ctx, id2, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, id2, "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := ms.SetMemberLabel(ctx, id2, "Grace Hopper"); err != nil {
@@ -721,7 +614,7 @@ func TestMemberAccessStore_Label(t *testing.T) {
 		t.Fatal(err)
 	}
 	rec, _ := ms.GetMember(ctx, id2)
-	if rec.Label != "" || rec.Status != store.MemberStatusArchived {
-		t.Errorf("archive with clearing: status %s, label %q", rec.Status, rec.Label)
+	if rec.Label != "" || rec.State != store.MemberStateArchived {
+		t.Errorf("archive with clearing: state %s, label %q", rec.State, rec.Label)
 	}
 }

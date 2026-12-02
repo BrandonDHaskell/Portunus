@@ -28,7 +28,7 @@ func newLinkFixture(t *testing.T) linkFixture {
 	f.svc = service.NewAdminUserService(f.users, roles, sqlitestore.NewSessionStore(conn, w), f.audit)
 
 	for _, m := range []string{"m1", "m2"} {
-		if err := members.CreateMember(ctx, m, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+		if err := members.CreateMember(ctx, m, "", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}

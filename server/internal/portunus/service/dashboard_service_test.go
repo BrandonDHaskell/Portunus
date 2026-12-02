@@ -189,11 +189,15 @@ func TestDashboard_DenialsAndPending(t *testing.T) {
 		t.Errorf("PendingCount with none = %d", n)
 	}
 	for _, id := range []string{"eeeeeeee-0000-4000-8000-000000000001", "eeeeeeee-0000-4000-8000-000000000002"} {
-		if err := f.mem.CreateMember(ctx, id, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
+		if err := f.mem.CreateMember(ctx, id, "", nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := f.mem.CreateMember(ctx, "eeeeeeee-0000-4000-8000-000000000003", "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	// An archived member is not waiting for anything.
+	if err := f.mem.CreateMember(ctx, "eeeeeeee-0000-4000-8000-000000000003", "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.mem.ArchiveMember(ctx, "eeeeeeee-0000-4000-8000-000000000003", "", false); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.svc.PendingCount(ctx); err != nil || n != 2 {

@@ -35,15 +35,15 @@ func TestListMembersPage(t *testing.T) {
 	ms := sqlitestore.NewMemberAccessStore(conn, newTestWriter(t, conn))
 	ctx := context.Background()
 	// Created in pairs within the same millisecond: the uuid breaks ties.
-	for i, m := range []struct{ uuid, status, prov, label string }{
-		{"m-a", "active", "active", "Ada 100%"},
-		{"m-b", "active", "active", "Bob"},
-		{"m-c", "archived", "active", "Cy_ril"},
-		{"m-d", "active", "pending_authorization", ""},
-		{"m-e", "suspended", "active", "Ada Two"},
+	for i, m := range []struct{ uuid, state, label string }{
+		{"m-a", "active", "Ada 100%"},
+		{"m-b", "active", "Bob"},
+		{"m-c", "archived", "Cy_ril"},
+		{"m-d", "created", ""},
+		{"m-e", "inactive", "Ada Two"},
 	} {
-		if _, err := conn.Exec(`INSERT INTO member_access(uuid, status, enabled, provisioning_status, label, created_at_ms) VALUES (?,?,1,?,NULLIF(?,''),?)`,
-			m.uuid, m.status, m.prov, m.label, 1000+i/2); err != nil {
+		if _, err := conn.Exec(`INSERT INTO member_access(uuid, lifecycle_state, enabled, label, created_at_ms) VALUES (?,?,1,NULLIF(?,''),?)`,
+			m.uuid, m.state, m.label, 1000+i/2); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -69,8 +69,8 @@ func TestListMembersPage(t *testing.T) {
 		{"% is literal", store.MemberListFilter{Search: "100%"}, []string{"m-a"}},
 		{"_ is literal", store.MemberListFilter{Search: "y_r"}, []string{"m-c"}},
 		{"_ does not match any character", store.MemberListFilter{Search: "B_b"}, nil},
-		{"status", store.MemberListFilter{Status: store.MemberStatusArchived}, []string{"m-c"}},
-		{"provisioning", store.MemberListFilter{Provisioning: store.ProvisioningStatusPendingAuthorization}, []string{"m-d"}},
+		{"archived", store.MemberListFilter{State: store.MemberStateArchived}, []string{"m-c"}},
+		{"waiting for a door", store.MemberListFilter{State: store.MemberStateCreated}, []string{"m-d"}},
 	} {
 		if got := ids(tt.f); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)

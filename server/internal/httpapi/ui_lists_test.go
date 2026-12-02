@@ -86,8 +86,9 @@ func TestUILists_Filters(t *testing.T) {
 		want, not []string
 	}{
 		{"/admin/ui/members?q=alice", []string{f.member}, []string{f.pending}},
-		{"/admin/ui/members?provisioning=pending_authorization", []string{f.pending}, []string{f.member}},
-		{"/admin/ui/members?status=archived", nil, []string{f.member, f.pending}},
+		{"/admin/ui/members?state=created", []string{f.pending}, []string{f.member}},
+		{"/admin/ui/members?state=active", []string{f.member}, []string{f.pending}},
+		{"/admin/ui/members?state=archived", nil, []string{f.member, f.pending}},
 		{"/admin/ui/modules", []string{"ac-0000000000a1", "ac-0000000000ae"}, []string{"ac-0000000000dd"}},
 		{"/admin/ui/modules?all=1", []string{"ac-0000000000dd"}, nil}, // the old "Show revoked" link
 		{"/admin/ui/modules?state=discovered", []string{"ac-0000000000ae"}, []string{"ac-0000000000a1"}},
@@ -122,7 +123,7 @@ func TestUILists_Filters(t *testing.T) {
 func TestUILists_BadFilters(t *testing.T) {
 	f := newUIFixture(t)
 	for _, p := range []string{
-		"/admin/ui/members?status=bogus", "/admin/ui/members?provisioning=x",
+		"/admin/ui/members?state=bogus", "/admin/ui/members?state=pending_authorization",
 		"/admin/ui/modules?state=bogus", "/admin/ui/modules?type=x",
 		"/admin/ui/doors?state=x", "/admin/ui/users?enabled=maybe",
 		"/admin/ui/members?before=123", "/admin/ui/doors?q=" + strings.Repeat("x", 101),

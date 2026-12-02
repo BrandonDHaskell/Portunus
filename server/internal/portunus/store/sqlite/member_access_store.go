@@ -23,7 +23,6 @@ func NewMemberAccessStore(db *sql.DB, writer *dbpkg.Worker) *MemberAccessStore {
 
 func (s *MemberAccessStore) CreateMember(ctx context.Context,
 	uuid, createdByUUID string,
-	provisioningStatus store.ProvisioningStatus,
 	expiresAt *time.Time, inactivityLimitDays *int,
 ) error {
 	now := time.Now().UTC().UnixMilli()
@@ -35,12 +34,12 @@ func (s *MemberAccessStore) CreateMember(ctx context.Context,
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, `
 INSERT INTO member_access(
-  uuid, status, enabled,
+  uuid, enabled,
   expires_at_ms, inactivity_limit_days,
   created_at_ms, created_by_uuid,
-  provisioning_status)
-VALUES (?, 'active', 1, ?, ?, ?, ?, ?);
-`, uuid, expiresAtMs, inactivityLimitDays, now, createdByUUID, string(provisioningStatus))
+  lifecycle_state, state_changed_at_ms)
+VALUES (?, 1, ?, ?, ?, ?, 'created', ?);
+`, uuid, expiresAtMs, inactivityLimitDays, now, nullIfEmpty(createdByUUID), now)
 		if err != nil {
 			return fmt.Errorf("CreateMember: %w", err)
 		}
@@ -102,23 +101,13 @@ WHERE label IS NOT NULL AND uuid IN (SELECT value FROM json_each(?));`, string(l
 	return out, rows.Err()
 }
 
-func (s *MemberAccessStore) ListPendingAuthorizations(ctx context.Context) ([]store.MemberAccessRecord, error) {
+func (s *MemberAccessStore) ListCreated(ctx context.Context) ([]store.MemberAccessRecord, error) {
 	rows, err := s.db.QueryContext(ctx,
-		memberAccessSelectSQL+` WHERE provisioning_status = 'pending_authorization' AND status <> 'archived' ORDER BY created_at_ms ASC;`)
+		memberAccessSelectSQL+` WHERE lifecycle_state = 'created' ORDER BY created_at_ms ASC;`)
 	if err != nil {
-		return nil, fmt.Errorf("ListPendingAuthorizations: %w", err)
+		return nil, fmt.Errorf("ListCreated: %w", err)
 	}
 	return scanMemberAccessRows(rows)
-}
-
-func (s *MemberAccessStore) SetStatus(ctx context.Context, uuid string, status store.MemberStatus) error {
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE member_access SET status = ? WHERE uuid = ?;`, string(status), uuid)
-		if err != nil {
-			return fmt.Errorf("SetStatus: %w", err)
-		}
-		return requireOneRow(res, "SetStatus")
-	})
 }
 
 func (s *MemberAccessStore) SetEnabled(ctx context.Context, uuid string, enabled bool) error {
@@ -161,16 +150,38 @@ func (s *MemberAccessStore) AttachCredential(ctx context.Context, uuid string, c
 	})
 }
 
-func (s *MemberAccessStore) UpdateLastAccess(ctx context.Context, uuid string, t time.Time) error {
+func (s *MemberAccessStore) RecordGrantedAccess(ctx context.Context, uuid string, t time.Time) (bool, error) {
 	ms := t.UTC().UnixMilli()
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx,
-			`UPDATE member_access SET last_access_at_ms = ? WHERE uuid = ?;`, ms, uuid)
-		if err != nil {
-			return fmt.Errorf("UpdateLastAccess: %w", err)
+	activated := false
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var state string
+		err := tx.QueryRowContext(ctx, `SELECT lifecycle_state FROM member_access WHERE uuid = ?;`, uuid).Scan(&state)
+		if err == sql.ErrNoRows {
+			return store.ErrNotFound
 		}
-		return requireOneRow(res, "UpdateLastAccess")
+		if err != nil {
+			return fmt.Errorf("RecordGrantedAccess: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `UPDATE member_access SET last_access_at_ms = ? WHERE uuid = ?;`, ms, uuid); err != nil {
+			return fmt.Errorf("RecordGrantedAccess: %w", err)
+		}
+		if state != string(store.MemberStatePendingPermission) {
+			return nil
+		}
+		// The first successful scan since the member got its doors makes it
+		// active; activated_at_ms keeps the very first one.
+		if _, err := tx.ExecContext(ctx, `
+UPDATE member_access
+   SET lifecycle_state = 'active', state_changed_at_ms = ?,
+       activated_at_ms = COALESCE(activated_at_ms, ?)
+ WHERE uuid = ? AND lifecycle_state = 'pending_permission_assignment';
+`, ms, ms, uuid); err != nil {
+			return fmt.Errorf("RecordGrantedAccess activate: %w", err)
+		}
+		activated = true
+		return nil
 	})
+	return activated && err == nil, err
 }
 
 func (s *MemberAccessStore) ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) ([]string, error) {
@@ -179,40 +190,53 @@ func (s *MemberAccessStore) ArchiveMember(ctx context.Context, uuid, archivedByU
 	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 UPDATE member_access
-   SET status = 'archived', archived_at_ms = ?, archived_by_uuid = ?,
+   SET lifecycle_state = 'archived', inactive_reason = NULL, state_changed_at_ms = ?,
+       archived_at_ms = ?, archived_by_uuid = ?,
        label = CASE WHEN ? THEN NULL ELSE label END
  WHERE uuid = ?;
-`, now, archivedByUUID, clearLabel, uuid)
+`, now, now, nullIfEmpty(archivedByUUID), clearLabel, uuid)
 		if err != nil {
 			return fmt.Errorf("ArchiveMember: %w", err)
 		}
 		if err := requireOneRow(res, "ArchiveMember"); err != nil {
 			return err
 		}
-		rows, err := tx.QueryContext(ctx, `
-UPDATE door_authorizations
-   SET revoked_at_ms = ?, revoked_by_uuid = ?
- WHERE member_uuid = ? AND revoked_at_ms IS NULL
-RETURNING door_id;
-`, now, nullIfEmpty(archivedByUUID), uuid)
-		if err != nil {
-			return fmt.Errorf("ArchiveMember revoke grants: %w", err)
-		}
-		defer rows.Close()
-		for rows.Next() {
-			var door string
-			if err := rows.Scan(&door); err != nil {
-				return fmt.Errorf("ArchiveMember revoke grants: %w", err)
-			}
-			revoked = append(revoked, door)
-		}
-		return rows.Err()
+		revoked, err = revokeArchivedGrants(ctx, tx, uuid, archivedByUUID, now)
+		return err
 	})
 	if err != nil {
 		return nil, err
 	}
-	slices.Sort(revoked)
 	return revoked, nil
+}
+
+// revokeArchivedGrants revokes a member's active grants because it was
+// archived, recording that reason so a restore can give exactly these doors
+// back. It returns their door IDs, sorted.
+func revokeArchivedGrants(ctx context.Context, tx *sql.Tx, uuid, actorUUID string, nowMs int64) ([]string, error) {
+	rows, err := tx.QueryContext(ctx, `
+UPDATE door_authorizations
+   SET revoked_at_ms = ?, revoked_by_uuid = ?, revoked_reason = 'member_archived'
+ WHERE member_uuid = ? AND revoked_at_ms IS NULL
+RETURNING door_id;
+`, nowMs, nullIfEmpty(actorUUID), uuid)
+	if err != nil {
+		return nil, fmt.Errorf("revoke archived member's grants: %w", err)
+	}
+	defer rows.Close()
+	var doors []string
+	for rows.Next() {
+		var door string
+		if err := rows.Scan(&door); err != nil {
+			return nil, fmt.Errorf("revoke archived member's grants: %w", err)
+		}
+		doors = append(doors, door)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("revoke archived member's grants: %w", err)
+	}
+	slices.Sort(doors)
+	return doors, nil
 }
 
 func (s *MemberAccessStore) SetMemberLabel(ctx context.Context, uuid, label string) error {
@@ -229,38 +253,86 @@ func (s *MemberAccessStore) SetMemberLabel(ctx context.Context, uuid, label stri
 	})
 }
 
-func (s *MemberAccessStore) ExpireByHardDeadline(ctx context.Context, cutoff time.Time) ([]string, error) {
-	return s.expire(ctx, "ExpireByHardDeadline", `
+func (s *MemberAccessStore) InactivateByHardDeadline(ctx context.Context, cutoff time.Time) ([]string, error) {
+	ms := cutoff.UTC().UnixMilli()
+	return s.expire(ctx, "InactivateByHardDeadline", `
 UPDATE member_access
-   SET status = 'expired'
- WHERE status = 'active'
+   SET lifecycle_state = 'inactive', inactive_reason = 'hard_expiry', state_changed_at_ms = ?
+ WHERE lifecycle_state IN ('active', 'pending_permission_assignment')
    AND expires_at_ms IS NOT NULL
    AND expires_at_ms <= ?
 RETURNING uuid;
-`, cutoff.UTC().UnixMilli())
+`, ms, ms)
 }
 
-func (s *MemberAccessStore) ExpireByInactivity(ctx context.Context, now time.Time) ([]string, error) {
-	// Falls back through activated_at_ms then created_at_ms so pending
-	// dwell time does not consume the inactivity window.
-	return s.expire(ctx, "ExpireByInactivity", `
+func (s *MemberAccessStore) InactivateByInactivity(ctx context.Context, now time.Time) ([]string, error) {
+	// The clock runs from the later of the last scan and entering the
+	// current state, so a member who just got doors, or was just reactivated,
+	// gets the whole window.
+	ms := now.UTC().UnixMilli()
+	return s.expire(ctx, "InactivateByInactivity", `
 UPDATE member_access
-   SET status = 'expired'
- WHERE status = 'active'
+   SET lifecycle_state = 'inactive', inactive_reason = 'inactivity', state_changed_at_ms = ?
+ WHERE lifecycle_state IN ('active', 'pending_permission_assignment')
    AND inactivity_limit_days IS NOT NULL
-   AND (
-     COALESCE(last_access_at_ms, activated_at_ms, created_at_ms) + (inactivity_limit_days * 86400000)
-   ) <= ?
+   AND MAX(COALESCE(last_access_at_ms, 0), state_changed_at_ms)
+       + (inactivity_limit_days * 86400000) <= ?
 RETURNING uuid;
-`, now.UTC().UnixMilli())
+`, ms, ms)
+}
+
+func (s *MemberAccessStore) ArchiveInactive(ctx context.Context, now time.Time, afterDays int) ([]string, error) {
+	nowMs := now.UTC().UnixMilli()
+	var archived []string
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		archived = nil
+		rows, err := tx.QueryContext(ctx, `
+UPDATE member_access
+   SET lifecycle_state = 'archived', inactive_reason = NULL, state_changed_at_ms = ?,
+       archived_at_ms = ?, archived_by_uuid = NULL
+ WHERE lifecycle_state = 'inactive'
+   AND state_changed_at_ms + ? <= ?
+RETURNING uuid;
+`, nowMs, nowMs, int64(afterDays)*86400000, nowMs)
+		if err != nil {
+			return fmt.Errorf("ArchiveInactive: %w", err)
+		}
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("ArchiveInactive: %w", err)
+			}
+			archived = append(archived, id)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("ArchiveInactive: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("ArchiveInactive: %w", err)
+		}
+		for _, id := range archived {
+			if _, err := revokeArchivedGrants(ctx, tx, id, "", nowMs); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(archived)
+	return archived, nil
 }
 
 // expire runs one expiry UPDATE ... RETURNING uuid and returns the members
 // it expired, sorted, so each can be audited.
-func (s *MemberAccessStore) expire(ctx context.Context, op, query string, arg int64) ([]string, error) {
+func (s *MemberAccessStore) expire(ctx context.Context, op, query string, args ...any) ([]string, error) {
 	var expired []string
 	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		rows, err := tx.QueryContext(ctx, query, arg)
+		expired = nil
+		rows, err := tx.QueryContext(ctx, query, args...)
 		if err != nil {
 			return fmt.Errorf("%s: %w", op, err)
 		}
@@ -281,45 +353,6 @@ func (s *MemberAccessStore) expire(ctx context.Context, op, query string, arg in
 	return expired, nil
 }
 
-func (s *MemberAccessStore) ApprovePending(ctx context.Context, uuid, approvedByUUID string,
-	expiresAt *time.Time, inactivityLimitDays *int,
-) error {
-	var expiresAtMs *int64
-	if expiresAt != nil {
-		ms := expiresAt.UTC().UnixMilli()
-		expiresAtMs = &ms
-	}
-	activatedMs := time.Now().UTC().UnixMilli()
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		var provStatus, status string
-		err := tx.QueryRowContext(ctx,
-			`SELECT provisioning_status, status FROM member_access WHERE uuid = ?;`, uuid).Scan(&provStatus, &status)
-		if err == sql.ErrNoRows {
-			return store.ErrNotFound
-		}
-		if err != nil {
-			return fmt.Errorf("ApprovePending lookup: %w", err)
-		}
-		// Approval activates a live capture only. A row in any other lifecycle
-		// state (archived as stale or rejected, expired, suspended) must never
-		// be revived here.
-		if provStatus != string(store.ProvisioningStatusPendingAuthorization) || status != string(store.MemberStatusActive) {
-			return store.ErrMemberNotPending
-		}
-		_, err = tx.ExecContext(ctx, `
-UPDATE member_access
-SET status = 'active', provisioning_status = 'active',
-    activated_at_ms = ?, created_by_uuid = ?,
-    expires_at_ms = ?, inactivity_limit_days = ?
-WHERE uuid = ?;
-`, activatedMs, approvedByUUID, expiresAtMs, inactivityLimitDays, uuid)
-		if err != nil {
-			return fmt.Errorf("ApprovePending update: %w", err)
-		}
-		return nil
-	})
-}
-
 func (s *MemberAccessStore) UpdateMemberPolicy(ctx context.Context, uuid string, expiresAt *time.Time, inactivityLimitDays *int) error {
 	var expiresAtMs *int64
 	if expiresAt != nil {
@@ -337,20 +370,22 @@ func (s *MemberAccessStore) UpdateMemberPolicy(ctx context.Context, uuid string,
 	})
 }
 
-func (s *MemberAccessStore) ArchiveStalePending(ctx context.Context, now time.Time, ttlDays int) (int64, error) {
+func (s *MemberAccessStore) ArchiveStaleCreated(ctx context.Context, now time.Time, ttlDays int) (int64, error) {
 	nowMs := now.UTC().UnixMilli()
 	ttlMs := int64(ttlDays) * 86400000
 	var count int64
 	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		// A created member holds no active grant, so there is nothing to
+		// revoke.
 		res, err := tx.ExecContext(ctx, `
 UPDATE member_access
-   SET status = 'archived', archived_at_ms = ?, archived_by_uuid = NULL
- WHERE provisioning_status = 'pending_authorization'
-   AND status <> 'archived'
-   AND created_at_ms + ? < ?;
-`, nowMs, ttlMs, nowMs)
+   SET lifecycle_state = 'archived', state_changed_at_ms = ?,
+       archived_at_ms = ?, archived_by_uuid = NULL
+ WHERE lifecycle_state = 'created'
+   AND state_changed_at_ms + ? < ?;
+`, nowMs, nowMs, ttlMs, nowMs)
 		if err != nil {
-			return fmt.Errorf("ArchiveStalePending: %w", err)
+			return fmt.Errorf("ArchiveStaleCreated: %w", err)
 		}
 		count, _ = res.RowsAffected()
 		return nil
@@ -361,10 +396,11 @@ UPDATE member_access
 // ── query helpers ─────────────────────────────────────────────────────────────
 
 const memberAccessSelectSQL = `
-SELECT uuid, credential_hash, status, enabled,
+SELECT uuid, credential_hash, lifecycle_state, COALESCE(inactive_reason,''),
+       state_changed_at_ms, enabled,
        expires_at_ms, inactivity_limit_days, activated_at_ms, last_access_at_ms,
        created_at_ms, COALESCE(created_by_uuid,''),
-       COALESCE(promoted_from_uuid,''), provisioning_status,
+       COALESCE(promoted_from_uuid,''),
        archived_at_ms, COALESCE(archived_by_uuid,''), COALESCE(label,'')
 FROM member_access`
 
@@ -374,7 +410,8 @@ type rowScanner interface {
 
 func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 	var (
-		uuid, statusStr, provStatus string
+		uuid, state, inactiveReason string
+		stateChangedMs              int64
 		credHash                    []byte
 		enabled                     int
 		expiresMs, activatedMs      sql.NullInt64
@@ -386,9 +423,9 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		archivedBy, label           string
 	)
 	err := row.Scan(
-		&uuid, &credHash, &statusStr, &enabled,
+		&uuid, &credHash, &state, &inactiveReason, &stateChangedMs, &enabled,
 		&expiresMs, &inactivityDays, &activatedMs, &lastAccessMs,
-		&createdMs, &createdBy, &promotedFrom, &provStatus,
+		&createdMs, &createdBy, &promotedFrom,
 		&archivedMs, &archivedBy, &label,
 	)
 	if err != nil {
@@ -396,16 +433,17 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 	}
 
 	rec := &store.MemberAccessRecord{
-		UUID:               uuid,
-		CredentialHash:     credHash,
-		Status:             store.MemberStatus(statusStr),
-		Enabled:            enabled == 1,
-		CreatedAt:          time.UnixMilli(createdMs).UTC(),
-		CreatedByUUID:      createdBy,
-		PromotedFromUUID:   promotedFrom,
-		Label:              label,
-		ProvisioningStatus: store.ProvisioningStatus(provStatus),
-		ArchivedByUUID:     archivedBy,
+		UUID:             uuid,
+		CredentialHash:   credHash,
+		State:            store.MemberState(state),
+		InactiveReason:   store.InactiveReason(inactiveReason),
+		StateChangedAt:   time.UnixMilli(stateChangedMs).UTC(),
+		Enabled:          enabled == 1,
+		CreatedAt:        time.UnixMilli(createdMs).UTC(),
+		CreatedByUUID:    createdBy,
+		PromotedFromUUID: promotedFrom,
+		Label:            label,
+		ArchivedByUUID:   archivedBy,
 	}
 	if expiresMs.Valid {
 		t := time.UnixMilli(expiresMs.Int64).UTC()

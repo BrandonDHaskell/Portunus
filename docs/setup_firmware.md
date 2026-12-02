@@ -30,7 +30,7 @@ A single-scan credential capture unit, the PEU (provisioning/enrollment unit). N
 - MFRC522 RFID credential reading over SPI
 - an optional arm button that wakes the console and arms it for one capture
 - WiFi station connectivity
-- a `ProvisioningFSM` that captures one card per arming and sends its raw UID bytes to the server (`ProvisionCredential` over gRPC); the server hashes the UID with the same `HashCredentialID` the door lookup uses and creates a `pending_authorization` member, which an admin approves in the console
+- a `ProvisioningFSM` that captures one card per arming and sends its raw UID bytes to the server (`ProvisionCredential` over gRPC); the server hashes the UID with the same `HashCredentialID` the door lookup uses and creates a member waiting for a door, which an account grants in the console
 - HMAC-SHA256 request signing
 
 ---

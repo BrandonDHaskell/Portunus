@@ -163,13 +163,19 @@ def check_schema():
 def check_reasons():
     # Decide takes every reason from decision_reasons.go (the Go test
     # TestDecisionReasons_AreTheOnlyReasons enforces that), so its constants
-    # plus member_<status> for each non-active status are the full set.
+    # plus member_<state> for each member state that cannot open doors are the
+    # full set (MemberState.CanOpenDoors: pending_permission_assignment and
+    # active can).
     code = read("server/internal/portunus/service/decision_reasons.go")
     reasons = set(re.findall(r'^\s+Reason\w+\s*=\s*"([a-z_]+)"', code, re.M))
-    if "func MemberStatusReason" in code:
-        statuses = re.findall(r'MemberStatus\w+\s+MemberStatus = "([a-z]+)"',
-                              read("server/internal/portunus/store/member_access_store.go"))
-        reasons |= {f"member_{s}" for s in statuses if s != "active"}
+    if "func MemberStateReason" in code:
+        states = re.findall(r'MemberState\w+\s+MemberState = "([a-z_]+)"',
+                            read("server/internal/portunus/store/member_access_store.go"))
+        if len(states) != 5:
+            return [f"member_access_store.go: found {len(states)} member states, expected 5; "
+                    "update check_reasons for the new states"]
+        reasons |= {f"member_{s}" for s in states
+                    if s not in ("pending_permission_assignment", "active")}
     errors = []
     if len(reasons) < 10:
         errors.append(f"decision_reasons.go: found only {len(reasons)} reasons; "

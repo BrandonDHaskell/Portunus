@@ -19,9 +19,10 @@ var (
 	// The specific reason is recorded in the audit log; the error itself is
 	// intentionally uninformative so UI messages stay uninformative to the caller.
 	ErrGrantOutOfScope = errors.New("grant out of scope")
-	// ErrMemberNotApproved is returned when granting door access to a member
-	// whose provisioning is not active (for example still pending approval).
-	ErrMemberNotApproved = errors.New("member has not been approved")
+	// ErrMemberInactive and ErrMemberArchived are returned when granting a door
+	// to a member that must be reactivated or restored first.
+	ErrMemberInactive = errors.New("member is inactive; reactivate it before granting doors")
+	ErrMemberArchived = errors.New("member is archived; restore it before granting doors")
 )
 
 // GrantActor carries the acting admin's identity and permissions for scope
@@ -99,8 +100,8 @@ func (s *DoorAuthorizationService) GrantAuthorization(
 		return ErrDoorRetired
 	}
 
-	// A pending member has not been through approval, which is where expiry and
-	// inactivity policy are applied. Door access waits for approval.
+	// An inactive member is reactivated, and an archived one restored, before
+	// it gets doors: a grant never brings a member back on its own.
 	target, err := s.memberStore.GetMember(ctx, memberUUID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -108,18 +109,27 @@ func (s *DoorAuthorizationService) GrantAuthorization(
 		}
 		return fmt.Errorf("grant authorization: load member: %w", err)
 	}
-	if target.ProvisioningStatus != store.ProvisioningStatusActive {
+	switch target.State {
+	case store.MemberStateInactive, store.MemberStateArchived:
 		s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthGranted, "door_authorization",
 			doorID, "failure",
-			fmt.Sprintf(`{"reason":"member_not_approved","member_uuid":%q}`, memberUUID))
-		return ErrMemberNotApproved
+			fmt.Sprintf(`{"reason":"member_%s","member_uuid":%q}`, target.State, memberUUID))
+		if target.State == store.MemberStateArchived {
+			return ErrMemberArchived
+		}
+		return ErrMemberInactive
 	}
 
-	if err := s.authStore.GrantAuthorization(ctx, memberUUID, doorID, actor.AdminUUID, expiresAt); err != nil {
+	promoted, err := s.authStore.GrantAuthorization(ctx, memberUUID, doorID, actor.AdminUUID, expiresAt)
+	if err != nil {
 		if errors.Is(err, store.ErrAuthorizationAlreadyExists) {
 			return ErrAuthorizationAlreadyExists
 		}
 		return fmt.Errorf("grant authorization: %w", err)
+	}
+	if promoted {
+		recordMemberState(ctx, s.auditStore, actor.AdminUUID, memberUUID,
+			store.MemberStateCreated, store.MemberStatePendingPermission, stateWhyDoorGranted)
 	}
 
 	details := fmt.Sprintf(`{"member_uuid":%q,"door_id":%q}`, memberUUID, doorID)
@@ -158,7 +168,8 @@ func (s *DoorAuthorizationService) RevokeAuthorization(ctx context.Context, acto
 		}
 	}
 
-	if err := s.authStore.RevokeAuthorization(ctx, memberUUID, doorID, actor.AdminUUID); err != nil {
+	demoted, err := s.authStore.RevokeAuthorization(ctx, memberUUID, doorID, actor.AdminUUID)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrAuthorizationNotFound
 		}
@@ -167,6 +178,10 @@ func (s *DoorAuthorizationService) RevokeAuthorization(ctx context.Context, acto
 	s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthRevoked, "door_authorization",
 		doorID, "success",
 		fmt.Sprintf(`{"member_uuid":%q,"door_id":%q}`, memberUUID, doorID))
+	if demoted {
+		recordMemberState(ctx, s.auditStore, actor.AdminUUID, memberUUID,
+			store.MemberStatePendingPermission, store.MemberStateCreated, stateWhyLastDoorRevoked)
+	}
 	return nil
 }
 
@@ -218,7 +233,7 @@ func (s *DoorAuthorizationService) checkHeldScope(
 		}
 		return 0, fmt.Errorf("scope check: load actor member: %w", err)
 	}
-	if linked.Status != store.MemberStatusActive || !linked.Enabled {
+	if !linked.State.CanOpenDoors() || !linked.Enabled {
 		s.recordAudit(ctx, actor.AdminUUID, auditAction, "door_authorization",
 			doorID, "failure",
 			fmt.Sprintf(`{"reason":"actor_member_inactive","actor_member_uuid":%q,"door_id":%q}`,

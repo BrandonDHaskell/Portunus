@@ -29,7 +29,7 @@ func TestFromEnv_Defaults(t *testing.T) {
 	}
 	want := Config{
 		HTTPAddr: ":8080", Env: EnvLocal, DBPath: "./data/portunus.db",
-		HeartbeatRetentionDays: 30, PruneIntervalHours: 6, ExpiryWorkerIntervalMinutes: 60, PendingTTLDays: 7,
+		HeartbeatRetentionDays: 30, PruneIntervalHours: 6, ExpiryWorkerIntervalMinutes: 60, PendingTTLDays: 7, MemberArchiveAfterDays: 7,
 		ModuleStaleAfterSeconds: 120,
 	}
 	if !reflect.DeepEqual(cfg, want) {

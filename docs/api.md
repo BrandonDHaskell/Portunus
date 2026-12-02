@@ -134,14 +134,13 @@ Credential tap event: the module sends the credential UID and receives a grant/d
    - Find the door the module opens. A PEU → deny with `module_not_access_point`; an access control unit with no door → `module_unassigned`; a retired door → `door_retired`.
    - Hash the raw UID bytes (`HashCredentialID`), look up the member in `member_access`.
    - If not found → deny with `credential_not_found`.
-   - If member status is not `active` → deny with `member_<status>` (`member_suspended`, `member_expired`, `member_archived`).
+   - If the member is `created` (no door yet), `inactive` or `archived` → deny with `member_created`, `member_inactive` or `member_archived`. Only `pending_permission_assignment` and `active` members go on (see [Member lifecycle states](database.md#member-lifecycle-states)).
    - If member `enabled=false` → deny with `member_disabled`.
-   - If the member is still awaiting approval → deny with `member_pending` (`member_not_provisioned` for any other non-active provisioning state).
    - Look up the authorization for this member and the module's door.
    - If none found → deny with `credential_not_authorized`.
    - If authorization is revoked → deny with `authorization_revoked`.
    - If authorization is expired → deny with `authorization_expired`.
-   - Otherwise → grant with `credential_allowed`.
+   - Otherwise → grant with `credential_allowed`. A `pending_permission_assignment` member's first grant makes it `active`; that write follows the decision and never changes it.
 
 A store failure during the lookup returns an error (HTTP 500 / gRPC `Internal`), never a grant.
 
@@ -151,7 +150,7 @@ Used by PROVISIONING_CONSOLE firmware variant to enroll a new credential on the 
 
 The firmware sends `module_id` and **`credential_uid`** (proto field 5): the raw UID bytes of the new member's card. The module must be a commissioned PEU (`module_type` `provisioning_enrollment_unit`).
 
-The server hashes the UID with `HashCredentialID` (the same keyed HMAC-SHA256 the door lookup uses) and creates a `member_access` row with `provisioning_status = 'pending_authorization'`. An admin approves it with [`POST /admin/v1/members/{member_uuid}/approve`](#post-adminv1membersmember_uuidapprove) or in the console.
+The server hashes the UID with `HashCredentialID` (the same keyed HMAC-SHA256 the door lookup uses) and creates a member in the `created` state. It opens nothing until an account grants it a door ([`POST /admin/v1/doors/{door_id}/authorizations`](#post-adminv1doorsdoor_idauthorizations) or the console), which moves it to `pending_permission_assignment`; its first successful scan makes it `active`. A capture never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS`.
 
 Fields 1, 3, 4, 6 and 7 (`operator_uuid`, `credential_hash`, `role_id`, `operator_credential_uid`, `provision_mode`) are reserved; they belonged to the retired two-scan flow.
 
@@ -440,9 +439,9 @@ List all members.
       "uuid": "550e8400-e29b-41d4-a716-446655440000",
       "label": "Ada Lovelace",
       "credential_hash": "a1b2c3d4e5f6ab78…",
-      "status": "active",
+      "state": "active",
+      "state_changed_at": "2026-03-02T09:00:00Z",
       "enabled": true,
-      "provisioning_status": "active",
       "expires_at": "2027-01-01T00:00:00Z",
       "inactivity_limit_days": 90,
       "activated_at": "2026-03-02T09:00:00Z",
@@ -454,11 +453,11 @@ List all members.
 }
 ```
 
-`credential_hash` is an 8-byte (16 hex character) prefix followed by `…`: enough to cross-reference without exposing the full hash. Archived members also carry `archived_at` and `archived_by_uuid`.
+`credential_hash` is an 8-byte (16 hex character) prefix followed by `…`: enough to cross-reference without exposing the full hash. `state` is one of `created`, `pending_permission_assignment`, `active`, `inactive` and `archived` (see [Member lifecycle states](database.md#member-lifecycle-states)); an inactive member also carries `inactive_reason` (`hard_expiry` or `inactivity`), and an archived one `archived_at` and `archived_by_uuid`. `activated_at` is the member's first successful scan.
 
 #### GET /admin/v1/members/pending
 
-List members provisioned via a PROVISIONING_CONSOLE that are awaiting authorization assignment. Ordered oldest-first (FIFO).
+List the members waiting for a door (state `created`), whether captured at a PEU or created over the API. Oldest first.
 
 **Response (200):** Same shape as `GET /admin/v1/members`.
 
@@ -479,7 +478,7 @@ Get a single member record.
 
 #### POST /admin/v1/members
 
-Create a new member. The member starts with `provisioning_status: pending_authorization` and opens no door until it is approved (see [approve](#post-adminv1membersmember_uuidapprove)). Both request fields are optional; send `{}` for none.
+Create a new member. It starts in the `created` state and opens no door until it is granted one ([`POST /admin/v1/doors/{door_id}/authorizations`](#post-adminv1doorsdoor_idauthorizations)). Both request fields are optional; send `{}` for none.
 
 **Request:**
 
@@ -499,9 +498,9 @@ Create a new member. The member starts with `provisioning_status: pending_author
   "ok": true,
   "member": {
     "uuid": "550e8400-e29b-41d4-a716-446655440000",
-    "status": "active",
+    "state": "created",
+    "state_changed_at": "2026-04-22T10:00:00Z",
     "enabled": true,
-    "provisioning_status": "pending_authorization",
     "created_at": "2026-04-22T10:00:00Z"
   }
 }
@@ -529,27 +528,13 @@ Attach a credential to a member by supplying the raw RFID UID. The server hashes
 
 **Response (404):** Member not found.
 
-**Response (409):** The credential is already assigned to another member (active, pending, or inactive — the specific conflict is described in the error code).
+**Response (409):** The credential is already assigned to another member: `duplicate_credential_pending` (a member that has not scanned yet), `duplicate_credential_active` or `duplicate_credential_inactive` (inactive or archived).
 
 #### POST /admin/v1/members/{member_uuid}/approve
 
-Approve a pending member (created by the admin API or captured by a PEU). Approval applies the expiry and inactivity policy and sets `activated_at`; only then can the member be granted door access and open doors.
+Retired: members are no longer approved. Granting a member its first door moves it to `pending_permission_assignment`, and its first successful scan makes it `active`. Expiry and inactivity limits are set when the member is created, or later on the member's Edit page in the console.
 
-**Request:**
-
-```json
-{ "inactivity_limit_days": 90, "expires_at": "2027-01-01T00:00:00Z" }
-```
-
-`inactivity_limit_days` is required; `expires_at` (RFC 3339) is optional.
-
-**Response (200):**
-
-```json
-{ "ok": true, "member_uuid": "550e8400-..." }
-```
-
-**Response (400):** `missing_inactivity_limit` or `invalid_expires_at`. **Response (404):** member not found. **Response (409):** `not_pending`, the member is not awaiting approval.
+**Response (410):** `approval_retired`, pointing to the door grant route.
 
 #### POST /admin/v1/members/{member_uuid}/disable
 
@@ -616,7 +601,7 @@ Grant a member access to a door.
 }
 ```
 
-`expires_at` is optional. Unknown fields are rejected: time-of-day restrictions are not supported, so a request carrying `time_restriction` fails with `bad_json` instead of granting at all hours. `granted_by_uuid` is filled automatically from the session. The member must be approved first. An admin holding only `door_auth.grant_held` (the `operator` role) can grant only doors its own linked member currently holds (see [Security: grant-scoping model](security.md#grant-scoping-model)).
+`expires_at` is optional. Unknown fields are rejected: time-of-day restrictions are not supported, so a request carrying `time_restriction` fails with `bad_json` instead of granting at all hours. `granted_by_uuid` is filled automatically from the session. A member's first door moves it from `created` to `pending_permission_assignment` in the same write. An `inactive` or `archived` member cannot be given a door. An admin holding only `door_auth.grant_held` (the `operator` role) can grant only doors its own linked member currently holds (see [Security: grant-scoping model](security.md#grant-scoping-model)).
 
 **Response (201):**
 
@@ -624,11 +609,11 @@ Grant a member access to a door.
 { "ok": true, "member_uuid": "550e8400-...", "door_id": "door_main" }
 ```
 
-**Response (400):** `bad_json`, `missing_member_uuid` or `invalid_expires_at`. **Response (403):** `grant_out_of_scope`. **Response (404):** `not_found` (member) or `door_not_found`. **Response (409):** `authorization_exists` (an active authorization already exists), `member_not_approved` or `door_retired`.
+**Response (400):** `bad_json`, `missing_member_uuid` or `invalid_expires_at`. **Response (403):** `grant_out_of_scope`. **Response (404):** `not_found` (member) or `door_not_found`. **Response (409):** `authorization_exists` (an active authorization already exists), `member_inactive`, `member_archived` or `door_retired`.
 
 #### DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}
 
-Revoke a member's access to a door. Despite the method, nothing is deleted: the grant row is kept, with `revoked_at_ms` and `revoked_by_uuid` (from the session) set, and stays in the door's and member's history. The route keeps the `DELETE` method for API compatibility. See [Records are kept](database.md#records-are-kept).
+Revoke a member's access to a door. Despite the method, nothing is deleted: the grant row is kept, with `revoked_at_ms`, `revoked_by_uuid` (from the session) and `revoked_reason = 'account'` set, and stays in the door's and member's history. If it was the last door of a member that has not scanned yet, the member goes back to `created`. The route keeps the `DELETE` method for API compatibility. See [Records are kept](database.md#records-are-kept).
 
 **Response (200):**
 
@@ -788,7 +773,8 @@ An account may be linked to a member identity via `member_uuid` in `admin_users`
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat record retention |
 | `PORTUNUS_PRUNE_INTERVAL_HOURS` | `6` | Pruner run interval |
 | `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the member expiry worker runs |
-| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days before an unapproved capture is archived (`0` disables) |
+| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a member may wait for a door (state `created`) before it is archived (`0` disables) |
+| `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` | `7` | Days a member stays `inactive` before it is archived and its grants revoked (`0` disables) |
 | `PORTUNUS_MODULE_STALE_AFTER_SECONDS` | `120` | Seconds after a module's last contact before the admin dashboard shows it as stale. Firmware sends a heartbeat every 10 s by default. Must be at least `1` |
 | `PORTUNUS_GRPC_ADDR` | (empty — disabled) | gRPC listen address (e.g. `:50051`) |
 
@@ -819,13 +805,11 @@ curl -s -c cookies.txt -X POST http://localhost:8080/admin/v1/login \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "<new>"}' | jq .
 
-# Enroll a card: create a member, attach the UID, approve, grant door_main
+# Enroll a card: create a member, attach the UID, grant door_main
 UUID=$(curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members \
   -H "Content-Type: application/json" -d '{}' | jq -r .member.uuid)
 curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members/$UUID/credential \
   -H "Content-Type: application/json" -d '{"credential_id": "04:A3:2B:1C"}' | jq .
-curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members/$UUID/approve \
-  -H "Content-Type: application/json" -d '{"inactivity_limit_days": 90}' | jq .
 curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/doors/door_main/authorizations \
   -H "Content-Type: application/json" -d "{\"member_uuid\": \"$UUID\"}" | jq .
 

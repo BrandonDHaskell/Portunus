@@ -106,6 +106,7 @@ func main() {
 	}
 	accessSvc.SetCredentialHashSecret(credentialHashSecret)
 	accessSvc.SetLogger(logger)
+	accessSvc.SetAuditStore(auditStore)
 
 	// Member access + module authorization services.
 	memberAccessSvc := service.NewMemberAccessService(memberAccessStore, auditStore)
@@ -120,8 +121,9 @@ func main() {
 
 	// Expiry worker: transitions member records to 'expired' on a scheduled interval.
 	expiryWorker := service.NewExpiryWorker(memberAccessStore, auditStore, service.ExpiryWorkerConfig{
-		IntervalMinutes: cfg.ExpiryWorkerIntervalMinutes,
-		PendingTTLDays:  cfg.PendingTTLDays,
+		IntervalMinutes:  cfg.ExpiryWorkerIntervalMinutes,
+		PendingTTLDays:   cfg.PendingTTLDays,
+		ArchiveAfterDays: cfg.MemberArchiveAfterDays,
 	}, logger)
 	expiryWorker.Start(ctx)
 	defer expiryWorker.Stop()

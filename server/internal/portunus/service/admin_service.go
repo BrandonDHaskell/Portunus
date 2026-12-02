@@ -476,31 +476,37 @@ func (s *AdminService) GetDoor(ctx context.Context, doorID string) (*types.DoorI
 // is bound to it; every active grant on the door is revoked in the same
 // transaction and kept as history. The door ID is never reused.
 func (s *AdminService) RetireDoor(ctx context.Context, doorID, actorUUID string) (int, error) {
-	n, err := s.retireDoor(ctx, doorID, actorUUID)
+	n, demoted, err := s.retireDoor(ctx, doorID, actorUUID)
 	var details map[string]any
 	if err == nil {
 		details = map[string]any{"revoked_grants": n}
 	}
 	s.audit(ctx, actorUUID, ActionDoorRetire, "door", doorID, err, details)
+	// A member waiting for its first scan that lost its only door goes back
+	// to waiting for one.
+	for _, m := range demoted {
+		recordMemberState(ctx, s.auditStore, actorUUID, m,
+			store.MemberStatePendingPermission, store.MemberStateCreated, stateWhyDoorRetired)
+	}
 	return n, err
 }
 
-func (s *AdminService) retireDoor(ctx context.Context, doorID, actorUUID string) (int, error) {
+func (s *AdminService) retireDoor(ctx context.Context, doorID, actorUUID string) (int, []string, error) {
 	doorID = strings.TrimSpace(doorID)
 	if doorID == "" {
-		return 0, ErrDoorIDRequired
+		return 0, nil, ErrDoorIDRequired
 	}
-	n, err := s.moduleStore.RetireDoor(ctx, doorID, actorUUID)
+	n, demoted, err := s.moduleStore.RetireDoor(ctx, doorID, actorUUID)
 	if err != nil {
 		switch {
 		case errors.Is(err, store.ErrNotFound):
-			return 0, ErrDoorNotFound
+			return 0, nil, ErrDoorNotFound
 		case errors.Is(err, store.ErrDoorRetired), errors.Is(err, store.ErrDoorHasActiveModules):
-			return 0, err
+			return 0, nil, err
 		}
-		return 0, fmt.Errorf("retire door: %w", err)
+		return 0, nil, fmt.Errorf("retire door: %w", err)
 	}
-	return n, nil
+	return n, demoted, nil
 }
 
 // ── helpers ─────────────────────────────────────────────────────────────────

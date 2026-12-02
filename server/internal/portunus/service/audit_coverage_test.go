@@ -68,8 +68,6 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 	}
 	other, _ := svc.ProvisionMember(ctx, "adm", nil, nil)
 	_ = svc.AttachCredential(ctx, other.UUID, hash, "adm") // duplicate: refused
-	_ = svc.ApprovePending(ctx, m, "adm", nil, intPtr(30))
-	_ = svc.ApprovePending(ctx, m, "adm", nil, intPtr(30)) // not pending any more
 	exp := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	_ = svc.UpdateMemberPolicy(ctx, m, &exp, intPtr(60), "adm")
 	_ = svc.Disable(ctx, m, "adm")
@@ -86,27 +84,21 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 	if d := wantAudit(t, got, 3, "member.credential_attach", other.UUID, "adm", "failure"); d["reason"] != "duplicate_credential_pending" {
 		t.Errorf("duplicate attach reason = %v", d["reason"])
 	}
-	if d := wantAudit(t, got, 4, "member.approve", m, "adm", "success"); d["inactivity_limit_days"] != float64(30) {
-		t.Errorf("approve details = %v", d)
-	}
-	if d := wantAudit(t, got, 5, "member.approve", m, "adm", "failure"); d["reason"] != "not_pending" {
-		t.Errorf("second approve reason = %v", d["reason"])
-	}
-	if d := wantAudit(t, got, 6, "member.policy_update", m, "adm", "success"); d["expires_at"] != "2030-01-01T00:00:00Z" {
+	if d := wantAudit(t, got, 4, "member.policy_update", m, "adm", "success"); d["expires_at"] != "2030-01-01T00:00:00Z" {
 		t.Errorf("policy details = %v", d)
 	}
-	wantAudit(t, got, 7, "member.disable", m, "adm", "success")
-	wantAudit(t, got, 8, "member.enable", m, "adm", "success")
-	if d := wantAudit(t, got, 9, "member.label", m, "adm", "success"); d["label_set"] != true {
+	wantAudit(t, got, 5, "member.disable", m, "adm", "success")
+	wantAudit(t, got, 6, "member.enable", m, "adm", "success")
+	if d := wantAudit(t, got, 7, "member.label", m, "adm", "success"); d["label_set"] != true {
 		t.Errorf("label details = %v", d)
 	}
-	if d := wantAudit(t, got, 10, "member.label", m, "adm", "failure"); d["reason"] != "invalid_label" {
+	if d := wantAudit(t, got, 8, "member.label", m, "adm", "failure"); d["reason"] != "invalid_label" {
 		t.Errorf("invalid label reason = %v", d["reason"])
 	}
-	if d := wantAudit(t, got, 11, "member.archive", m, "adm", "success"); d["label_cleared"] != true {
+	if d := wantAudit(t, got, 9, "member.archive", m, "adm", "success"); d["label_cleared"] != true {
 		t.Errorf("archive details = %v", d)
 	}
-	if d := wantAudit(t, got, 12, "member.disable", "no-such-member", "adm", "failure"); d["reason"] != "member_not_found" {
+	if d := wantAudit(t, got, 10, "member.disable", "no-such-member", "adm", "failure"); d["reason"] != "member_not_found" {
 		t.Errorf("unknown member reason = %v", d["reason"])
 	}
 
@@ -211,8 +203,14 @@ func TestAudit_AutomaticExpiry(t *testing.T) {
 	audit := sqlitestore.NewAuditStore(conn, w)
 	ctx := context.Background()
 	past := time.Now().Add(-time.Hour)
+	// Only a member that can open doors expires: give each one.
+	seedDoor(t, conn, "front")
+	doors := sqlitestore.NewDoorAuthorizationStore(conn, w)
 	for _, id := range []string{"m-exp", "m-exp2"} {
-		if err := ma.CreateMember(ctx, id, "", store.ProvisioningStatusActive, &past, nil); err != nil {
+		if err := ma.CreateMember(ctx, id, "", &past, nil); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := doors.GrantAuthorization(ctx, id, "front", "", nil); err != nil {
 			t.Fatal(err)
 		}
 	}

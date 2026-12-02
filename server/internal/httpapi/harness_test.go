@@ -20,7 +20,6 @@ import (
 	"github.com/BrandonDHaskell/Portunus/server/internal/db"
 	"github.com/BrandonDHaskell/Portunus/server/internal/httpapi"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
-	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 	"github.com/BrandonDHaskell/Portunus/server/internal/replay"
@@ -233,11 +232,11 @@ func (h *harness) discover(moduleID string) {
 	}
 }
 
-// seedActiveMember creates an active, enabled member with no credential and
-// returns its UUID.
+// seedActiveMember creates an enabled member with no credential, in the
+// created state (grant it a door to let it in), and returns its UUID.
 func (h *harness) seedActiveMember(memberUUID string) string {
 	h.t.Helper()
-	if err := h.Members.CreateMember(context.Background(), memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := h.Members.CreateMember(context.Background(), memberUUID, "", nil, nil); err != nil {
 		h.t.Fatalf("CreateMember: %v", err)
 	}
 	return memberUUID
@@ -245,7 +244,7 @@ func (h *harness) seedActiveMember(memberUUID string) string {
 
 func (h *harness) grant(memberUUID, doorID string) {
 	h.t.Helper()
-	if err := h.DoorAuths.GrantAuthorization(context.Background(), memberUUID, doorID, "", nil); err != nil {
+	if _, err := h.DoorAuths.GrantAuthorization(context.Background(), memberUUID, doorID, "", nil); err != nil {
 		h.t.Fatalf("GrantAuthorization: %v", err)
 	}
 }

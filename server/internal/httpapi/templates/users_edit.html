@@ -95,15 +95,7 @@
     <div class="mt-xs">
       {{if .Member.Label}}{{.Member.Label}} {{end}}<span class="font-mono">{{.Member.UUID}}</span>
       &nbsp;
-      {{if eq .Member.Status "active"}}
-        <span class="badge badge-green">active</span>
-      {{else if eq .Member.Status "expired"}}
-        <span class="badge badge-red">expired</span>
-      {{else if eq .Member.Status "suspended"}}
-        <span class="badge badge-yellow">suspended</span>
-      {{else}}
-        <span class="badge badge-red">{{.Member.Status}}</span>
-      {{end}}
+      {{template "member_state_badge" .Member}}
       {{if .Member.CredentialHash}}<span class="badge badge-blue">credential enrolled</span>{{else}}<span class="badge badge-yellow">no credential</span>{{end}}
     </div>
   </div>

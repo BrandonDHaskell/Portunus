@@ -10,13 +10,13 @@ import (
 	"testing"
 	"time"
 
-	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 )
 
 // uiFixture seeds one of everything the UI pages display: a door with a
 // module, an active member with a credential and an authorization (so detail
-// pages render their history and grant tables), a pending capture, a custom
+// pages render their history and grant tables), a member waiting for a door
+// (f.pending, in the created state), a custom
 // role and a second console account. For the dashboard and log pages it also
 // seeds module health, a stale module, a never-seen module and denials with
 // different reasons (see TestUIFixture_SeedsOperationalData).
@@ -73,7 +73,7 @@ func newUIFixture(t *testing.T) uiFixture {
 		}
 	}
 
-	if err := h.Members.CreateMember(ctx, f.pending, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
+	if err := h.Members.CreateMember(ctx, f.pending, "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.Roles.CreateRole(ctx, "crew", "Crew", "test role"); err != nil {
@@ -312,11 +312,21 @@ func TestUI_DetailPagesOfferRevokeAndGrant(t *testing.T) {
 	if !strings.Contains(door, `action="/admin/ui/doors/front/authorizations/`+f.member+`/revoke"`) {
 		t.Error("door page has no Revoke form for its active grant")
 	}
-	if !strings.Contains(door, `<option value="`+f.member+`">`) {
-		t.Error("door page grant form does not list the approved member")
+	// Members that can be given a door are offered; an archived one is not.
+	for _, m := range []string{f.member, f.pending} {
+		if !strings.Contains(door, `<option value="`+m+`">`) {
+			t.Errorf("door page grant form does not list member %s", m)
+		}
 	}
-	if strings.Contains(door, `<option value="`+f.pending+`">`) {
-		t.Error("door page grant form lists a pending (unapproved) member")
+	const gone = "eeeeeeee-0000-4000-8000-0000000000f9"
+	if err := f.Members.CreateMember(context.Background(), gone, "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Members.ArchiveMember(context.Background(), gone, "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, door := f.getPage("/admin/ui/doors/front", f.Admin); strings.Contains(door, `<option value="`+gone+`">`) {
+		t.Error("door page grant form lists an archived member")
 	}
 	if !strings.Contains(door, `href="/admin/ui/modules/ac-0000000000a1"`) {
 		t.Error("door page does not list its module")
@@ -347,7 +357,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	f := newUIFixture(t)
 	ctx := context.Background()
 
-	if err := f.DoorAuths.RevokeAuthorization(ctx, f.member, "front", ""); err != nil {
+	if _, err := f.DoorAuths.RevokeAuthorization(ctx, f.member, "front", ""); err != nil {
 		t.Fatal(err)
 	}
 	link := f.member

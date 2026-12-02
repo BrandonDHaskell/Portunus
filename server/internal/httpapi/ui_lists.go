@@ -81,19 +81,20 @@ func (s *Server) handleUIMembersList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	d.List = &UIList{Filter: q}
 	cur, limit, search, err := listParams(q)
-	var status, prov string
+	var state string
 	if err == nil {
-		status, err = oneOf(q, "status", "active", "suspended", "expired", "archived")
-	}
-	if err == nil {
-		prov, err = oneOf(q, "provisioning", "pending_authorization", "active", "incomplete")
+		states := make([]string, 0, 5)
+		for _, st := range store.MemberStates() {
+			states = append(states, string(st))
+		}
+		state, err = oneOf(q, "state", states...)
 	}
 	if err != nil {
 		listError(w, "members_list", d, err)
 		return
 	}
 	recs, next, err := s.memberAccessService.ListMembersPage(r.Context(), store.MemberListFilter{
-		Search: search, Status: store.MemberStatus(status), Provisioning: store.ProvisioningStatus(prov),
+		Search: search, State: store.MemberState(state),
 		Before: cur, Limit: limit,
 	})
 	if err != nil {

@@ -58,7 +58,7 @@ Portunus does not delete records. What looks like removal in the console keeps t
 |---|---|---|
 | Modules | Revoked: the module is never trusted again and its ID can never be commissioned again | No, permanent |
 | Doors | Retired: the door's active grants are revoked in the same transaction | No, permanent |
-| Members | Archived: `status = 'archived'`, with who and when, and the member's active door grants revoked. Stale pending enrollments are archived automatically | Not yet: no restore path exists for members today |
+| Members | Archived: `lifecycle_state = 'archived'`, with who and when, and the member's active door grants revoked (marked `member_archived`). The expiry worker also archives members inactive past `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` and members never given a door | Not yet: restore is planned (member lifecycle plan, Phase 2) |
 | Roles | Archived: the role keeps its name and permissions and cannot be given to an account | Yes, restored from the console |
 | Door grants (`door_authorizations`) | Revoked: `revoked_at_ms` and `revoked_by_uuid` are set and the row is kept | No; grant the door again, which adds a new row |
 | Accounts (`admin_users`) | Disabled or expired; never deleted | Yes, re-enabled |
@@ -243,31 +243,59 @@ Saving a role's permissions replaces its rows: `SetRolePermissions` deletes the 
 
 ### `member_access`
 
-Identity table for members. Members are roleless — what a member can open is expressed exclusively through `door_authorizations` grants. Added in migration `0006`; `role_id` removed and `activated_at_ms` added in migration `0023`.
+Identity table for members. Members are roleless: what a member can open is expressed exclusively through `door_authorizations` grants. Added in migration `0006`; `role_id` removed and `activated_at_ms` added in migration `0023`; the lifecycle state columns added in migration `0038`.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `uuid` | TEXT | PRIMARY KEY | Stable member identifier |
 | `credential_hash` | BLOB | nullable UNIQUE, CHECK null or length=32 | HMAC-SHA256 of the enrolled credential; null until physical enrollment |
-| `status` | TEXT | NOT NULL default `active`, CHECK in `active`, `suspended`, `expired`, `archived` | Lifecycle status |
-| `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Manual enable/disable flag independent of status |
-| `expires_at_ms` | INTEGER | nullable | Hard expiry timestamp set by approving admin; null means no expiry |
-| `inactivity_limit_days` | INTEGER | nullable, CHECK > 0 | Inactivity window chosen by approving admin; null means no inactivity check |
-| `activated_at_ms` | INTEGER | nullable | Set by admin approval; inactivity clock starts here |
+| `lifecycle_state` | TEXT | NOT NULL default `created`, CHECK in `created`, `pending_permission_assignment`, `active`, `inactive`, `archived` | The member's state (see [Member lifecycle states](#member-lifecycle-states)). Added in migration `0038` |
+| `inactive_reason` | TEXT | nullable, CHECK null or in `hard_expiry`, `inactivity` | Why the member became inactive; set only while `inactive`. Added in migration `0038` |
+| `state_changed_at_ms` | INTEGER | NOT NULL default `0` | When the member entered its current state: the inactivity clock and the archive and stale sweeps count from it. Added in migration `0038` |
+| `sponsored_by_uuid` | TEXT | nullable | The member who sponsored this one at a PEU. Not written yet (sponsoring is a later phase). Added in migration `0038` |
+| `enrolled_at_module_id` | TEXT | nullable | The PEU where the member was sponsored. Not written yet. Added in migration `0038` |
+| `status` | TEXT | NOT NULL default `active`, CHECK in `active`, `suspended`, `expired`, `archived` | **Retired by migration `0038`**: keeps the value it held then, and a trigger refuses any write. Read `lifecycle_state` |
+| `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Manual hold, independent of the state: a disabled member is denied everywhere |
+| `expires_at_ms` | INTEGER | nullable | Hard expiry, set by an account; null means no expiry |
+| `inactivity_limit_days` | INTEGER | nullable, CHECK > 0 | Inactivity window, set by an account; null means no inactivity check (there is no default) |
+| `activated_at_ms` | INTEGER | nullable | The member's first successful scan (before migration `0038`: its approval) |
 | `last_access_at_ms` | INTEGER | nullable | Updated on every granted access event |
 | `created_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `created_by_uuid` | TEXT | nullable | Admin UUID who created the member |
 | `promoted_from_uuid` | TEXT | nullable | Reserved; was used for guest-to-member promotion path |
-| `provisioning_status` | TEXT | NOT NULL default `active`, CHECK in `pending_authorization`, `active`, `incomplete` | Enrollment queue state |
-| `archived_at_ms` | INTEGER | nullable | Set when status transitions to `archived` |
-| `archived_by_uuid` | TEXT | nullable | Admin UUID who archived the member |
+| `provisioning_status` | TEXT | NOT NULL default `active`, CHECK in `pending_authorization`, `active`, `incomplete` | **Retired by migration `0038`**, like `status` |
+| `archived_at_ms` | INTEGER | nullable | Set when the member is archived |
+| `archived_by_uuid` | TEXT | nullable | Account that archived the member; null when the system archived it |
 | `label` | TEXT | nullable, 1 to 100 characters | Operator's optional name for the member (a name, a badge number). Personal data: archiving can clear it, and the audit log records only that it changed, never its text. Added in migration `0033` |
 
-#### provisioning_status semantics
+#### Member lifecycle states
 
-- `pending_authorization`: credential captured by a PEU and awaiting admin approval
-- `active`: admin-approved; access decisions use this row; `activated_at_ms` is set
-- `incomplete`: enrollment started but not completed
+| State | Meaning | Opens doors it holds? |
+|---|---|---|
+| `created` | Recorded (at a PEU, or by an account), with no active door grant | No: `member_created` |
+| `pending_permission_assignment` | Has a door and has not scanned successfully since it got it | Yes |
+| `active` | Has scanned successfully | Yes |
+| `inactive` | Its hard expiry or inactivity limit passed. Its grants are kept | No: `member_inactive` |
+| `archived` | Inactive past `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS`, never given a door within `PORTUNUS_PENDING_TTL_DAYS`, or archived by an account. Its grants were revoked (`revoked_reason = 'member_archived'`) | No: `member_archived` |
+
+How a member moves between states:
+
+- **Created to pending:** the first door grant, in the same write as the grant.
+- **Pending back to created:** revoking a pending member's last door (by an account, or by retiring the door).
+- **Pending to active:** the member's first successful scan, written after the decision.
+- **Active or pending to inactive:** the expiry worker, when the hard expiry or the inactivity limit passes. The inactivity limit counts from the later of the last scan and entering the state.
+- **Inactive to archived:** the expiry worker, after the archive threshold.
+- **Created to archived:** the expiry worker, after the stale threshold.
+- **Any state to archived:** an account archiving the member.
+
+Each change is in the audit log: `member.state`, `member.expire` or `member.archive`. An inactive or archived member cannot be given a door. Reactivation and restore are a later phase; see the [member lifecycle plan](member_lifecycle_plan.md).
+
+Migration `0038` mapped existing members:
+- `archived` stayed `archived`;
+- `expired` became `inactive` (`hard_expiry` if `expires_at_ms` had passed, otherwise `inactivity`);
+- approved members became `active` if they held a door and had scanned, `pending_permission_assignment` if they held a door and had never scanned, and `created` without a door;
+- unapproved and incomplete captures became `created`;
+- `suspended` members (no code ever set that status) kept their mapping with `enabled = 0`.
 
 ---
 
@@ -285,6 +313,7 @@ Records which members may open which physical doors. Access is granted to the do
 | `expires_at_ms` | INTEGER | nullable | Authorization-level expiry; null means no expiry |
 | `revoked_at_ms` | INTEGER | nullable | Set on revocation; null means active |
 | `revoked_by_uuid` | TEXT | nullable | Admin UUID who revoked the grant |
+| `revoked_reason` | TEXT | nullable, CHECK null or in `account`, `member_archived`, `door_retired` | Why the grant was revoked, so a restore can give back exactly the doors archiving took. Null for grants revoked before migration `0038` |
 
 Revoking a grant sets `revoked_at_ms` and keeps the row for audit history. A partial UNIQUE index on `(member_uuid, door_id) WHERE revoked_at_ms IS NULL` enforces one active grant per member per door while allowing historical revoked rows to accumulate. Retiring a door revokes all of its active grants in the same transaction.
 
@@ -407,17 +436,19 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 | `allow_all` | `AllowAll=true` dev override |
 | `invalid_credential_format` | Credential ID did not parse as a colon-hex UID |
 | `credential_not_found` | No `member_access` row has this credential hash |
-| `member_<status>` | Member status is not `active` (e.g. `member_suspended`, `member_expired`, `member_archived`) |
+| `member_created` | Member has no door yet (`lifecycle_state = 'created'`) |
+| `member_inactive` | Member is inactive: its hard expiry or inactivity limit passed |
+| `member_archived` | Member is archived |
 | `member_disabled` | Member `enabled=0` |
-| `member_pending` | Member not yet approved (`provisioning_status = 'pending_authorization'`) |
-| `member_not_provisioned` | Any other non-active provisioning status |
 | `credential_not_authorized` | No `door_authorizations` row for this member + the module's door |
 | `authorization_revoked` | Authorization row exists but `revoked_at_ms` is set |
 | `authorization_expired` | Authorization `expires_at_ms` is in the past |
-| `credential_allowed` | Access granted: member active and approved, authorized on the module's door |
+| `credential_allowed` | Access granted: member `pending_permission_assignment` or `active`, enabled, authorized on the module's door. A pending member's first grant makes it `active` |
 | `member_lookup_error`, `module_lookup_error` | Database error during the member or module lookup; the request fails with an error instead of a decision |
 | `service_misconfigured` | `AccessService` not fully wired; `Validate()` was not called before serving traffic |
-| `denied` | Defensive default: no current path records it, but a path added later without its own reason still records a deny |
+| `denied` | Defensive default: recorded for a member state the code does not know, and by any path added later without its own reason |
+
+Rows recorded before migration `0038` may also hold `member_pending` (not yet approved), `member_not_provisioned`, `member_suspended` and `member_expired`, which the decision no longer produces.
 
 ---
 
@@ -489,12 +520,14 @@ The access log pages newest first by `access_event_id`, the rowid, which SQLite 
 
 ### Migration `0006` — member access (partial indexes)
 
+Migration `0006` created four partial indexes on `member_access.status` and `provisioning_status`. Migration `0038` retired those columns and dropped the indexes; the credential lookup uses the `UNIQUE` index on `credential_hash`.
+
+### Migration `0038` — member lifecycle
+
 | Index | Table | Filter | Columns | Current purpose |
 |---|---|---|---|---|
-| `idx_member_access_credential_active` | `member_access` | `status = 'active'` | `credential_hash` | Fast access-check path: credential → active member |
-| `idx_member_access_expires` | `member_access` | `status = 'active' AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Hard-expiry sweep |
-| `idx_member_access_last_access` | `member_access` | `status = 'active'` | `last_access_at_ms` | Inactivity sweep |
-| `idx_member_access_pending` | `member_access` | `provisioning_status = 'pending_authorization'` | `created_at_ms` | Pending enrollment queue ordered by arrival time |
+| `idx_member_access_state` | `member_access` | none | `lifecycle_state`, `state_changed_at_ms` | The expiry worker's sweeps, the list of members waiting for a door, and the state filter on the members list |
+| `idx_member_access_state_expires` | `member_access` | `lifecycle_state IN ('active', 'pending_permission_assignment') AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Hard-expiry sweep |
 
 ### Migration `0007` — module authorizations (partial indexes)
 
@@ -594,6 +627,7 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 | `0035` | `0035_audit_log_filter_indexes.sql` | Replaces the single-column `audit_log` indexes from `0021` with `(column, occurred_at_ms, id)` indexes, so the audit log viewer's filtered pages are read in order without sorting |
 | `0036` | `0036_audit_log_cli_actor.sql` | Rebuilds `audit_log` to allow `actor_type = 'cli'` for host commands. Nothing references `audit_log`, so the rebuild cannot cascade; every row is copied and the `0035` indexes are recreated |
 | `0037` | `0037_role_archive.sql` | Roles are archived, never deleted: adds `roles.archived_at_ms`, `archived_by_uuid`, `restored_at_ms` and `restored_by_uuid`, the role triggers, and renames `role.delete` to `role.archive` in `role_permissions` in place (no row removed, counts unchanged) |
+| `0038` | `0038_member_lifecycle.sql` | Member lifecycle states: adds `member_access.lifecycle_state`, `inactive_reason`, `state_changed_at_ms`, `sponsored_by_uuid`, `enrolled_at_module_id` and `door_authorizations.revoked_reason`, maps every member to a state (see [Member lifecycle states](#member-lifecycle-states)), retires `status` and `provisioning_status` with triggers that refuse writes, and replaces their partial indexes. Adds columns rather than rebuilding `member_access`, which other tables reference (see `0024`/`0027`); no row is removed |
 
 ### Current compatibility note
 
@@ -868,8 +902,7 @@ ORDER BY received_at_ms DESC;
 SELECT
   m.uuid AS member_uuid,
   hex(m.credential_hash) AS credential_hash,
-  m.status,
-  m.provisioning_status,
+  m.lifecycle_state,
   datetime(m.created_at_ms / 1000, 'unixepoch') AS created_at,
   datetime(m.last_access_at_ms / 1000, 'unixepoch') AS last_access
 FROM member_access m
@@ -877,13 +910,13 @@ WHERE m.credential_hash IS NOT NULL
 ORDER BY m.created_at_ms DESC;
 ```
 
-### All members with credential and activation status
+### All members with credential and state
 
 ```sql
 SELECT
   m.uuid,
-  m.status,
-  m.provisioning_status,
+  m.lifecycle_state,
+  m.inactive_reason,
   m.enabled,
   CASE WHEN m.credential_hash IS NULL THEN 'not enrolled' ELSE 'enrolled' END AS credential_status,
   datetime(m.activated_at_ms / 1000, 'unixepoch') AS activated_at,
@@ -907,15 +940,15 @@ WHERE ma.member_uuid = '<member-uuid>'
 ORDER BY ma.granted_at_ms DESC;
 ```
 
-### Members pending provisioning approval
+### Members waiting for a door
 
 ```sql
 SELECT
   uuid,
-  datetime(created_at_ms / 1000, 'unixepoch') AS submitted_at,
+  datetime(state_changed_at_ms / 1000, 'unixepoch') AS waiting_since,
   hex(credential_hash) AS credential_hash
 FROM member_access
-WHERE provisioning_status = 'pending_authorization'
+WHERE lifecycle_state = 'created'
 ORDER BY created_at_ms ASC;
 ```
 

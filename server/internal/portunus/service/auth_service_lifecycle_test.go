@@ -158,7 +158,7 @@ func TestAuth_ResolveSession_CarriesMemberLink(t *testing.T) {
 	f := newAuthFixture(t)
 	ctx := context.Background()
 	f.user(t, "uuid-r2", "dave", "admin")
-	if err := f.members.CreateMember(ctx, "mem-link-1", "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := f.members.CreateMember(ctx, "mem-link-1", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	link := "mem-link-1"

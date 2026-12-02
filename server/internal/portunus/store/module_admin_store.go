@@ -94,8 +94,10 @@ type ModuleAdminStore interface {
 	ListDoors(ctx context.Context) ([]DoorRecord, error)
 
 	// RetireDoor permanently retires a door and revokes every active grant on
-	// it, in one transaction, returning how many grants were revoked. Returns
+	// it (revoked_reason door_retired), in one transaction, returning how many
+	// grants were revoked and the pending_permission_assignment members it
+	// left with no door, who move back to created (sorted). Returns
 	// ErrNotFound, ErrDoorRetired, or ErrDoorHasActiveModules while a
 	// commissioned, unrevoked module is bound to it.
-	RetireDoor(ctx context.Context, doorID, actorUUID string) (revokedGrants int, err error)
+	RetireDoor(ctx context.Context, doorID, actorUUID string) (revokedGrants int, demoted []string, err error)
 }

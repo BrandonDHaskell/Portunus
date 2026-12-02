@@ -110,23 +110,28 @@ func TestHeartbeatPruner_LogsStoreErrors(t *testing.T) {
 }
 
 // expiryStub fails the hard-deadline step and counts how often later steps
-// still run.
+// run.
 type expiryStub struct {
 	store.MemberAccessStore
-	inactivityCalls, staleCalls atomic.Int32
-	archived                    int64
+	inactivityCalls, archiveCalls, staleCalls atomic.Int32
+	archived                                  int64
 }
 
-func (*expiryStub) ExpireByHardDeadline(context.Context, time.Time) ([]string, error) {
+func (*expiryStub) InactivateByHardDeadline(context.Context, time.Time) ([]string, error) {
 	return nil, errBoom
 }
 
-func (s *expiryStub) ExpireByInactivity(context.Context, time.Time) ([]string, error) {
+func (s *expiryStub) InactivateByInactivity(context.Context, time.Time) ([]string, error) {
 	s.inactivityCalls.Add(1)
 	return nil, nil
 }
 
-func (s *expiryStub) ArchiveStalePending(context.Context, time.Time, int) (int64, error) {
+func (s *expiryStub) ArchiveInactive(context.Context, time.Time, int) ([]string, error) {
+	s.archiveCalls.Add(1)
+	return nil, nil
+}
+
+func (s *expiryStub) ArchiveStaleCreated(context.Context, time.Time, int) (int64, error) {
 	s.staleCalls.Add(1)
 	return s.archived, nil
 }
@@ -140,16 +145,17 @@ func (failingAuditStore) RecordAuditEntry(context.Context, store.AuditEntry) err
 func TestExpiryWorker_FailedStepDoesNotSkipTheRest(t *testing.T) {
 	stub := &expiryStub{archived: 2}
 	logs := &syncBuffer{}
-	ew := service.NewExpiryWorker(stub, failingAuditStore{}, service.ExpiryWorkerConfig{IntervalMinutes: 60, PendingTTLDays: 7}, log.New(logs, "", 0))
+	ew := service.NewExpiryWorker(stub, failingAuditStore{}, service.ExpiryWorkerConfig{IntervalMinutes: 60, PendingTTLDays: 7, ArchiveAfterDays: 7}, log.New(logs, "", 0))
 	ew.Start(context.Background())
 	eventually(t, "first sweep finished", func() bool { return strings.Contains(logs.String(), "audit write error") })
 	ew.Stop()
 
-	if stub.inactivityCalls.Load() == 0 || stub.staleCalls.Load() == 0 {
-		t.Fatalf("later steps skipped after the hard-deadline error: inactivity=%d stale=%d", stub.inactivityCalls.Load(), stub.staleCalls.Load())
+	if stub.inactivityCalls.Load() == 0 || stub.archiveCalls.Load() == 0 || stub.staleCalls.Load() == 0 {
+		t.Fatalf("later steps skipped after the hard-deadline error: inactivity=%d archive=%d stale=%d",
+			stub.inactivityCalls.Load(), stub.archiveCalls.Load(), stub.staleCalls.Load())
 	}
 	out := logs.String()
-	for _, want := range []string{"hard-deadline sweep error: boom", "archived 2 stale pending member(s)", "audit write error: boom"} {
+	for _, want := range []string{"hard-deadline sweep error: boom", "archived 2 member(s) that never got a door", "audit write error: boom"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log missing %q:\n%s", want, out)
 		}

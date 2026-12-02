@@ -123,7 +123,8 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat records older than this are pruned automatically. Set to `0` to keep forever. |
 | `PORTUNUS_PRUNE_INTERVAL_HOURS` | `6` | How often the background heartbeat pruner runs. |
 | `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the background member expiry sweep runs. |
-| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days before an unapproved PEU capture is archived. `0` disables. |
+| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a member may wait for a door (state `created`) before it is archived. `0` disables. |
+| `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` | `7` | Days a member stays `inactive` (hard expiry or no recent scans) before it is archived and its door grants revoked. `0` disables. |
 | `PORTUNUS_MODULE_STALE_AFTER_SECONDS` | `120` | Seconds after a module's last contact before the dashboard shows it as stale. Must be at least `1`. |
 
 ### Local quick-start (minimal)
@@ -530,15 +531,16 @@ curl -s -c /tmp/portunus-cookies.txt \
   -d '{"username": "admin", "password": "<password from server output>"}' | jq .
 ```
 
-Enroll a card (using the saved cookie). Credentials belong to members: create a member, attach the card's UID, approve the member, then grant it a door. The server hashes the UID; you never send a hash.
+Enroll a card (using the saved cookie). Credentials belong to members: create a member, attach the card's UID, then grant it a door. The server hashes the UID; you never send a hash.
 
 ```bash
-# 1. Create a member; note the "uuid" in the response
+# 1. Create a member; note the "uuid" in the response. Both limits are
+#    optional: inactivity_limit_days (no default) and expires_at (RFC 3339).
 curl -s -b /tmp/portunus-cookies.txt \
   -X POST https://localhost:8443/admin/v1/members \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{}' | jq .
+  -d '{"inactivity_limit_days": 90}' | jq .
 
 # 2. Attach the card's UID (colon-separated hex, as the reader reports it)
 curl -s -b /tmp/portunus-cookies.txt \
@@ -547,15 +549,9 @@ curl -s -b /tmp/portunus-cookies.txt \
   -H "Content-Type: application/json" \
   -d '{"credential_id": "04:A3:2B:1C"}' | jq .
 
-# 3. Approve the member; a new member stays pending until approved.
-#    inactivity_limit_days is required; expires_at (RFC 3339) is optional.
-curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/members/<member-uuid>/approve \
-  --cacert certs/ca.pem \
-  -H "Content-Type: application/json" \
-  -d '{"inactivity_limit_days": 90}' | jq .
-
-# 4. Allow that member through a door (every module on it)
+# 3. Allow that member through a door (every module on it). Its first
+#    door moves it from created to pending_permission_assignment; its first
+#    successful scan makes it active.
 curl -s -b /tmp/portunus-cookies.txt \
   -X POST https://localhost:8443/admin/v1/doors/door_main/authorizations \
   --cacert certs/ca.pem \
@@ -563,7 +559,7 @@ curl -s -b /tmp/portunus-cookies.txt \
   -d '{"member_uuid": "<member-uuid>"}' | jq .
 ```
 
-The admin UI does the same under **Members** or on the door's page under **Doors**. A card captured by a PEU instead arrives as a pending member that you approve.
+The admin UI does the same under **Members** or on the door's page under **Doors**. A card captured by a PEU instead arrives as a member waiting for a door (**Members → Waiting for a door**); grant it one.
 
 List modules:
 

@@ -78,3 +78,28 @@ func resultOf(err error, reasons ...auditReason) (result, reason string) {
 	}
 	return "failure", "error"
 }
+
+// Why a member.state change happened (the "why" in its details).
+const (
+	stateWhyDoorGranted     = "door_granted"
+	stateWhyLastDoorRevoked = "last_door_revoked"
+	stateWhyDoorRetired     = "door_retired"
+	stateWhyFirstScan       = "first_scan"
+)
+
+// recordMemberState records a member's lifecycle state change that has no
+// audit action of its own (member.state): a first door making it pending, its
+// last door going, its first scan making it active. actorUUID is empty for a
+// system change.
+func recordMemberState(ctx context.Context, as store.AuditStore, actorUUID, memberUUID string,
+	from, to store.MemberState, why string,
+) {
+	writeAudit(ctx, as, store.AuditEntry{
+		ActorUUID:    actorUUID,
+		Action:       ActionMemberState,
+		ResourceType: "member",
+		ResourceID:   memberUUID,
+		Result:       "success",
+		Details:      auditDetails(map[string]any{"from": string(from), "to": string(to), "why": why}),
+	})
+}

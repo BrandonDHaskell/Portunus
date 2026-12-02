@@ -6,44 +6,66 @@ import (
 	"time"
 )
 
-var (
-	ErrMemberCredentialConflict = errors.New("credential already assigned to another member")
-	ErrMemberNotPending         = errors.New("member is not pending authorization")
-)
+var ErrMemberCredentialConflict = errors.New("credential already assigned to another member")
 
-// MemberStatus enumerates the lifecycle states of a member_access row.
-type MemberStatus string
-
-const (
-	MemberStatusActive    MemberStatus = "active"
-	MemberStatusSuspended MemberStatus = "suspended"
-	MemberStatusExpired   MemberStatus = "expired"
-	MemberStatusArchived  MemberStatus = "archived"
-)
-
-// ProvisioningStatus enumerates the provisioning workflow states.
-type ProvisioningStatus string
+// MemberState is a member's lifecycle state (docs/member_lifecycle_plan.md).
+// It is the only state a member has; the retired status and
+// provisioning_status columns (migration 0038) are never read.
+type MemberState string
 
 const (
-	ProvisioningStatusPendingAuthorization ProvisioningStatus = "pending_authorization"
-	ProvisioningStatusActive               ProvisioningStatus = "active"
-	ProvisioningStatusIncomplete           ProvisioningStatus = "incomplete"
+	// MemberStateCreated: recorded, with no active door grant.
+	MemberStateCreated MemberState = "created"
+	// MemberStatePendingPermission: holds a door and has not scanned
+	// successfully since it got it (or since it was reactivated or restored).
+	MemberStatePendingPermission MemberState = "pending_permission_assignment"
+	// MemberStateActive: has scanned successfully.
+	MemberStateActive MemberState = "active"
+	// MemberStateInactive: a hard expiry or the inactivity limit passed. Its
+	// grants are kept for reactivation.
+	MemberStateInactive MemberState = "inactive"
+	// MemberStateArchived: inactive past the archive threshold, or archived by
+	// an account. Its grants were revoked.
+	MemberStateArchived MemberState = "archived"
+)
+
+// MemberStates lists every state, in lifecycle order.
+func MemberStates() []MemberState {
+	return []MemberState{MemberStateCreated, MemberStatePendingPermission,
+		MemberStateActive, MemberStateInactive, MemberStateArchived}
+}
+
+// CanOpenDoors reports whether a member in this state may be granted at a
+// door it holds. Every other state is an explicit deny.
+func (s MemberState) CanOpenDoors() bool {
+	return s == MemberStatePendingPermission || s == MemberStateActive
+}
+
+// InactiveReason says why a member became inactive. Only an inactivity lapse
+// may be undone by a sponsor; a hard expiry needs an account.
+type InactiveReason string
+
+const (
+	InactiveReasonNone       InactiveReason = ""
+	InactiveReasonHardExpiry InactiveReason = "hard_expiry"
+	InactiveReasonInactivity InactiveReason = "inactivity"
 )
 
 // MemberAccessRecord represents a row in the member_access table.
 type MemberAccessRecord struct {
 	UUID                string
 	CredentialHash      []byte // nil until enrolled
-	Status              MemberStatus
+	State               MemberState
+	InactiveReason      InactiveReason // set only while State is inactive
+	StateChangedAt      time.Time      // when the member entered State
 	Enabled             bool
 	ExpiresAt           *time.Time
 	InactivityLimitDays *int
-	ActivatedAt         *time.Time // set at ApprovePending; nil while pending
+	ActivatedAt         *time.Time // first successful scan; nil until then
 	LastAccessAt        *time.Time
 	CreatedAt           time.Time
 	CreatedByUUID       string
 	PromotedFromUUID    string
-	ProvisioningStatus  ProvisioningStatus
 	ArchivedAt          *time.Time
 	ArchivedByUUID      string
 	// Label is the operator's optional free-text name for the member ("" =
@@ -62,11 +84,9 @@ type MemberLabelReader interface {
 type MemberAccessStore interface {
 	MemberPager
 
-	// CreateMember inserts a new member_access row with the given identity and
-	// policy. uuid must be a v4 UUID string. createdByUUID may be empty for
-	// bootstrap scenarios.
+	// CreateMember inserts a new member in the created state. uuid must be a
+	// v4 UUID string. createdByUUID may be empty (a PEU capture, bootstrap).
 	CreateMember(ctx context.Context, uuid, createdByUUID string,
-		provisioningStatus ProvisioningStatus,
 		expiresAt *time.Time, inactivityLimitDays *int) error
 
 	// GetMember returns the member with the given UUID, or ErrNotFound.
@@ -79,12 +99,9 @@ type MemberAccessStore interface {
 	// ListMembers returns all member_access rows ordered by created_at_ms DESC.
 	ListMembers(ctx context.Context) ([]MemberAccessRecord, error)
 
-	// ListPendingAuthorizations returns rows with provisioning_status =
-	// 'pending_authorization', ordered by created_at_ms ASC (FIFO queue).
-	ListPendingAuthorizations(ctx context.Context) ([]MemberAccessRecord, error)
-
-	// SetStatus updates the lifecycle status of a member.
-	SetStatus(ctx context.Context, uuid string, status MemberStatus) error
+	// ListCreated returns the members waiting for a door (state created),
+	// oldest first.
+	ListCreated(ctx context.Context) ([]MemberAccessRecord, error)
 
 	// SetEnabled updates the enabled flag.
 	SetEnabled(ctx context.Context, uuid string, enabled bool) error
@@ -94,46 +111,44 @@ type MemberAccessStore interface {
 	// to any other member. Returns ErrNotFound if uuid does not exist.
 	AttachCredential(ctx context.Context, uuid string, credentialHash []byte) error
 
-	// UpdateLastAccess records the time of a granted access event.
-	UpdateLastAccess(ctx context.Context, uuid string, t time.Time) error
+	// RecordGrantedAccess records a granted scan at t. In the same write it
+	// moves a pending_permission_assignment member to active, and reports
+	// whether it did.
+	RecordGrantedAccess(ctx context.Context, uuid string, t time.Time) (activated bool, err error)
 
 	// SetMemberLabel sets the member's label; "" clears it. The caller
 	// validates the text. Returns ErrNotFound if the member does not exist.
 	SetMemberLabel(ctx context.Context, uuid, label string) error
 
-	// ArchiveMember transitions a member to archived status and records who
-	// performed the action and when.
-	// In the same transaction it revokes the member's active door grants
-	// (returning their door IDs, sorted), so no door lists an archived
-	// member as having access; with clearLabel it also clears the label.
+	// ArchiveMember moves a member to archived and records who did it and
+	// when. In the same transaction it revokes the member's active door
+	// grants with revoked_reason member_archived (returning their door IDs,
+	// sorted), so no door lists an archived member as having access; with
+	// clearLabel it also clears the label.
 	ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) (revokedDoors []string, err error)
 
-	// ExpireByHardDeadline sets status = 'expired' for all active records
-	// where expires_at_ms is non-null and <= cutoff. Returns the number of rows
-	// transitioned.
-	ExpireByHardDeadline(ctx context.Context, cutoff time.Time) (expired []string, err error)
+	// InactivateByHardDeadline moves active and pending members whose
+	// expires_at_ms is at or before cutoff to inactive (hard_expiry), and
+	// returns them, sorted.
+	InactivateByHardDeadline(ctx context.Context, cutoff time.Time) ([]string, error)
 
-	// ExpireByInactivity sets status = 'expired' for active records where
-	// inactivity_limit_days is non-null and
-	// COALESCE(last_access_at_ms, activated_at_ms, created_at_ms) +
-	// inactivity_limit_days*86400000 <= now. Returns the number of rows
-	// transitioned.
-	ExpireByInactivity(ctx context.Context, now time.Time) (expired []string, err error)
+	// InactivateByInactivity moves active and pending members with an
+	// inactivity limit and no successful scan within it, counted from the
+	// later of their last scan and entering their state, to inactive
+	// (inactivity), and returns them, sorted.
+	InactivateByInactivity(ctx context.Context, now time.Time) ([]string, error)
 
-	// ApprovePending promotes a pending_authorization member to active: sets
-	// status and provisioning_status to active, records activated_at_ms and the
-	// approver, applies policy fields. Returns ErrNotFound if the member does
-	// not exist, ErrMemberNotPending if it is not pending_authorization.
-	ApprovePending(ctx context.Context, uuid, approvedByUUID string,
-		expiresAt *time.Time, inactivityLimitDays *int) error
+	// ArchiveInactive archives members inactive for longer than afterDays,
+	// revoking their grants as ArchiveMember does (actor: system), and
+	// returns them, sorted.
+	ArchiveInactive(ctx context.Context, now time.Time, afterDays int) ([]string, error)
+
+	// ArchiveStaleCreated archives members still in created ttlDays after
+	// entering it. Returns how many.
+	ArchiveStaleCreated(ctx context.Context, now time.Time, ttlDays int) (int64, error)
 
 	// UpdateMemberPolicy updates the policy fields of a member: expires_at and
 	// inactivity_limit_days. Pass nil to clear a field. Returns ErrNotFound if
 	// the member does not exist.
 	UpdateMemberPolicy(ctx context.Context, uuid string, expiresAt *time.Time, inactivityLimitDays *int) error
-
-	// ArchiveStalePending transitions pending_authorization rows whose
-	// created_at_ms + ttlDays*86400000 < now to status='archived'. Returns the
-	// number of rows affected.
-	ArchiveStalePending(ctx context.Context, now time.Time, ttlDays int) (int64, error)
 }

@@ -22,7 +22,7 @@ func NewDoorAuthorizationStore(db *sql.DB, writer *dbpkg.Worker) *DoorAuthorizat
 func (s *DoorAuthorizationStore) GrantAuthorization(ctx context.Context,
 	memberUUID, doorID, grantedByUUID string,
 	expiresAt *time.Time,
-) error {
+) (bool, error) {
 	now := time.Now().UTC().UnixMilli()
 	var expiresAtMs *int64
 	if expiresAt != nil {
@@ -30,7 +30,9 @@ func (s *DoorAuthorizationStore) GrantAuthorization(ctx context.Context,
 		expiresAtMs = &ms
 	}
 
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	promoted := false
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		promoted = false
 		var existing int
 		err := tx.QueryRowContext(ctx, `
 SELECT 1 FROM door_authorizations
@@ -51,25 +53,33 @@ VALUES (?, ?, ?, ?, ?);
 		if err != nil {
 			return fmt.Errorf("GrantAuthorization insert: %w", err)
 		}
-		return nil
+		promoted, err = promoteCreated(ctx, tx, memberUUID, now)
+		return err
 	})
+	return promoted && err == nil, err
 }
 
 func (s *DoorAuthorizationStore) RevokeAuthorization(ctx context.Context,
 	memberUUID, doorID, revokedByUUID string,
-) error {
+) (bool, error) {
 	now := time.Now().UTC().UnixMilli()
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	var demoted []string
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 UPDATE door_authorizations
-   SET revoked_at_ms = ?, revoked_by_uuid = ?
+   SET revoked_at_ms = ?, revoked_by_uuid = ?, revoked_reason = 'account'
  WHERE member_uuid = ? AND door_id = ? AND revoked_at_ms IS NULL;
 `, now, revokedByUUID, memberUUID, doorID)
 		if err != nil {
 			return fmt.Errorf("RevokeAuthorization: %w", err)
 		}
-		return requireOneRow(res, "RevokeAuthorization")
+		if err := requireOneRow(res, "RevokeAuthorization"); err != nil {
+			return err
+		}
+		demoted, err = demoteWithoutDoors(ctx, tx, []string{memberUUID}, now)
+		return err
 	})
+	return err == nil && len(demoted) > 0, err
 }
 
 func (s *DoorAuthorizationStore) GetAuthorization(ctx context.Context,
@@ -164,7 +174,8 @@ func (s *DoorAuthorizationStore) DoorRetired(ctx context.Context, doorID string)
 const doorAuthSelectSQL = `
 SELECT authorization_id, member_uuid, door_id,
        granted_at_ms, COALESCE(granted_by_uuid,''),
-       expires_at_ms, revoked_at_ms, COALESCE(revoked_by_uuid,'')
+       expires_at_ms, revoked_at_ms, COALESCE(revoked_by_uuid,''),
+       COALESCE(revoked_reason,'')
 FROM door_authorizations`
 
 func scanDoorAuthRow(row rowScanner) (*store.DoorAuthorizationRecord, error) {
@@ -173,12 +184,13 @@ func scanDoorAuthRow(row rowScanner) (*store.DoorAuthorizationRecord, error) {
 		memberUUID, doorID   string
 		grantedMs            int64
 		grantedBy, revokedBy string
+		revokedReason        string
 		expiresMs, revokedMs sql.NullInt64
 	)
 	err := row.Scan(
 		&id, &memberUUID, &doorID,
 		&grantedMs, &grantedBy,
-		&expiresMs, &revokedMs, &revokedBy,
+		&expiresMs, &revokedMs, &revokedBy, &revokedReason,
 	)
 	if err != nil {
 		return nil, err
@@ -191,6 +203,7 @@ func scanDoorAuthRow(row rowScanner) (*store.DoorAuthorizationRecord, error) {
 		GrantedAt:       time.UnixMilli(grantedMs).UTC(),
 		GrantedByUUID:   grantedBy,
 		RevokedByUUID:   revokedBy,
+		RevokedReason:   store.RevokedReason(revokedReason),
 	}
 	if expiresMs.Valid {
 		t := time.UnixMilli(expiresMs.Int64).UTC()

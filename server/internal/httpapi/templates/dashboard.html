@@ -18,9 +18,9 @@
 <div class="stat-grid mb-2">
   {{if .ShowPending}}
   <a class="card stat-tile" href="/admin/ui/members/pending" id="tile-pending">
-    <div class="stat-label">Pending enrollments</div>
+    <div class="stat-label">Waiting for a door</div>
     <div class="stat-value">{{.PendingCount}}</div>
-    <div class="stat-hint">{{if .PendingCount}}Waiting for approval →{{else}}Nothing waiting{{end}}</div>
+    <div class="stat-hint">{{if .PendingCount}}Grant them doors →{{else}}Nothing waiting{{end}}</div>
   </a>
   {{end}}
   {{if .ShowDenials}}

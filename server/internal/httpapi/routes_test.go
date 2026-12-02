@@ -78,7 +78,6 @@ var uiRoutes = []guardedRoute{
 	{pattern: "GET /admin/ui/members/{member_uuid}", perms: []string{permissions.MemberView}},
 	{pattern: "GET /admin/ui/members/{member_uuid}/edit", perms: []string{permissions.MemberEdit}},
 	{pattern: "POST /admin/ui/members/{member_uuid}/edit", perms: []string{permissions.MemberEdit}},
-	{pattern: "POST /admin/ui/members/{member_uuid}/approve", perms: []string{permissions.MemberEnroll}},
 	{pattern: "POST /admin/ui/members/{member_uuid}/credential", perms: []string{permissions.MemberEnroll}},
 	{pattern: "POST /admin/ui/members/{member_uuid}/disable", perms: []string{permissions.MemberDisable}},
 	{pattern: "POST /admin/ui/members/{member_uuid}/enable", perms: []string{permissions.MemberDisable}},

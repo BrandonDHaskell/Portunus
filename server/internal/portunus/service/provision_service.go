@@ -104,13 +104,12 @@ func (s *ProvisionService) capture(
 	}
 
 	memberUUID := uuid.New().String()
-	if err := s.memberStore.CreateMember(ctx, memberUUID, "",
-		store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
-		return types.ProvisionCredentialResponse{}, fmt.Errorf("create pending member: %w", err)
+	if err := s.memberStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+		return types.ProvisionCredentialResponse{}, fmt.Errorf("create member: %w", err)
 	}
 	if err := s.memberStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		// The member row exists without a credential; archive it so it does
-		// not sit in the pending queue as an approvable empty record.
+		// not sit among the members waiting for doors as an empty record.
 		if _, aerr := s.memberStore.ArchiveMember(ctx, memberUUID, "", false); aerr != nil {
 			err = errors.Join(err, fmt.Errorf("archive orphaned capture %s: %w", memberUUID, aerr))
 		}
@@ -163,14 +162,13 @@ func (s *ProvisionService) recordAudit(ctx context.Context, e store.AuditEntry) 
 // provisionDuplicateStatus maps an existing member record to the appropriate
 // ProvisionStatus and a human-readable detail string.
 func provisionDuplicateStatus(m *store.MemberAccessRecord) (types.ProvisionStatus, string) {
-	switch m.Status {
-	case store.MemberStatusActive:
-		if m.ProvisioningStatus == store.ProvisioningStatusPendingAuthorization {
-			return types.ProvisionStatusDuplicatePending, "credential already attached to a pending member"
-		}
+	switch m.State {
+	case store.MemberStateCreated, store.MemberStatePendingPermission:
+		return types.ProvisionStatusDuplicatePending, "credential already assigned to a member that has not scanned yet"
+	case store.MemberStateActive:
 		return types.ProvisionStatusDuplicateActive, "credential already assigned to an active member"
-	case store.MemberStatusExpired, store.MemberStatusArchived:
-		return types.ProvisionStatusDuplicateInactive, "credential already assigned to an expired or archived member"
+	case store.MemberStateInactive, store.MemberStateArchived:
+		return types.ProvisionStatusDuplicateInactive, "credential already assigned to an inactive or archived member"
 	default:
 		return types.ProvisionStatusDuplicateActive, "credential already assigned to another member"
 	}

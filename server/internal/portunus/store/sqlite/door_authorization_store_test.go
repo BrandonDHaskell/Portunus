@@ -77,7 +77,7 @@ func TestDoorAuthStore_Grant_InsertsRow(t *testing.T) {
 	seedDoor(t, conn, "mod-002")
 	seedMember(t, conn, "ma-uuid-002")
 
-	if err := as.GrantAuthorization(ctx, "ma-uuid-002", "mod-002", "admin-uuid", nil); err != nil {
+	if _, err := as.GrantAuthorization(ctx, "ma-uuid-002", "mod-002", "admin-uuid", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -101,8 +101,8 @@ func TestDoorAuthStore_Grant_DuplicateConflict(t *testing.T) {
 	seedDoor(t, conn, "mod-003")
 	seedMember(t, conn, "ma-uuid-003")
 
-	_ = as.GrantAuthorization(ctx, "ma-uuid-003", "mod-003", "", nil)
-	err := as.GrantAuthorization(ctx, "ma-uuid-003", "mod-003", "", nil)
+	_, _ = as.GrantAuthorization(ctx, "ma-uuid-003", "mod-003", "", nil)
+	_, err := as.GrantAuthorization(ctx, "ma-uuid-003", "mod-003", "", nil)
 	if err != store.ErrAuthorizationAlreadyExists {
 		t.Errorf("expected ErrAuthorizationAlreadyExists, got %v", err)
 	}
@@ -117,10 +117,10 @@ func TestDoorAuthStore_Grant_AllowsAfterRevoke(t *testing.T) {
 	seedDoor(t, conn, "mod-004")
 	seedMember(t, conn, "ma-uuid-004")
 
-	_ = as.GrantAuthorization(ctx, "ma-uuid-004", "mod-004", "", nil)
-	_ = as.RevokeAuthorization(ctx, "ma-uuid-004", "mod-004", "admin")
+	_, _ = as.GrantAuthorization(ctx, "ma-uuid-004", "mod-004", "", nil)
+	_, _ = as.RevokeAuthorization(ctx, "ma-uuid-004", "mod-004", "admin")
 	// Re-granting after revoke should succeed (inserts a new row).
-	if err := as.GrantAuthorization(ctx, "ma-uuid-004", "mod-004", "", nil); err != nil {
+	if _, err := as.GrantAuthorization(ctx, "ma-uuid-004", "mod-004", "", nil); err != nil {
 		t.Fatalf("re-grant after revoke: %v", err)
 	}
 }
@@ -135,7 +135,7 @@ func TestDoorAuthStore_Grant_WithExpiry(t *testing.T) {
 	seedMember(t, conn, "ma-uuid-005")
 
 	exp := time.Date(2027, 6, 1, 0, 0, 0, 0, time.UTC)
-	_ = as.GrantAuthorization(ctx, "ma-uuid-005", "mod-005", "", &exp)
+	_, _ = as.GrantAuthorization(ctx, "ma-uuid-005", "mod-005", "", &exp)
 
 	rec, err := as.GetAuthorization(ctx, "ma-uuid-005", "mod-005")
 	if err != nil {
@@ -157,8 +157,8 @@ func TestDoorAuthStore_Revoke_SetsTimestamp(t *testing.T) {
 	seedDoor(t, conn, "mod-007")
 	seedMember(t, conn, "ma-uuid-007")
 
-	_ = as.GrantAuthorization(ctx, "ma-uuid-007", "mod-007", "", nil)
-	if err := as.RevokeAuthorization(ctx, "ma-uuid-007", "mod-007", "admin-uuid"); err != nil {
+	_, _ = as.GrantAuthorization(ctx, "ma-uuid-007", "mod-007", "", nil)
+	if _, err := as.RevokeAuthorization(ctx, "ma-uuid-007", "mod-007", "admin-uuid"); err != nil {
 		t.Fatalf("RevokeAuthorization: %v", err)
 	}
 
@@ -176,7 +176,7 @@ func TestDoorAuthStore_Revoke_NotFound(t *testing.T) {
 	w := newTestWriter(t, conn)
 	as := sqlitestore.NewDoorAuthorizationStore(conn, w)
 
-	err := as.RevokeAuthorization(context.Background(), "ghost", "ghost-mod", "")
+	_, err := as.RevokeAuthorization(context.Background(), "ghost", "ghost-mod", "")
 	if err != store.ErrNotFound {
 		t.Errorf("expected ErrNotFound, got %v", err)
 	}
@@ -207,8 +207,8 @@ func TestDoorAuthStore_ListByMember(t *testing.T) {
 	seedDoor(t, conn, "mod-011")
 	seedMember(t, conn, "ma-uuid-010")
 
-	_ = as.GrantAuthorization(ctx, "ma-uuid-010", "mod-010", "", nil)
-	_ = as.GrantAuthorization(ctx, "ma-uuid-010", "mod-011", "", nil)
+	_, _ = as.GrantAuthorization(ctx, "ma-uuid-010", "mod-010", "", nil)
+	_, _ = as.GrantAuthorization(ctx, "ma-uuid-010", "mod-011", "", nil)
 
 	list, err := as.ListByMember(ctx, "ma-uuid-010")
 	if err != nil {
@@ -229,8 +229,8 @@ func TestDoorAuthStore_ListByDoor(t *testing.T) {
 	seedMember(t, conn, "ma-uuid-020")
 	seedMember(t, conn, "ma-uuid-021")
 
-	_ = as.GrantAuthorization(ctx, "ma-uuid-020", "mod-020", "", nil)
-	_ = as.GrantAuthorization(ctx, "ma-uuid-021", "mod-020", "", nil)
+	_, _ = as.GrantAuthorization(ctx, "ma-uuid-020", "mod-020", "", nil)
+	_, _ = as.GrantAuthorization(ctx, "ma-uuid-021", "mod-020", "", nil)
 
 	list, err := as.ListByDoor(ctx, "mod-020")
 	if err != nil {
@@ -251,7 +251,7 @@ func TestDoorAuthStore_CascadeOnMemberDelete(t *testing.T) {
 
 	seedDoor(t, conn, "mod-030")
 	seedMember(t, conn, "ma-uuid-030")
-	_ = as.GrantAuthorization(ctx, "ma-uuid-030", "mod-030", "", nil)
+	_, _ = as.GrantAuthorization(ctx, "ma-uuid-030", "mod-030", "", nil)
 
 	_, err := conn.ExecContext(ctx, `DELETE FROM member_access WHERE uuid = 'ma-uuid-030'`)
 	if err != nil {

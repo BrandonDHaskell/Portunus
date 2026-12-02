@@ -310,8 +310,10 @@ func (s *Server) grantErrorMessage(op string, err error) string {
 		return "No active authorization found for that member and door."
 	case errors.Is(err, service.ErrGrantOutOfScope):
 		return "Your linked member does not currently hold access to that door."
-	case errors.Is(err, service.ErrMemberNotApproved):
-		return "This member must be approved before granting door access."
+	case errors.Is(err, service.ErrMemberInactive):
+		return "This member is inactive. Reactivate it before granting doors."
+	case errors.Is(err, service.ErrMemberArchived):
+		return "This member is archived. Restore it before granting doors."
 	case errors.Is(err, service.ErrMemberNotFound):
 		return "Member not found."
 	case errors.Is(err, service.ErrDoorNotFound):

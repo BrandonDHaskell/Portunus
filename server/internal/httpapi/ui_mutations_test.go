@@ -49,7 +49,7 @@ func (f uiFixture) memberRec(uuid string) *store.MemberAccessRecord {
 
 // ── members ──────────────────────────────────────────────────────────────────
 
-func TestUIMembers_ProvisionApproveEdit(t *testing.T) {
+func TestUIMembers_ProvisionEdit(t *testing.T) {
 	f := newUIFixture(t)
 
 	f.expectFlash("/admin/ui/members", url.Values{"expires_at": {"31/12/2030"}}, "/admin/ui/members/new", "error", "Invalid expiry date")
@@ -57,20 +57,18 @@ func TestUIMembers_ProvisionApproveEdit(t *testing.T) {
 
 	dest, _, kind := f.submit("/admin/ui/members", url.Values{"inactivity_limit_days": {"30"}})
 	newUUID := strings.TrimPrefix(dest, "/admin/ui/members/")
-	if kind != "success" || newUUID == dest || f.memberRec(newUUID).ProvisioningStatus != store.ProvisioningStatusPendingAuthorization {
+	if kind != "success" || newUUID == dest || f.memberRec(newUUID).State != store.MemberStateCreated {
 		t.Fatalf("provision -> %s [%s]", dest, kind)
 	}
-
-	approve := "/admin/ui/members/" + newUUID + "/approve"
-	f.expectFlash(approve, url.Values{}, "/admin/ui/members/"+newUUID, "error", "Inactivity limit is required")
-	f.expectFlash(approve, url.Values{"inactivity_limit_days": {"-3"}}, "/admin/ui/members/"+newUUID, "error", "positive number")
-	f.expectFlash(approve, url.Values{"inactivity_limit_days": {"30"}, "expires_at": {"tomorrow"}}, "/admin/ui/members/"+newUUID, "error", "Invalid expiry date")
-	f.expectFlash(approve, url.Values{"inactivity_limit_days": {"30"}}, "/admin/ui/members/"+newUUID, "success", "approved")
-	if rec := f.memberRec(newUUID); rec.ProvisioningStatus != store.ProvisioningStatusActive || rec.ActivatedAt == nil {
-		t.Fatalf("approve not stored: %+v", rec)
+	// There is no approval step any more: the member page offers a door
+	// grant instead, and the old approve route is gone.
+	_, page := f.getPage("/admin/ui/members/"+newUUID, f.Admin)
+	if strings.Contains(page, "/approve") || !strings.Contains(page, `action="/admin/ui/members/`+newUUID+`/authorizations"`) {
+		t.Error("member page should offer a door grant and no approval")
 	}
-	f.expectFlash(approve, url.Values{"inactivity_limit_days": {"30"}}, "/admin/ui/members/"+newUUID, "error", "not pending")
-	f.expect404("/admin/ui/members/no-such/approve", url.Values{"inactivity_limit_days": {"30"}})
+	if resp := f.postForm("/admin/ui/members/"+newUUID+"/approve", url.Values{"inactivity_limit_days": {"30"}}, f.Admin); resp.StatusCode == http.StatusSeeOther {
+		t.Errorf("the retired UI approve route still answers: %d", resp.StatusCode)
+	}
 
 	edit := "/admin/ui/members/" + newUUID + "/edit"
 	f.expectFlash(edit, url.Values{"expires_at": {"2030-13-01"}}, edit, "error", "Invalid expiry date")

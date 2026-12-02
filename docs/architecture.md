@@ -194,7 +194,7 @@ If the network is unavailable when a card is tapped, `server_comm` publishes `EV
                         [ProvisioningFSM]  RESULT: show outcome, then IDLE (or ARMED)
 ```
 
-No answer within `PORTUNUS_PROVISION_TIMEOUT_MS` counts as a failure. The captured member stays `pending_authorization` until an admin approves it in the console.
+No answer within `PORTUNUS_PROVISION_TIMEOUT_MS` counts as a failure. The captured member is `created`: it opens nothing until an account grants it a door.
 
 ### FreeRTOS task map
 
@@ -300,7 +300,7 @@ The server exposes two concurrent transport interfaces, both delegating to the s
 
 - **Dashboard** (`/admin/ui/`): what needs attention now: module health (stale after `PORTUNUS_MODULE_STALE_AFTER_SECONDS` without contact, or failing request signatures), pending enrollments, denials in the last 24 hours with the latest listed, and a warning when door decisions are not being recorded.
 - **Access log** (`/admin/ui/access-events`) and **audit log** (`/admin/ui/audit`): filtered, keyset-paged lists of door decisions and of console and system actions. Each member, door and module page has an Activity panel from the access log; each member, door, module, console account and role page has a History panel from the audit log.
-- **Members, doors, modules, accounts and roles**: list pages with filters, plus the lifecycle flows: approve a pending member, label, disable and archive a member; register and retire a door; commission, replace and revoke a module; create, disable, expire and reset the password of a console account, and link it to a member; create, edit, archive and restore a role.
+- **Members, doors, modules, accounts and roles**: list pages with filters, plus the lifecycle flows: grant a waiting member its first door, label, disable and archive a member; register and retire a door; commission, replace and revoke a module; create, disable, expire and reset the password of a console account, and link it to a member; create, edit, archive and restore a role.
 
 A locked-out console can be recovered on the host with `portunus-server admin reset-password` (see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account)).
 
@@ -312,15 +312,15 @@ Both transports convert protobuf/JSON requests into domain types (`types.Heartbe
 
 **HeartbeatService**: Validates the module ID, checks the device registry, upserts the heartbeat record, and returns a response indicating whether the module is known. Every heartbeat updates `last_seen_at` on the module record regardless of known status (so the server can track unknown devices trying to connect).
 
-**AccessService**: The access decision engine. Validates module ID and credential ID, checks module registration via `DeviceRegistry.IsKnown()`, then evaluates the credential against the active policy. The policy is: (1) the `AllowAll` flag (dev/testing bypass, forbidden in `prod`), otherwise (2) the member path: hash the raw UID with `HashCredentialID`, look up the member, require active, enabled and approved, resolve the module to its door (only an access control unit on a door in service qualifies), then require a non-revoked, non-expired authorization for that door. There is no other path: `main.go` wires the member and authorization stores and `AccessService.Validate()` refuses to start without them, so a mis-wired server fails loudly instead of falling back to a weaker check. Every decision is recorded in the access event audit log (best-effort: a failed audit write never blocks a decision, and is reported on `GET /admin/v1/health`).
+**AccessService**: The access decision engine. Validates module ID and credential ID, checks module registration via `DeviceRegistry.IsKnown()`, then evaluates the credential against the active policy. The policy is: (1) the `AllowAll` flag (dev/testing bypass, forbidden in `prod`), otherwise (2) the member path: hash the raw UID with `HashCredentialID`, look up the member, require a state that can open doors (`pending_permission_assignment` or `active`) and enabled, resolve the module to its door (only an access control unit on a door in service qualifies), then require a non-revoked, non-expired authorization for that door. There is no other path: `main.go` wires the member and authorization stores and `AccessService.Validate()` refuses to start without them, so a mis-wired server fails loudly instead of falling back to a weaker check. Every decision is recorded in the access event audit log (best-effort: a failed audit write never blocks a decision, and is reported on `GET /admin/v1/health`).
 
-**ProvisionService**: Handles `ProvisionCredential` from PEUs: checks the module is a commissioned PEU, hashes the raw UID with `HashCredentialID`, and creates a `pending_authorization` member for an admin to approve.
+**ProvisionService**: Handles `ProvisionCredential` from PEUs: checks the module is a commissioned PEU, hashes the raw UID with `HashCredentialID`, and creates a member in the `created` state, which waits for an account to grant it a door.
 
 **AdminService**: Module and door lifecycle: commission a discovered module (its type and door are then fixed), edit its display name and location, replace its hardware (a discovered module takes over its door, type and name, and the old one is revoked, in one transaction), revoke it (permanent); register and retire doors (permanent, IDs never reused). Nothing is deleted. Every change is written to the admin audit log. Credentials are not managed here: they belong to members (`MemberAccessService`).
 
 **AuthService / AdminUserService / RoleService**: Session-based admin authentication. `AuthService` handles login, logout, and session validation via a session cookie. `AdminUserService` manages accounts and their role assignments. `RoleService` manages roles and the permission sets attached to them.
 
-**MemberAccessService**: Member lifecycle management. Handles creating members (optional expiry and inactivity limit; members have no role), attaching a credential (the raw UID is hashed with `HashCredentialID`; it is never stored), approving pending members, disabling, and archiving. Interacts with the `ExpiryWorker` for time-based expiry.
+**MemberAccessService**: Member lifecycle management. Handles creating members (optional expiry and inactivity limit; members have no role), attaching a credential (the raw UID is hashed with `HashCredentialID`; it is never stored), labelling, disabling, and archiving. The `ExpiryWorker` moves members to `inactive` when a hard expiry or inactivity limit passes, archives members inactive past `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS`, and archives members never given a door; a member's first door and first scan move it forward (see [Member lifecycle states](database.md#member-lifecycle-states)).
 
 **DoorAuthorizationService**: Manages per-member per-door authorization grants. An authorization records which member may open which physical door, who granted it, and an optional expiry. Revocation records `revoked_at` and the revoking admin's UUID. Because grants name doors, replacing the module on a door changes nobody's access.
 
@@ -405,7 +405,7 @@ Records in these tables are kept rather than deleted; heartbeats, console sessio
 
 **module_heartbeats**: Telemetry log. Each row records one heartbeat with the module's reported health data (including door state, reader and strike health, dropped events). Subject to retention-based pruning.
 
-**member_access**: Members (people) and their credential. The credential is stored only as a keyed HMAC-SHA256 hash (32 bytes) of the raw UID bytes; the raw UID is never persisted. A member has a lifecycle status, an enabled flag, a provisioning status (`pending_authorization` until approved), optional expiry and inactivity limit, and no role.
+**member_access**: Members (people) and their credential. The credential is stored only as a keyed HMAC-SHA256 hash (32 bytes) of the raw UID bytes; the raw UID is never persisted. A member has a lifecycle state (`created`, `pending_permission_assignment`, `active`, `inactive` or `archived`), an enabled flag, optional expiry and inactivity limit, and no role.
 
 **door_authorizations**: Which member may open which door, who granted it, optional expiry, and revocation.
 
@@ -475,7 +475,7 @@ The HMAC pre-shared key, WiFi credentials and server address are stored in the `
 | Keyed HMAC-SHA256 credential hashing | Protects credential UIDs at rest with a server-side secret. Unlike bare SHA-256, keyed hashing prevents offline rainbow-table attacks on a stolen database. Secret set via `PORTUNUS_CREDENTIAL_HASH_SECRET`; required in prod. |
 | One hashing scheme, done on the server | The PEU sends the raw UID bytes over TLS and the server hashes them with `HashCredentialID`, the same function the door lookup uses. An earlier on-device SHA-256 step was removed (P0-1) because it made enrolled cards fail to match at the door. |
 | Two firmware variants, shared layers | ACCESS_POINT and PROVISIONING_CONSOLE select different FSMs at compile time via Kconfig but share all drivers, interfaces, and services. Adding a new variant only requires a new core FSM — no changes to hardware or transport layers. |
-| Member + door authorization model | Access decisions check member status (active, enabled, approved) and a per-door authorization record. Grants name the physical door, not the module on it, so hardware can be replaced (revoke the old module, commission the new one) without touching anyone's access, and a module can never be moved to carry its grants to another door. |
+| Member + door authorization model | Access decisions check the member's state (only `pending_permission_assignment` and `active` members open doors), its enabled flag, and a per-door authorization record. Grants name the physical door, not the module on it, so hardware can be replaced (revoke the old module, commission the new one) without touching anyone's access, and a module can never be moved to carry its grants to another door. |
 | Session-based admin authentication | Admin API and UI use a session cookie obtained via `POST /admin/v1/login`. The single-key Bearer token model did not support per-user identity, audit attribution (who archived this member), or role-based permission enforcement. |
 | Forward-only migrations | No down migrations; schema changes apply at startup. Some migrations drop or rebuild tables, so take a database backup before upgrading the server. |
 | Server-side access decisions | The ESP32 never decides access locally — it always asks the server. This centralizes policy, simplifies the firmware, and ensures the audit trail is complete. Offline behavior is a planned future enhancement. |

@@ -7,12 +7,6 @@ type ProvisionMemberRequest struct {
 	InactivityLimitDays *int   `json:"inactivity_limit_days,omitempty"` // nil = no inactivity policy
 }
 
-// ApprovePendingRequest promotes a pending_authorization member to active.
-type ApprovePendingRequest struct {
-	ExpiresAt           string `json:"expires_at,omitempty"`  // RFC 3339; omit for no hard deadline
-	InactivityLimitDays *int   `json:"inactivity_limit_days"` // required
-}
-
 type AttachCredentialRequest struct {
 	// CredentialID is the colon-separated hex UID (e.g. "04:A3:2B:1C"). The
 	// server hashes it; callers never supply a hash (hazard #1).
@@ -24,13 +18,14 @@ type MemberInfo struct {
 	UUID                string `json:"uuid"`
 	Label               string `json:"label,omitempty"`           // operator's optional name for the member
 	CredentialHash      string `json:"credential_hash,omitempty"` // hex prefix — full hash not exposed
-	Status              string `json:"status"`
+	State               string `json:"state"`                     // lifecycle state (store.MemberState)
+	InactiveReason      string `json:"inactive_reason,omitempty"` // hard_expiry or inactivity, while inactive
+	StateChangedAt      string `json:"state_changed_at"`
 	Enabled             bool   `json:"enabled"`
 	ExpiresAt           string `json:"expires_at,omitempty"`
 	InactivityLimitDays *int   `json:"inactivity_limit_days,omitempty"`
 	ActivatedAt         string `json:"activated_at,omitempty"`
 	LastAccessAt        string `json:"last_access_at,omitempty"`
-	ProvisioningStatus  string `json:"provisioning_status"`
 	CreatedAt           string `json:"created_at"`
 	CreatedByUUID       string `json:"created_by_uuid,omitempty"`
 	ArchivedAt          string `json:"archived_at,omitempty"`

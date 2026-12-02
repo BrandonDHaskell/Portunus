@@ -1,6 +1,6 @@
 # Portunus: Member Lifecycle and PEU Sponsor Plan
 
-> **Status: planned, not started.** This plan describes future work. Until it ships, members follow the model in [Database: `member_access`](database.md#member_access): a PEU capture creates a `pending_authorization` member that an account approves, and an expired member cannot return.
+> **Status: Phase 1 implemented** (states, the access decision and the expiry worker; see [Database: Member lifecycle states](database.md#member-lifecycle-states)). Phases 2 (reactivate and restore) and 3 (PEU sponsoring) are not started.
 
 ## 1. Why
 

@@ -16,6 +16,7 @@ const (
 	ActionMemberArchive          = "member.archive"
 	ActionMemberCapture          = "member.capture"        // a PEU captured a new card
 	ActionMemberExpire           = "member.expire"         // system: hard deadline or inactivity
+	ActionMemberState            = "member.state"          // a lifecycle state change with no action of its own
 	ActionArchiveStalePending    = "archive_stale_pending" // system: unapproved captures past their TTL
 
 	// Modules and doors
@@ -56,7 +57,7 @@ func AuditActions() []string {
 		ActionMemberCreate, ActionMemberCredentialAttach, ActionMemberApprove,
 		ActionMemberPolicyUpdate, ActionMemberLabel, ActionMemberDisable,
 		ActionMemberEnable, ActionMemberArchive, ActionMemberCapture,
-		ActionMemberExpire, ActionArchiveStalePending,
+		ActionMemberExpire, ActionMemberState, ActionArchiveStalePending,
 		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke, ActionModuleReplace,
 		ActionDoorRegister, ActionDoorRetire,
 		ActionDoorAuthGranted, ActionDoorAuthRevoked,

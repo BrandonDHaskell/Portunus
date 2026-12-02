@@ -43,9 +43,9 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 		{"ui attach credential", func(f uiFixture) {
 			form("/admin/ui/members/"+f.pending+"/credential", url.Values{"credential_id": {"04:11:22:33"}})(f)
 		}, "member.credential_attach", func(f uiFixture) string { return f.pending }},
-		{"ui approve", func(f uiFixture) {
-			form("/admin/ui/members/"+f.pending+"/approve", url.Values{"inactivity_limit_days": {"30"}})(f)
-		}, "member.approve", func(f uiFixture) string { return f.pending }},
+		{"ui first door (member page)", func(f uiFixture) {
+			form("/admin/ui/members/"+f.pending+"/authorizations", url.Values{"door_id": {"front"}})(f)
+		}, "member.state", func(f uiFixture) string { return f.pending }},
 		{"ui revoke grant (member page)", func(f uiFixture) {
 			form("/admin/ui/members/"+f.member+"/authorizations/front/revoke", nil)(f)
 		}, "door_auth.revoked", fixed("front")},
@@ -117,10 +117,9 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 	decodeJSON(t, f.rest(http.MethodPost, "/admin/v1/members", map[string]any{}, f.Admin), &created)
 	m := created.Member.UUID
 	f.rest(http.MethodPost, "/admin/v1/members/"+m+"/credential", map[string]string{"credential_id": "04:44:55:66"}, f.Admin)
-	f.rest(http.MethodPost, "/admin/v1/members/"+m+"/approve", map[string]any{"inactivity_limit_days": 30}, f.Admin)
 	f.rest(http.MethodPost, "/admin/v1/members/"+m+"/disable", nil, f.Admin)
 	f.rest(http.MethodPost, "/admin/v1/members/"+m+"/archive", nil, f.Admin)
-	for _, action := range []string{"member.create", "member.credential_attach", "member.approve", "member.disable", "member.archive"} {
+	for _, action := range []string{"member.create", "member.credential_attach", "member.disable", "member.archive"} {
 		got := f.auditFor(action, m)
 		if len(got) != 1 || got[0].ActorUUID != admin || got[0].Result != "success" {
 			t.Errorf("REST %s: %d entries %+v", action, len(got), got)

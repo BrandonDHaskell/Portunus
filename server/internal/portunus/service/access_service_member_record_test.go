@@ -28,13 +28,13 @@ func TestDecide_RecordsMatchedMember(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, tapDoor1, service.ReasonMemberDisabled, true},
-		{"member suspended", func(t *testing.T, f branchFixture) {
-			if err := f.ma.SetStatus(ctx, f.member, store.MemberStatusSuspended); err != nil {
-				t.Fatal(err)
-			}
-		}, tapDoor1, service.MemberStatusReason(store.MemberStatusSuspended), true},
+		{"member inactive", func(t *testing.T, f branchFixture) {
+			f.moveTo(t, store.MemberStateInactive)
+		}, tapDoor1, service.MemberStateReason(store.MemberStateInactive), true},
 		{"grant revoked", func(t *testing.T, f branchFixture) {
-			if err := f.mo.RevokeAuthorization(ctx, f.member, "door-1", ""); err != nil {
+			// An active member keeps its state when it loses its door.
+			f.moveTo(t, store.MemberStateActive)
+			if _, err := f.mo.RevokeAuthorization(ctx, f.member, "door-1", ""); err != nil {
 				t.Fatal(err)
 			}
 		}, tapDoor1, service.ReasonAuthorizationRevoked, true},
