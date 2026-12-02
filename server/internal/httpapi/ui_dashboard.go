@@ -36,7 +36,7 @@ type UIDashboard struct {
 
 	ShowDenials   bool // access_log.list
 	Denials24h    int
-	RecentDenials []types.AccessEvent
+	RecentDenials []types.AccessLogEntry
 
 	ShowUsers bool // admin_user.list
 	UserCount int
@@ -101,7 +101,12 @@ func (s *Server) handleUIDashboard(w http.ResponseWriter, r *http.Request) {
 			n, err := ds.DenialsWithin(ctx, dashboardDenialWindow)
 			if err == nil {
 				dash.Denials24h = n
-				dash.RecentDenials, err = ds.RecentDenials(ctx, dashboardDenialRows)
+				if s.accessLogService != nil {
+					denied := false
+					var page types.AccessLogPage
+					page, err = s.accessLogService.List(ctx, types.AccessLogQuery{Granted: &denied, Limit: dashboardDenialRows})
+					dash.RecentDenials = page.Entries
+				}
 			}
 			if err != nil {
 				unavailable("Recent denials", err)

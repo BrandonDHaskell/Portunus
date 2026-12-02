@@ -171,6 +171,10 @@ func main() {
 	if err != nil {
 		logger.Fatalf("dashboard service: %v", err)
 	}
+	accessLogSvc, err := service.NewAccessLogService(accessEventStore, moduleAdminStore, memberAccessStore)
+	if err != nil {
+		logger.Fatalf("access log service: %v", err)
+	}
 
 	// Acquire the serving certificate once. prod loads it from PEM files; ci
 	// generates an ephemeral self-signed cert in-process. Both the HTTP and the
@@ -207,6 +211,7 @@ func main() {
 		MemberAccessService:  memberAccessSvc,
 		DoorAuthService:      doorAuthSvc,
 		DashboardService:     dashboardSvc,
+		AccessLogService:     accessLogSvc,
 		HMACSecret:           cfg.HMACSecret,
 		ReplayStore:          sharedReplayStore,
 		DeviceAuthMonitor:    deviceAuthMonitor,

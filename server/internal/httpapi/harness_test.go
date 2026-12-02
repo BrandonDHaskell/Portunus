@@ -104,6 +104,10 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
+	accessLogSvc, err := service.NewAccessLogService(accessEventStore, moduleAdminStore, memberStore)
+	if err != nil {
+		t.Fatal(err)
+	}
 	heartbeatSvc := service.NewHeartbeatService(heartbeatStore, registry)
 	provisionSvc := service.NewProvisionService(registry, memberStore, accessEventStore, testCredentialHashSecret, auditStore)
 
@@ -120,6 +124,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		MemberAccessService:  service.NewMemberAccessService(memberStore, auditStore),
 		DoorAuthService:      service.NewDoorAuthorizationService(doorAuthStore, memberStore, auditStore),
 		DashboardService:     dashboardSvc,
+		AccessLogService:     accessLogSvc,
 		HMACSecret:           opts.HMACSecret,
 		ReplayStore:          replayStore,
 		DeviceAuthMonitor:    deviceAuth,

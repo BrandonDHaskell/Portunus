@@ -185,14 +185,6 @@ func TestDashboard_DenialsAndPending(t *testing.T) {
 	if n, err := f.svc.DenialsWithin(ctx, 24*time.Hour); err != nil || n != 2 {
 		t.Errorf("DenialsWithin(24h) = %d, %v; want 2", n, err)
 	}
-	got, err := f.svc.RecentDenials(ctx, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if len(got) != 2 || got[0].Reason != "credential_not_authorized" || got[1].Reason != "member_suspended" || got[0].DoorID != "front" || got[0].Granted {
-		t.Errorf("RecentDenials(2) = %+v", got)
-	}
-
 	if n, _ := f.svc.PendingCount(ctx); n != 0 {
 		t.Errorf("PendingCount with none = %d", n)
 	}

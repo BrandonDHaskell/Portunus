@@ -274,12 +274,6 @@ func (s *AccessService) recordEvent(
 	s.audit.mu.Unlock()
 }
 
-// ListEventsByCredential returns recent access events for the given credential
-// hash, newest-first, capped at limit rows. Used by the member detail UI.
-func (s *AccessService) ListEventsByCredential(ctx context.Context, credentialHash []byte, limit int) ([]store.AccessEventRecord, error) {
-	return s.eventStore.ListEventsByCredential(ctx, credentialHash, limit)
-}
-
 // bindingDenyReason returns the deny reason for a module that cannot open a
 // door, or "" when it can. lookupErr is ResolveModuleDoor's error, already
 // narrowed to nil or ErrNotFound.

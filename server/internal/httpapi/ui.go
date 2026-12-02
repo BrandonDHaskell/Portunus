@@ -46,7 +46,12 @@ type UIPageData struct {
 	MemberLabels   map[string]string
 	Member         *types.MemberInfo
 	Authorizations []types.DoorAuthorizationInfo
-	AccessEvents   []UIAccessEventInfo
+
+	// Activity is a detail page's recent door decisions; nil when the
+	// session may not read the access log.
+	Activity *UIActivity
+	// AccessLog is the access log page.
+	AccessLog *UIAccessLog
 
 	// Module and door management pages.
 	Modules []types.ModuleInfo
@@ -58,14 +63,6 @@ type UIPageData struct {
 	Door              *types.DoorInfo
 	// ShowAll includes revoked modules / retired doors in list pages.
 	ShowAll bool
-}
-
-// UIAccessEventInfo is a display-ready view of a single access event.
-type UIAccessEventInfo struct {
-	ModuleID   string
-	ReceivedAt string
-	Granted    bool
-	Reason     string
 }
 
 // HasPerm returns true if the given permission is in Role.Permissions.
@@ -111,6 +108,10 @@ var templateFuncs = template.FuncMap{
 	"moduleStateLabel": moduleStateLabel,
 	"moduleStateBadge": moduleStateBadge,
 	"staleAfterText":   staleAfterText,
+	// accessLogTable wraps entries for the shared "accessLogTable" partial
+	// with every column shown.
+	"accessLogTable": func(e []types.AccessLogEntry) UIAccessLogTable { return UIAccessLogTable{Entries: e} },
+	"dateValue":      dateValue,
 }
 
 // uiRenderer renders a named page template against the base layout.
@@ -119,7 +120,7 @@ type uiRenderer struct{}
 func (uiRenderer) render(w http.ResponseWriter, page string, data *UIPageData) {
 	t, err := template.New("base").
 		Funcs(templateFuncs).
-		ParseFS(uiFS, "templates/base.html", "templates/"+page+".html")
+		ParseFS(uiFS, "templates/base.html", "templates/partials/*.html", "templates/"+page+".html")
 	if err != nil {
 		http.Error(w, "template error: "+err.Error(), http.StatusInternalServerError)
 		return

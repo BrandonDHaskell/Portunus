@@ -624,6 +624,53 @@ List all door authorizations for a member.
 
 ---
 
+### Access log
+
+Recorded door decisions, newest first. Requires `access_log.list` (seeded for `admin` and `operator`, not `viewer`: the log records where people went). The admin UI shows the same data at `/admin/ui/access-events`, with the same query parameters.
+
+#### GET /admin/v1/access-events
+
+All query parameters are optional and combine with AND:
+
+| Parameter | Meaning |
+|---|---|
+| `door` | Door ID |
+| `module` | Module ID |
+| `member` | Member UUID. Decisions are attributed to the member whose credential matched, so a member's history survives a reissued card |
+| `result` | `granted` or `denied` |
+| `reason` | One decision reason from the table in `docs/database.md` |
+| `since`, `until` | A date (`2026-12-01`), a minute (`2026-12-01T08:30`) or RFC 3339; zone-less values are UTC. `since` is inclusive, `until` exclusive, and a date in `until` includes that whole day |
+| `before` | Page cursor: the `next_before` of the previous page |
+| `limit` | 1 to 200, default 50 |
+
+A malformed parameter returns `400 invalid_query` with a message naming it.
+
+**Response (200):**
+
+```json
+{
+  "ok": true,
+  "events": [
+    {
+      "id": 1042,
+      "received_at": "2026-12-01T08:31:07.120Z",
+      "door_id": "front",
+      "door_name": "Front Door",
+      "module_id": "pm-a1b2c3d4e5f6",
+      "member_uuid": "550e8400-e29b-41d4-a716-446655440000",
+      "member_label": "Ada Lovelace",
+      "granted": false,
+      "reason": "credential_not_authorized"
+    }
+  ],
+  "next_before": "1042"
+}
+```
+
+`member_uuid` and `member_label` are omitted when no enrolled member matched the card (or the member has no label); `door_id` and `door_name` when the module had no door. `next_before` is omitted on the last page. The credential hash is never returned. Events recorded before migration `0034` were attributed to members best effort (see `docs/database.md`).
+
+---
+
 ### System health
 
 #### GET /admin/v1/health

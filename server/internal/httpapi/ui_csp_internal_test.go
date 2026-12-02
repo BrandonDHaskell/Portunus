@@ -66,6 +66,11 @@ func TestTemplatesHaveNoInlineCode(t *testing.T) {
 	if err != nil || len(names) == 0 {
 		t.Fatalf("no templates found: %v", err)
 	}
+	partials, err := fs.Glob(uiFS, "templates/partials/*.html")
+	if err != nil || len(partials) == 0 {
+		t.Fatalf("no partials found: %v", err)
+	}
+	names = append(names, partials...)
 	for _, name := range names {
 		b, err := fs.ReadFile(uiFS, name)
 		if err != nil {

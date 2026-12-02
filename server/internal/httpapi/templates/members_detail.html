@@ -227,42 +227,5 @@
   {{end}}
 </div>
 
-<!-- ── Access Event History ───────────────────────────────────────────────── -->
-<div class="card">
-  <h2 class="mt-0">Recent Access Events</h2>
-  {{if .AccessEvents}}
-  <table>
-    <thead>
-      <tr>
-        <th>Module</th>
-        <th>Time (UTC)</th>
-        <th>Result</th>
-        <th>Reason</th>
-      </tr>
-    </thead>
-    <tbody>
-    {{range .AccessEvents}}
-      <tr>
-        <td class="font-mono">{{.ModuleID}}</td>
-        <td class="text-muted text-sm">{{.ReceivedAt}}</td>
-        <td>
-          {{if .Granted}}
-            <span class="badge badge-green">Granted</span>
-          {{else}}
-            <span class="badge badge-red">Denied</span>
-          {{end}}
-        </td>
-        <td class="text-muted text-sm">{{.Reason}}</td>
-      </tr>
-    {{end}}
-    </tbody>
-  </table>
-  {{else if .Member}}
-    {{if .Member.CredentialHash}}
-      <p class="text-muted">No access events recorded yet.</p>
-    {{else}}
-      <p class="text-muted">No credential attached — access events will appear here once a credential is enrolled.</p>
-    {{end}}
-  {{end}}
-</div>
+{{template "activityPanel" .Activity}}
 {{end}}

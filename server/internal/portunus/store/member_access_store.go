@@ -51,6 +51,13 @@ type MemberAccessRecord struct {
 	Label string
 }
 
+// MemberLabelReader resolves members' labels for display.
+type MemberLabelReader interface {
+	// MemberLabels returns the label of each given member that has one;
+	// members without a label, and unknown UUIDs, are absent.
+	MemberLabels(ctx context.Context, uuids []string) (map[string]string, error)
+}
+
 // MemberAccessStore manages the member_access lifecycle.
 type MemberAccessStore interface {
 	// CreateMember inserts a new member_access row with the given identity and

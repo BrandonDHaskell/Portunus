@@ -45,13 +45,3 @@ type ModuleHealth struct {
 	// ModuleStateSignatureFailing.
 	SignatureFailures int64
 }
-
-// AccessEvent is a recorded door decision, for display.
-type AccessEvent struct {
-	ID         int64
-	ModuleID   string
-	DoorID     string
-	ReceivedAt time.Time
-	Granted    bool
-	Reason     string
-}

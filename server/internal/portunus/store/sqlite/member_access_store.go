@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"encoding/json"
 	"fmt"
 	"time"
 
@@ -70,6 +71,34 @@ func (s *MemberAccessStore) ListMembers(ctx context.Context) ([]store.MemberAcce
 		return nil, fmt.Errorf("ListMembers: %w", err)
 	}
 	return scanMemberAccessRows(rows)
+}
+
+// MemberLabels looks the UUIDs up in one query: they are bound as a single
+// JSON array and expanded by json_each, so no SQL is built from them.
+func (s *MemberAccessStore) MemberLabels(ctx context.Context, uuids []string) (map[string]string, error) {
+	out := map[string]string{}
+	if len(uuids) == 0 {
+		return out, nil
+	}
+	list, err := json.Marshal(uuids)
+	if err != nil {
+		return nil, fmt.Errorf("MemberLabels: %w", err)
+	}
+	rows, err := s.db.QueryContext(ctx, `
+SELECT uuid, label FROM member_access
+WHERE label IS NOT NULL AND uuid IN (SELECT value FROM json_each(?));`, string(list))
+	if err != nil {
+		return nil, fmt.Errorf("MemberLabels: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id, label string
+		if err := rows.Scan(&id, &label); err != nil {
+			return nil, fmt.Errorf("MemberLabels scan: %w", err)
+		}
+		out[id] = label
+	}
+	return out, rows.Err()
 }
 
 func (s *MemberAccessStore) ListPendingAuthorizations(ctx context.Context) ([]store.MemberAccessRecord, error) {
