@@ -25,7 +25,7 @@ The standard door-control module. Provides:
 
 ### PROVISIONING_CONSOLE
 
-A single-scan credential capture console (the PEU). No door-strike hardware required. Provides:
+A single-scan credential capture unit, the PEU (provisioning/enrollment unit). No door-strike hardware required. Provides:
 
 - MFRC522 RFID credential reading over SPI
 - an optional arm button that wakes the console and arms it for one capture
@@ -352,7 +352,7 @@ The top-level variant choice selects which firmware role this module performs. S
 | `PORTUNUS_MODULE_TYPE_ACCESS_POINT` | choice | Default — standard door-control module using `SystemFSM` |
 | `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` | choice | Single-scan capture console (PEU) using `ProvisioningFSM` |
 
-When `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` is selected, a **Provisioning Console Settings (PEU)** submenu becomes visible:
+When `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` is selected, a **PEU Settings** submenu becomes visible:
 
 | Option | Type | Default | Description |
 |---|---|---|---|
@@ -443,7 +443,7 @@ These are the default GPIO assignments from `main/Kconfig.projbuild`; change the
 | Door strike | 5 |
 | Reed switch | 6 |
 | Status LED | 7 |
-| Arm button (provisioning console only) | 8 |
+| Arm button (PEU only) | 8 |
 
 Default polarities: the strike is active-high (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=n`), the reed switch is normally open (`PORTUNUS_REED_SWITCH_NC=n`), the LED is active-high, and the arm button is active-low with the internal pull-up (`PORTUNUS_ARM_BUTTON_ACTIVE_LOW=y`).
 

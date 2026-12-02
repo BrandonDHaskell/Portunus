@@ -2,7 +2,7 @@
 
 System architecture for the Portunus door access control system.
 
-**Last updated:** April 2026
+**Last updated:** December 2, 2026
 
 ---
 
@@ -247,13 +247,16 @@ The server follows a conventional Go layered architecture: transport → service
         │                     │
         │ HeartbeatService    │    records telemetry, checks device registry
         │ AccessService       │    evaluates credential against policy, records audit event
-        │ ProvisionService    │    provisioning-console captures → pending members
+        │ ProvisionService    │    PEU captures → pending members
         │ AdminService        │    module and door lifecycle (nothing is deleted)
         │ AuthService         │    session-based admin authentication
-        │ AdminUserService    │    admin user accounts and role assignment
+        │ AdminUserService    │    accounts and role assignment
         │ RoleService         │    role and permission management
-        │ MemberAccessService │    member lifecycle (provision, disable, archive)
+        │ MemberAccessService │    member lifecycle (provision, label, disable, archive)
         │ DoorAuthorizationService │ per-member per-door authorization grants
+        │ DashboardService    │    read-only: what needs attention now
+        │ AccessLogService    │    read-only: door decisions, filtered and paged
+        │ AuditLogService     │    read-only: console and system actions
         │ DeviceRegistry      │    IsKnown() / NoteSeen() for module identity
         │ DeviceAuthMonitor   │    per-module count of failed request signatures
         │ HeartbeatPruner     │    background goroutine, retention-based cleanup
@@ -267,10 +270,10 @@ The server follows a conventional Go layered architecture: transport → service
         │                     │
         │ HeartbeatStore      │    UpsertHeartbeat, PruneOlderThan
         │ DeviceStore         │    IsKnown, MarkSeen
-        │ AccessEventStore    │    RecordEvent (access decision audit)
-        │ AuditStore          │    admin action audit log
+        │ AccessEventStore    │    RecordEvent, ListEvents (door decisions)
+        │ AuditStore          │    RecordAuditEntry, ListAudit (admin actions)
         │ ModuleAdminStore    │    CommissionModule, RevokeModule, door register/retire
-        │ AdminUserStore      │    admin user account records
+        │ AdminUserStore      │    account records
         │ SessionStore        │    active session persistence
         │ RoleStore           │    roles and permission sets
         │ MemberAccessStore   │    member lifecycle state and credential links
@@ -289,9 +292,17 @@ The server follows a conventional Go layered architecture: transport → service
 
 The server exposes two concurrent transport interfaces, both delegating to the same service layer:
 
-**HTTP (httpapi/)**: Handles device endpoints (`POST /v1/heartbeat`, `POST /v1/access_request`, `POST /v1/provision_credential`) and admin endpoints (`/admin/v1/*`). An admin web UI is served at `/admin/ui/`. Device endpoints accept both JSON and protobuf (`application/x-protobuf`) request bodies. Admin API endpoints are JSON-only. The middleware chain applies logging → session resolution → HMAC signature verification and, for access requests, the nonce and timestamp replay check (device paths only) → routing.
+**HTTP (httpapi/)**: Handles device endpoints (`POST /v1/heartbeat`, `POST /v1/access_request`, `POST /v1/provision_credential`) and admin endpoints (`/admin/v1/*`). An admin web UI is served at `/admin/ui/` (described below). Device endpoints accept both JSON and protobuf (`application/x-protobuf`) request bodies. Admin API endpoints are JSON-only. The middleware chain applies logging → session resolution → HMAC signature verification and, for access requests, the nonce and timestamp replay check (device paths only) → routing.
 
 **gRPC (grpcapi/)**: Implements `PortunusService` with `SendHeartbeat`, `RequestAccess` and `ProvisionCredential`. This is the transport current firmware uses. Runs on a separate port and co-exists with the HTTP server, with the same TLS cert. Uses interceptors for logging, HMAC verification and replay checks. Enabled by setting `PORTUNUS_GRPC_ADDR`.
+
+**Admin web UI (httpapi/ui*.go)**: Server-rendered HTML with htmx, using the same session cookie and RBAC checks as the admin REST API, and calling the same services. Its pages:
+
+- **Dashboard** (`/admin/ui/`): what needs attention now: module health (stale after `PORTUNUS_MODULE_STALE_AFTER_SECONDS` without contact, or failing request signatures), pending enrollments, denials in the last 24 hours with the latest listed, and a warning when door decisions are not being recorded.
+- **Access log** (`/admin/ui/access-events`) and **audit log** (`/admin/ui/audit`): filtered, keyset-paged lists of door decisions and of console and system actions. Each member, door and module page has an Activity panel from the access log; each member, door, module, console account and role page has a History panel from the audit log.
+- **Members, doors, modules, accounts and roles**: list pages with filters, plus the lifecycle flows: approve a pending member, label, disable and archive a member; register and retire a door; commission, replace and revoke a module; create, disable, expire and reset the password of a console account, and link it to a member; create, edit, archive and restore a role.
+
+A locked-out console can be recovered on the host with `portunus-server admin reset-password` (see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account)).
 
 Both transports share one replay store, so a nonce cannot be replayed across them, and both sign access decisions through `internal/devicesig`.
 
@@ -303,15 +314,17 @@ Both transports convert protobuf/JSON requests into domain types (`types.Heartbe
 
 **AccessService**: The access decision engine. Validates module ID and credential ID, checks module registration via `DeviceRegistry.IsKnown()`, then evaluates the credential against the active policy. The policy is: (1) the `AllowAll` flag (dev/testing bypass, forbidden in `prod`), otherwise (2) the member path: hash the raw UID with `HashCredentialID`, look up the member, require active, enabled and approved, resolve the module to its door (only an access control unit on a door in service qualifies), then require a non-revoked, non-expired authorization for that door. There is no other path: `main.go` wires the member and authorization stores and `AccessService.Validate()` refuses to start without them, so a mis-wired server fails loudly instead of falling back to a weaker check. Every decision is recorded in the access event audit log (best-effort: a failed audit write never blocks a decision, and is reported on `GET /admin/v1/health`).
 
-**ProvisionService**: Handles `ProvisionCredential` from provisioning consoles: checks the module is a commissioned provisioning console, hashes the raw UID with `HashCredentialID`, and creates a `pending_authorization` member for an admin to approve.
+**ProvisionService**: Handles `ProvisionCredential` from PEUs: checks the module is a commissioned PEU, hashes the raw UID with `HashCredentialID`, and creates a `pending_authorization` member for an admin to approve.
 
-**AdminService**: Module and door lifecycle: commission a discovered module (its type and door are then fixed), edit its display name and location, revoke it (permanent); register and retire doors (permanent, IDs never reused). Nothing is deleted. Every change is written to the admin audit log. Credentials are not managed here: they belong to members (`MemberAccessService`).
+**AdminService**: Module and door lifecycle: commission a discovered module (its type and door are then fixed), edit its display name and location, replace its hardware (a discovered module takes over its door, type and name, and the old one is revoked, in one transaction), revoke it (permanent); register and retire doors (permanent, IDs never reused). Nothing is deleted. Every change is written to the admin audit log. Credentials are not managed here: they belong to members (`MemberAccessService`).
 
-**AuthService / AdminUserService / RoleService**: Session-based admin authentication. `AuthService` handles login, logout, and session validation via a session cookie. `AdminUserService` manages admin user accounts and their role assignments. `RoleService` manages roles and the permission sets attached to them.
+**AuthService / AdminUserService / RoleService**: Session-based admin authentication. `AuthService` handles login, logout, and session validation via a session cookie. `AdminUserService` manages accounts and their role assignments. `RoleService` manages roles and the permission sets attached to them.
 
 **MemberAccessService**: Member lifecycle management. Handles creating members (optional expiry and inactivity limit; members have no role), attaching a credential (the raw UID is hashed with `HashCredentialID`; it is never stored), approving pending members, disabling, and archiving. Interacts with the `ExpiryWorker` for time-based expiry.
 
 **DoorAuthorizationService**: Manages per-member per-door authorization grants. An authorization records which member may open which physical door, who granted it, and an optional expiry. Revocation records `revoked_at` and the revoking admin's UUID. Because grants name doors, replacing the module on a door changes nobody's access.
+
+**DashboardService / AccessLogService / AuditLogService**: Read-only services behind the dashboard, the two log pages and the Activity and History panels. They never write; who may read is checked by the caller (`access_log.list`, `audit_log.list`).
 
 **DeviceRegistry**: Thin wrapper around `DeviceStore` that defines the "known" predicate: a module is known if it is commissioned, enabled, and not revoked. Unknown modules still get their heartbeats and access attempts recorded (for observability), but access is always denied.
 
@@ -354,7 +367,7 @@ The server also serves the same protobuf messages over **HTTP/1.1** (`Content-Ty
 |---|---|---|---|
 | `SendHeartbeat` | `HeartbeatRequest` (module_id, firmware_version, uptime_s, door_closed, rssi_dbm, ip, free_heap_bytes, sequence, reader_ok, strike_ok, dropped_events) | `HeartbeatResponse` (ok, known, module_id, server_time) | Periodic health telemetry; `server_time` also sets the module clock |
 | `RequestAccess` | `AccessRequest` (module_id, credential_id, door_closed, requested_at, nonce) | `AccessResponse` (ok, known, granted, reason, module_id, server_time) | Credential tap → access decision, signed and bound to the nonce |
-| `ProvisionCredential` | `ProvisionCredentialRequest` (module_id, credential_uid) | `ProvisionCredentialResponse` (member_uuid, status, detail) | Provisioning-console capture → pending member |
+| `ProvisionCredential` | `ProvisionCredentialRequest` (module_id, credential_uid) | `ProvisionCredentialResponse` (member_uuid, status, detail) | PEU capture → pending member |
 
 ---
 
@@ -384,9 +397,11 @@ The server also serves the same protobuf messages over **HTTP/1.1** (`Content-Ty
 Admin console side:  admin_users ─ roles ─ role_permissions,  sessions,  audit_log
 ```
 
+Records in these tables are kept rather than deleted; heartbeats, console sessions and saved role permission sets are the exceptions. See [Records are kept](database.md#records-are-kept).
+
 **doors**: Physical door locations, the thing members are granted. A door can have zero or more modules installed. Doors are retired, never deleted, and their IDs are never reused.
 
-**modules**: Access module devices, with a `module_type` (`access_control_unit` or `provisioning_enrollment_unit`). An access control unit opens exactly one door; a provisioning console has no door and carries a human-readable `location`. A module's lifecycle is: auto-created on first contact (discovered, `enabled=0`) → commissioned once (via the admin API or UI, `enabled=1`, `commissioned_at_ms` set, type and door fixed) → optionally revoked (`revoked_at_ms` set, permanent). A module is "known" only when commissioned, enabled, and not revoked. Rows are never deleted, so a module ID is never reused; SQLite triggers (migration `0030`) enforce this as well.
+**modules**: Access module devices, with a `module_type` (`access_control_unit`, an ACU, or `provisioning_enrollment_unit`, a PEU: provisioning/enrollment unit). An ACU opens exactly one door; a PEU has no door and carries a human-readable `location`. A module's lifecycle is: auto-created on first contact (discovered, `enabled=0`) → commissioned once (via the admin API or UI, `enabled=1`, `commissioned_at_ms` set, type and door fixed) → optionally revoked (`revoked_at_ms` set, permanent). A module is "known" only when commissioned, enabled, and not revoked. Rows are never deleted, so a module ID is never reused; SQLite triggers (migration `0030`) enforce this as well.
 
 **module_heartbeats**: Telemetry log. Each row records one heartbeat with the module's reported health data (including door state, reader and strike health, dropped events). Subject to retention-based pruning.
 
@@ -402,7 +417,7 @@ The admin console tables (accounts, roles, permissions, sessions and the admin `
 
 The database uses WAL (Write-Ahead Logging) journal mode for concurrent read/write access, `synchronous=NORMAL` for a performance/safety balance, and a 5-second busy timeout. Foreign keys are enforced. Indexes cover the primary query patterns: module lookups by last_seen, heartbeat queries by module+time, access event queries by module+time and credential+time, and retention-based pruning by timestamp.
 
-Schema migrations are embedded in the server binary and applied automatically on startup inside transactions. Each migration is tracked in a `schema_migrations` table. Migrations are forward-only (there are no down migrations), and some drop or rebuild tables (for example 0016, 0018 and 0023), so an older server binary is not guaranteed to run against a newer schema: back up the database before upgrading.
+Schema migrations are embedded in the server binary and applied automatically on startup inside transactions. Each migration is tracked in a `schema_migrations` table. Migrations are forward-only (there are no down migrations), and some drop or rebuild tables (for example 0016, 0018 and 0023). At startup the server checks the schema: it applies migrations it knows that are pending, and refuses to start if the database has migrations it does not know (a downgrade or the wrong file). Back up the database before upgrading.
 
 ---
 
@@ -430,7 +445,7 @@ Access requests carry a 16-byte nonce and a timestamp; the server rejects a reus
 
 ### Credential ID protection
 
-Raw RFID credential UIDs are never stored on the server. Every path (admin UI, admin REST, provisioning console capture, access decision) turns the UID into bytes and hashes it with `HashCredentialID`: keyed HMAC-SHA256 with `PORTUNUS_CREDENTIAL_HASH_SECRET`. The provisioning console sends the raw UID bytes over TLS and the server hashes them exactly as the door lookup does. The keyed HMAC prevents offline dictionary attacks against a stolen database.
+Raw RFID credential UIDs are never stored on the server. Every path (admin UI, admin REST, PEU capture, access decision) turns the UID into bytes and hashes it with `HashCredentialID`: keyed HMAC-SHA256 with `PORTUNUS_CREDENTIAL_HASH_SECRET`. The PEU sends the raw UID bytes over TLS and the server hashes them exactly as the door lookup does. The keyed HMAC prevents offline dictionary attacks against a stolen database.
 
 ### Admin API authentication
 
@@ -458,7 +473,7 @@ The HMAC pre-shared key, WiFi credentials and server address are stored in the `
 | Dual transport (HTTP + gRPC) | HTTP/1.1 is simpler to debug and works with curl. gRPC provides bidirectional streaming for future features. Both share the same protobuf messages. |
 | HMAC over a canonical projection (gRPC) | Application-level authentication independent of TLS, computed over named fields so Nanopb and Go protobuf encoding differences cannot break it. Verifies that the message came from a holder of the shared secret, not just any TLS client. |
 | Keyed HMAC-SHA256 credential hashing | Protects credential UIDs at rest with a server-side secret. Unlike bare SHA-256, keyed hashing prevents offline rainbow-table attacks on a stolen database. Secret set via `PORTUNUS_CREDENTIAL_HASH_SECRET`; required in prod. |
-| One hashing scheme, done on the server | The provisioning console sends the raw UID bytes over TLS and the server hashes them with `HashCredentialID`, the same function the door lookup uses. An earlier on-device SHA-256 step was removed (P0-1) because it made enrolled cards fail to match at the door. |
+| One hashing scheme, done on the server | The PEU sends the raw UID bytes over TLS and the server hashes them with `HashCredentialID`, the same function the door lookup uses. An earlier on-device SHA-256 step was removed (P0-1) because it made enrolled cards fail to match at the door. |
 | Two firmware variants, shared layers | ACCESS_POINT and PROVISIONING_CONSOLE select different FSMs at compile time via Kconfig but share all drivers, interfaces, and services. Adding a new variant only requires a new core FSM — no changes to hardware or transport layers. |
 | Member + door authorization model | Access decisions check member status (active, enabled, approved) and a per-door authorization record. Grants name the physical door, not the module on it, so hardware can be replaced (revoke the old module, commission the new one) without touching anyone's access, and a module can never be moved to carry its grants to another door. |
 | Session-based admin authentication | Admin API and UI use a session cookie obtained via `POST /admin/v1/login`. The single-key Bearer token model did not support per-user identity, audit attribution (who archived this member), or role-based permission enforcement. |

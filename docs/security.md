@@ -2,7 +2,7 @@
 
 Current security model, implemented controls, and known limitations for the Portunus snapshot in this repository.
 
-**Last updated:** November 27, 2026
+**Last updated:** December 2, 2026
 
 For a gap analysis against IEC 62443 SL2 and the hardening roadmap, see [IEC 62443 gap analysis](iec62443_gap_analysis.md).
 
@@ -46,6 +46,7 @@ A key detail in the current implementation: several controls are **configuration
 | Keyed HMAC-SHA256 hashing of credential IDs | Implemented | Credential registration, access checks, audit events |
 | Member + door authorization access path | Implemented | Production access decision path; per door since migration `0030` |
 | Permanent module and door identity | Implemented | Commissioned modules keep their door and type, revoke and retire are permanent, IDs are never reused; enforced in the service and by SQLite triggers (`0030`) |
+| Records are kept | Implemented; two delete paths remain | Members and roles are archived, grants revoked, accounts disabled; heartbeats are pruned by design, and console sessions and replaced role permission rows are still deleted. See [Records are kept](database.md#records-are-kept) |
 | Request body size limits | Implemented | HTTP API handlers |
 | Read-header timeout | Implemented | HTTP server |
 | Serialized SQLite writes | Implemented | DB worker |
@@ -249,7 +250,7 @@ Scoped to the doors the acting admin's linked member currently holds. An admin c
 ### Fail-closed properties
 
 - **Unlinked admin:** an admin without a `member_uuid` link who holds only `grant_held` cannot grant anything: scope resolves to the empty set.
-- **Lapsed link:** if the admin's linked member row is archived, suspended, or has its authorizations revoked, the scope closes automatically via ON DELETE SET NULL on `admin_users.member_uuid` and the door's standard member-status checks.
+- **Lapsed link:** scope is checked against the linked member on every grant and revoke (`checkHeldScope`). If that member is archived, suspended, expired or disabled, or no longer holds an active grant on the door, the request is refused with `grant_out_of_scope` and a `failure` audit entry (`actor_member_inactive` or `actor_lacks_door_access`). The link itself is not cleared: members are never deleted, so the `ON DELETE SET NULL` on `admin_users.member_uuid` never fires (see [Records are kept](database.md#records-are-kept)).
 - **Scope is evaluated at grant time only.** Existing grants are not cascaded when a grantor later loses access.
 
 ### Last-admin protection
@@ -332,7 +333,7 @@ Administrative changes are recorded in `audit_log` by the service layer, so the 
 | Modules and doors | `module.commission`, `module.update_details` (with the previous name and location), `module.revoke`, `module.replace` (hardware swap, naming both modules; recorded with the new module's `module.commission` and the old one's `module.revoke`), `door.register`, `door.retire` |
 | Door access | `door_auth.granted`, `door_auth.revoked` |
 | Roles | `role.create`, `role.update` (with the previous name and description), `role.permissions_set` (with the permissions added and removed), `role.archive` and `role.restore` (with the role's name; a refusal because accounts hold the role records how many). Roles are archived, never deleted; `role.delete` appears only in entries written before migration `0037`. Refusals record `role_exists`, `role_in_use`, `role_archived`, `role_not_archived`, `name_required`, `invalid_name`, `system_role`, `role_not_found`, `admin_role_immutable` or `permission_not_held` |
-| Console accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.enabled`, `admin_user.disabled`, `admin_user.expiry_set`, `admin_user.member_linked`, `admin_user.password_change` (revokes all sessions), `admin_user.password_reset` (by another admin, or the host command as a `cli` actor with the OS user and host; ends the account's sessions; never records the password), `admin_user.logout` |
+| Accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.enabled`, `admin_user.disabled`, `admin_user.expiry_set`, `admin_user.member_linked`, `admin_user.password_change` (revokes all sessions), `admin_user.password_reset` (by another admin, or the host command as a `cli` actor with the OS user and host; ends the account's sessions; never records the password), `admin_user.logout` |
 
 Audit writes are best-effort: a failed write never blocks the action, matching the availability-first policy for access events. Credential hashes are never written to `audit_log`, and neither are member labels: a label is personal data and the audit log is never pruned, so a name written there could not be removed by archiving the member with `clear_label`.
 
@@ -366,9 +367,9 @@ The admin API uses **session-cookie-based authentication**, separate from the de
 
 The `admin_users.must_change_pw` flag is set to `1` on new accounts. An account in this state can authenticate, but any request other than `POST /admin/v1/change-password` is rejected until the password is changed. This enforces a password reset on the bootstrap admin account before the UI can be used.
 
-### Admin accounts and RBAC
+### Accounts and RBAC
 
-Admin users are linked to RBAC roles via `admin_users.role_id`. The role controls which named permissions the account holds. An archived role (permission `role.archive`, which also restores) cannot be given to an account, and a role an account holds cannot be archived, so no account ever holds an archived role. An account with `enabled = 0` cannot log in regardless of credentials or session state.
+Accounts are linked to RBAC roles via `admin_users.role_id`. The role controls which named permissions the account holds. An archived role (permission `role.archive`, which also restores) cannot be given to an account, and a role an account holds cannot be archived, so no account ever holds an archived role. An account with `enabled = 0` cannot log in regardless of credentials or session state.
 
 The admin role holds every permission defined in the `permissions` package, across module, door, admin-user, role, member, door-auth, and audit-log groups. The `permissions.All()` function is the single authoritative list. The grant/revoke permissions for door authorizations are scoped: `door_auth.grant_any` / `door_auth.revoke_any` are unscoped (held by `admin`); `door_auth.grant_held` / `door_auth.revoke_held` are scoped to doors the actor's linked member currently holds (held by `operator`).
 
