@@ -144,9 +144,12 @@
       <label class="text-sm"><input type="checkbox" name="clear_label" value="1" checked> Also clear the label</label>
       {{end}}
       <button class="btn btn-danger" type="submit"
-        data-confirm="Archive this member? This cannot be easily undone.">Archive</button>
+        data-confirm="Archive this member? Their door access is revoked and this cannot be easily undone.">Archive</button>
     </form>
   </div>
+  {{with $.ActiveGrantDoors}}
+  <p class="text-muted text-sm mt-1 mb-0" id="archive-revokes">Archiving also revokes their access to {{range $i, $d := .}}{{if $i}}, {{end}}<a href="/admin/ui/doors/{{$d}}">{{$d}}</a>{{end}}.</p>
+  {{end}}
 </div>
 {{end}}
 {{end}}{{/* end with .Member */}}

@@ -25,7 +25,8 @@ func (failingModuleStore) CommissionModule(context.Context, string, string, stor
 func (failingModuleStore) UpdateModuleDetails(context.Context, string, store.ModuleDetails) (store.ModuleDetails, error) {
 	return store.ModuleDetails{}, errDB
 }
-func (failingModuleStore) RevokeModule(context.Context, string) error { return errDB }
+func (failingModuleStore) ReplaceModule(context.Context, string, string) error { return errDB }
+func (failingModuleStore) RevokeModule(context.Context, string) error          { return errDB }
 func (failingModuleStore) GetModule(context.Context, string) (*store.ModuleRecord, error) {
 	return nil, errDB
 }

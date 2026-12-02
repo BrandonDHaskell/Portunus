@@ -131,6 +131,7 @@ func (f uiFixture) pages() []string {
 		"/admin/ui/doors/front",
 		"/admin/ui/doors/rear",
 		"/admin/ui/modules/pm-0000000000e1",
+		"/admin/ui/modules/pm-0000000000a1/replace",
 		"/admin/ui/access-events",
 		"/admin/ui/access-events?result=denied&member=" + f.member,
 		"/admin/ui/access-events?until=2001-01-01",
@@ -368,7 +369,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	}
 	render("revoked grant, linked and expiring account")
 
-	if err := f.Members.ArchiveMember(ctx, f.member, "", false); err != nil {
+	if _, err := f.Members.ArchiveMember(ctx, f.member, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Conn.Exec(`UPDATE modules SET revoked_at_ms = 1, enabled = 0 WHERE module_id = 'pm-0000000000a1'`); err != nil {

@@ -101,20 +101,22 @@ type MemberAccessStore interface {
 
 	// ArchiveMember transitions a member to archived status and records who
 	// performed the action and when.
-	// With clearLabel it also clears the label, in the same transaction.
-	ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) error
+	// In the same transaction it revokes the member's active door grants
+	// (returning their door IDs, sorted), so no door lists an archived
+	// member as having access; with clearLabel it also clears the label.
+	ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) (revokedDoors []string, err error)
 
 	// ExpireByHardDeadline sets status = 'expired' for all active records
 	// where expires_at_ms is non-null and <= cutoff. Returns the number of rows
 	// transitioned.
-	ExpireByHardDeadline(ctx context.Context, cutoff time.Time) (int, error)
+	ExpireByHardDeadline(ctx context.Context, cutoff time.Time) (expired []string, err error)
 
 	// ExpireByInactivity sets status = 'expired' for active records where
 	// inactivity_limit_days is non-null and
 	// COALESCE(last_access_at_ms, activated_at_ms, created_at_ms) +
 	// inactivity_limit_days*86400000 <= now. Returns the number of rows
 	// transitioned.
-	ExpireByInactivity(ctx context.Context, now time.Time) (int, error)
+	ExpireByInactivity(ctx context.Context, now time.Time) (expired []string, err error)
 
 	// ApprovePending promotes a pending_authorization member to active: sets
 	// status and provisioning_status to active, records activated_at_ms and the

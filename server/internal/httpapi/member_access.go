@@ -231,7 +231,8 @@ func (s *Server) handleAdminArchiveMember(w http.ResponseWriter, r *http.Request
 		archivedByUUID = sess.AdminUUID
 	}
 
-	if err := s.memberAccessService.Archive(r.Context(), memberUUID, archivedByUUID, clearLabel); err != nil {
+	doors, err := s.memberAccessService.Archive(r.Context(), memberUUID, archivedByUUID, clearLabel)
+	if err != nil {
 		if errors.Is(err, service.ErrMemberNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "member not found")
 			return
@@ -241,7 +242,13 @@ func (s *Server) handleAdminArchiveMember(w http.ResponseWriter, r *http.Request
 		return
 	}
 	s.logger.Printf("admin: archived member %s by %s", memberUUID, archivedByUUID)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "member_uuid": memberUUID, "status": "archived"})
+	if doors == nil {
+		doors = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "member_uuid": memberUUID, "status": "archived",
+		"revoked_grants": len(doors), "revoked_doors": doors,
+	})
 }
 
 // ── helpers ──────────────────────────────────────────────────────────────────

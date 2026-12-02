@@ -48,6 +48,14 @@ type UIPageData struct {
 	MemberLabels   map[string]string
 	Member         *types.MemberInfo
 	Authorizations []types.DoorAuthorizationInfo
+	// ActiveGrantDoors are the doors a member holds an active grant on:
+	// what archiving them would revoke.
+	ActiveGrantDoors []string
+	// RetireBlockers are a door's active modules, which must be revoked (or
+	// replaced elsewhere) before the door can be retired; ActiveGrants is how
+	// many grants retiring would revoke.
+	RetireBlockers []types.ModuleInfo
+	ActiveGrants   int
 
 	// Activity is a detail page's recent door decisions; nil when the
 	// session may not read the access log.
@@ -281,6 +289,28 @@ func requireUIEitherPermission(perm1, perm2 string, next http.HandlerFunc) http.
 		if !sess.HasPermission(perm1) && !sess.HasPermission(perm2) {
 			http.Redirect(w, r, "/admin/ui/?flash=Insufficient+permissions&ft=error", http.StatusSeeOther)
 			return
+		}
+		next(w, r)
+	}
+}
+
+// requireUIAllPermissions is requireAllPermissions for UI routes.
+func requireUIAllPermissions(perms []string, next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		sess := sessionFromContext(r.Context())
+		if sess == nil {
+			http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
+			return
+		}
+		if sess.MustChangePW {
+			http.Redirect(w, r, "/admin/ui/change-password", http.StatusSeeOther)
+			return
+		}
+		for _, p := range perms {
+			if !sess.HasPermission(p) {
+				http.Redirect(w, r, "/admin/ui/?flash=Insufficient+permissions&ft=error", http.StatusSeeOther)
+				return
+			}
 		}
 		next(w, r)
 	}

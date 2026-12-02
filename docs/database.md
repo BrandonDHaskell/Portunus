@@ -320,7 +320,7 @@ The audit log viewer pages newest first on `(occurred_at_ms, id)`. New entries g
 | `idx_audit_log_action_time` | `action, occurred_at_ms, id` |
 | `idx_audit_log_resource_time` | `resource_type, resource_id, occurred_at_ms, id` |
 
-Members appear under two resource types: `member` (admin actions, PEU captures) and `member_access` (the expiry worker). A door grant (`door_auth.*`) is recorded with `resource_type = 'door_authorization'` and the door as `resource_id`; the member is in `details.member_uuid`.
+Members appear under two resource types: `member` (admin actions, PEU captures, and the expiry worker's per-member `member.expire` entries) and `member_access` (the stale-capture sweep, and `member.expire` entries written before expiries were recorded per member, which hold a count and no member). A door grant (`door_auth.*`) is recorded with `resource_type = 'door_authorization'` and the door as `resource_id`; the member is in `details.member_uuid`.
 
 ---
 

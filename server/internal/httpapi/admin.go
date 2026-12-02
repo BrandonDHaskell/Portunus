@@ -73,6 +73,12 @@ func (s *Server) writeModuleError(w http.ResponseWriter, op string, err error) {
 		writeError(w, http.StatusConflict, "module_already_commissioned", err.Error())
 	case errors.Is(err, service.ErrModuleRevoked):
 		writeError(w, http.StatusConflict, "module_revoked", err.Error())
+	case errors.Is(err, service.ErrModuleNotCommissioned):
+		writeError(w, http.StatusConflict, "module_not_commissioned", err.Error())
+	case errors.Is(err, service.ErrReplacementNotDiscovered):
+		writeError(w, http.StatusConflict, "replacement_not_discovered", err.Error())
+	case errors.Is(err, service.ErrReplaceSameModule):
+		writeError(w, http.StatusBadRequest, "same_module", err.Error())
 	default:
 		s.logger.Printf("admin %s: %v", op, err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to "+op)
@@ -123,6 +129,26 @@ func (s *Server) handleAdminUpdateModuleDetails(w http.ResponseWriter, r *http.R
 		return
 	}
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "module": info})
+}
+
+// replaceModuleRequest is the body of POST /admin/v1/modules/{id}/replace.
+type replaceModuleRequest struct {
+	NewModuleID string `json:"new_module_id"`
+}
+
+func (s *Server) handleAdminReplaceModule(w http.ResponseWriter, r *http.Request) {
+	oldID := r.PathValue("module_id")
+	var req replaceModuleRequest
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	info, err := s.adminService.ReplaceModule(r.Context(), oldID, req.NewModuleID, actorOf(r))
+	if err != nil {
+		s.writeModuleError(w, "replace module", err)
+		return
+	}
+	s.logger.Printf("admin: replaced module %q with %q", oldID, info.ModuleID)
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "replaced_module_id": oldID, "module": info})
 }
 
 func (s *Server) handleAdminRevokeModule(w http.ResponseWriter, r *http.Request) {

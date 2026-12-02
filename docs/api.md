@@ -337,6 +337,26 @@ Permanently revoke a module (sets `enabled=0`, records `revoked_at`). The module
 
 **Response (404):** module not found. **Response (409):** `module_revoked` (already revoked).
 
+#### POST /admin/v1/modules/{module_id}/replace
+
+Replace a commissioned module's hardware. The new module, a discovered one with a chip-derived ID that has never been commissioned, is commissioned with this module's door (or location, for a provisioning console), type and display name, and this module is revoked permanently, in one transaction: if either step fails, neither happens. Grants belong to doors, so nobody's access changes. Nothing is rebound: the old module keeps its door, revoked, as history. Requires both `module.register` and `module.revoke`.
+
+**Request:**
+
+```json
+{ "new_module_id": "pm-a1b2c3d4e5f6" }
+```
+
+**Response (200):**
+
+```json
+{ "ok": true, "replaced_module_id": "pm-dcb4d9142518", "module": { "module_id": "pm-a1b2c3d4e5f6", "door_id": "front", "status": "active", "...": "..." } }
+```
+
+**Response (400):** `invalid_module_id` (the new ID is not chip-derived), `same_module`. **Response (404):** either module not found. **Response (409):** `module_not_commissioned` or `module_revoked` (the old module is not in service), `replacement_not_discovered` (the new module was commissioned or revoked before).
+
+Audited as `module.replace` (naming both IDs), plus `module.commission` for the new module and `module.revoke` for the old one.
+
 ---
 
 ### Doors
@@ -541,14 +561,14 @@ Disable a member. The member record is retained but `enabled` is set to `false`.
 
 #### POST /admin/v1/members/{member_uuid}/archive
 
-Archive a member. Sets `status` to `archived` and records `archived_at` and `archived_by_uuid` from the session. Archived members cannot be re-activated — provision a new member if access needs to be restored.
+Archive a member. Sets `status` to `archived` and records `archived_at` and `archived_by_uuid` from the session. In the same transaction it revokes the member's active door grants, so no door lists an archived member as having access; each revocation is audited as `door_auth.revoked` against its door. Archived members cannot be re-activated — provision a new member if access needs to be restored.
 
 Optional query parameter `clear_label=true` also clears the member's `label` in the same transaction. Members are never deleted, so this is how their name leaves the system. Default `false`; any other value returns `400 invalid_clear_label`.
 
 **Response (200):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-...", "status": "archived" }
+{ "ok": true, "member_uuid": "550e8400-...", "status": "archived", "revoked_grants": 2, "revoked_doors": ["front", "lab"] }
 ```
 
 ---
@@ -683,7 +703,7 @@ All query parameters are optional and combine with AND:
 |---|---|
 | `actor` | Admin user UUID |
 | `action` | One action, such as `door_auth.granted` (the list is `service.AuditActions()`; `docs/security.md` groups them by area) |
-| `resource_type`, `resource` | The entry's resource: `member` (also matches the expiry worker's `member_access` entries), `door`, `door_authorization` (resource is the door), `module`, `admin_user` or `role`, and its ID |
+| `resource_type`, `resource` | The entry's resource: `member` (also matches the older `member_access` entries), `door`, `door_authorization` (resource is the door), `module`, `admin_user` or `role`, and its ID |
 | `subject`, `subject_id` | A History panel's selection: `member`, `door`, `module`, `admin_user` or `role`, and its ID. Wider than the resource: a member's History includes door grants naming it, and a door's includes grants on it |
 | `result` | `success` or `failure` |
 | `since`, `until` | As for the access log: a date, a minute or RFC 3339, UTC; `until` exclusive, a date in `until` includes that day |

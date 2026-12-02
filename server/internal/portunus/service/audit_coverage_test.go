@@ -76,7 +76,7 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 	_ = svc.Enable(ctx, m, "adm")
 	_ = svc.SetLabel(ctx, "adm", m, "  Alice Example ")
 	_ = svc.SetLabel(ctx, "adm", m, "Alice\x1b[31m") // control character: refused
-	_ = svc.Archive(ctx, m, "adm", true)
+	_, _ = svc.Archive(ctx, m, "adm", true)
 	_ = svc.Disable(ctx, "no-such-member", "adm")
 
 	got := auditTrail(t, audit)
@@ -211,22 +211,30 @@ func TestAudit_AutomaticExpiry(t *testing.T) {
 	audit := sqlitestore.NewAuditStore(conn, w)
 	ctx := context.Background()
 	past := time.Now().Add(-time.Hour)
-	if err := ma.CreateMember(ctx, "m-exp", "", store.ProvisioningStatusActive, &past, nil); err != nil {
-		t.Fatal(err)
+	for _, id := range []string{"m-exp", "m-exp2"} {
+		if err := ma.CreateMember(ctx, id, "", store.ProvisioningStatusActive, &past, nil); err != nil {
+			t.Fatal(err)
+		}
 	}
 
 	logs := &syncBuffer{}
 	ew := service.NewExpiryWorker(ma, audit, service.ExpiryWorkerConfig{PendingTTLDays: 0}, log.New(logs, "", 0))
 	ew.Start(ctx)
-	eventually(t, "expiry recorded", func() bool { return len(auditTrail(t, audit)) > 0 })
+	eventually(t, "expiry recorded", func() bool { return len(auditTrail(t, audit)) >= 2 })
 	ew.Stop()
 
+	// One entry per member, naming them, so it shows in their History.
 	got := auditTrail(t, audit)
-	e := got[0]
-	var d map[string]any
-	_ = json.Unmarshal([]byte(e.Details), &d)
-	if e.Action != "member.expire" || e.ActorType != store.ActorTypeSystem || d["reason"] != "hard_deadline" || d["count"] != float64(1) {
-		t.Fatalf("expiry audit = %+v details %v", e, d)
+	if len(got) != 2 {
+		t.Fatalf("%d expiry entries, want one per member: %+v", len(got), got)
+	}
+	for i, id := range []string{"m-exp", "m-exp2"} {
+		e := got[i]
+		var d map[string]any
+		_ = json.Unmarshal([]byte(e.Details), &d)
+		if e.Action != "member.expire" || e.ActorType != store.ActorTypeSystem || e.ResourceID != id || e.ResourceType != "member" || d["reason"] != "hard_deadline" {
+			t.Errorf("expiry audit %d = %+v details %v", i, e, d)
+		}
 	}
 }
 

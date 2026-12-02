@@ -78,6 +78,57 @@ WHERE module_id = ?;
 	})
 }
 
+func (s *ModuleAdminStore) ReplaceModule(ctx context.Context, oldID, newID string) error {
+	now := time.Now().UTC().UnixMilli()
+	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		commissioned, revoked, err := moduleLifecycle(ctx, tx, oldID)
+		if err != nil {
+			return fmt.Errorf("old module: %w", err)
+		}
+		if revoked {
+			return fmt.Errorf("old module: %w", store.ErrModuleRevoked)
+		}
+		if !commissioned {
+			return fmt.Errorf("old module: %w", store.ErrModuleNotCommissioned)
+		}
+		commissioned, revoked, err = moduleLifecycle(ctx, tx, newID)
+		if err != nil {
+			return fmt.Errorf("new module: %w", err)
+		}
+		if revoked {
+			return fmt.Errorf("new module: %w", store.ErrModuleRevoked)
+		}
+		if commissioned {
+			return fmt.Errorf("new module: %w", store.ErrModuleAlreadyCommissioned)
+		}
+
+		// Commission first, then revoke: within the transaction the order
+		// only matters for clarity, and a failure at either step rolls both
+		// back, leaving the old module in service.
+		if _, err := tx.ExecContext(ctx, `
+UPDATE modules
+SET (door_id, display_name, location, module_type) =
+      (SELECT door_id, display_name, location, module_type FROM modules WHERE module_id = ?),
+    enabled            = 1,
+    commissioned_at_ms = ?,
+    updated_at_ms      = ?
+WHERE module_id = ?;
+`, oldID, now, now, newID); err != nil {
+			return fmt.Errorf("ReplaceModule commission %s: %w", newID, err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+UPDATE modules
+SET enabled       = 0,
+    revoked_at_ms = ?,
+    updated_at_ms = ?
+WHERE module_id = ?;
+`, now, now, oldID); err != nil {
+			return fmt.Errorf("ReplaceModule revoke %s: %w", oldID, err)
+		}
+		return nil
+	})
+}
+
 func (s *ModuleAdminStore) UpdateModuleDetails(ctx context.Context, moduleID string, details store.ModuleDetails) (store.ModuleDetails, error) {
 	moduleID = strings.TrimSpace(moduleID)
 	now := time.Now().UTC().UnixMilli()

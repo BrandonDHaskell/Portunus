@@ -73,6 +73,11 @@ func (s *Server) handleUIMembersDetail(w http.ResponseWriter, r *http.Request) {
 		s.logger.Printf("ui list authorizations for member %s: %v", memberUUID, err)
 	} else {
 		d.Authorizations = doorAuthInfos(authRecs)
+		for _, a := range d.Authorizations {
+			if a.RevokedAt == "" {
+				d.ActiveGrantDoors = append(d.ActiveGrantDoors, a.DoorID)
+			}
+		}
 	}
 
 	// Doors in service — used by the grant-authorization form.
@@ -382,7 +387,8 @@ func (s *Server) handleUIMembersArchive(w http.ResponseWriter, r *http.Request) 
 
 	// The archive form's "also clear the label" checkbox, checked by default.
 	clearLabel := r.FormValue("clear_label") == "1"
-	if err := s.memberAccessService.Archive(r.Context(), memberUUID, archivedBy, clearLabel); err != nil {
+	doors, err := s.memberAccessService.Archive(r.Context(), memberUUID, archivedBy, clearLabel)
+	if err != nil {
 		if errors.Is(err, service.ErrMemberNotFound) {
 			http.NotFound(w, r)
 			return
@@ -392,7 +398,15 @@ func (s *Server) handleUIMembersArchive(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	s.logger.Printf("admin ui: archived member %s by %s", memberUUID, archivedBy)
-	flashRedirect(w, r, "/admin/ui/members", "Member archived.", "success")
+	msg := "Member archived."
+	switch n := len(doors); n {
+	case 0:
+	case 1:
+		msg += " Their access to 1 door was revoked."
+	default:
+		msg += fmt.Sprintf(" Their access to %d doors was revoked.", n)
+	}
+	flashRedirect(w, r, "/admin/ui/members", msg, "success")
 }
 
 // ── Door Authorizations ───────────────────────────────────────────────────────

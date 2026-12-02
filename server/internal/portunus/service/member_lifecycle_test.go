@@ -52,7 +52,7 @@ func TestMemberLifecycle_ArchiveIsPermanentAtTheDoor(t *testing.T) {
 	ms := service.NewMemberAccessService(f.ma, nil)
 	ctx := context.Background()
 
-	if err := ms.Archive(ctx, f.member, "admin-1", false); err != nil {
+	if _, err := ms.Archive(ctx, f.member, "admin-1", false); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
 	rec, err := ms.GetMember(ctx, f.member)
@@ -109,7 +109,7 @@ func TestMemberLifecycle_ErrorMapping(t *testing.T) {
 	calls := map[string]func(uuid string) error{
 		"Disable": func(u string) error { return ms.Disable(ctx, u, "test-admin") },
 		"Enable":  func(u string) error { return ms.Enable(ctx, u, "test-admin") },
-		"Archive": func(u string) error { return ms.Archive(ctx, u, "", false) },
+		"Archive": func(u string) error { _, err := ms.Archive(ctx, u, "", false); return err },
 		"UpdateMemberPolicy": func(u string) error {
 			return ms.UpdateMemberPolicy(ctx, u, nil, nil, "test-admin")
 		},
@@ -168,7 +168,7 @@ func TestMemberLifecycle_ApproveRefusesArchived(t *testing.T) {
 	if err := f.ma.CreateMember(ctx, pend, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := ms.Archive(ctx, pend, "admin-1", false); err != nil {
+	if _, err := ms.Archive(ctx, pend, "admin-1", false); err != nil {
 		t.Fatal(err)
 	}
 	if err := ms.ApprovePending(ctx, pend, "admin-2", nil, intPtr(30)); !errors.Is(err, service.ErrMemberNotPending) {
