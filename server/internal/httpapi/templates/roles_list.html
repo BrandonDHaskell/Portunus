@@ -26,16 +26,11 @@
         {{else}}
           <span class="badge badge-gray">Custom</span>
         {{end}}
+        {{if .Archived}}<span class="badge badge-red">Archived</span>{{end}}
       </td>
       <td>
         <div class="actions">
-          <a class="btn btn-secondary btn-sm" href="/admin/ui/roles/{{.RoleID}}">Edit</a>
-          {{if not .IsSystem}}
-          <form method="POST" action="/admin/ui/roles/{{.RoleID}}/delete">
-            <button class="btn btn-danger btn-sm" type="submit"
-              data-confirm="Delete role {{.RoleID}}? This cannot be undone.">Delete</button>
-          </form>
-          {{end}}
+          <a class="btn btn-secondary btn-sm" href="/admin/ui/roles/{{.RoleID}}">{{if or .IsSystem .Archived}}View{{else}}Edit{{end}}</a>
         </div>
       </td>
     </tr>

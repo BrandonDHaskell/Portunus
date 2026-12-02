@@ -15,7 +15,7 @@ func (s *Server) handleUIUsersNew(w http.ResponseWriter, r *http.Request) {
 	d := newUIPageData(r, "users")
 	d.Form = map[string]string{}
 
-	roles, err := s.roleService.ListRoles(r.Context())
+	roles, err := s.roleService.AssignableRoles(r.Context())
 	if err != nil {
 		s.logger.Printf("ui new user: list roles: %v", err)
 		d.Flash = "Failed to load roles."
@@ -45,7 +45,7 @@ func (s *Server) handleUIUsersCreate(w http.ResponseWriter, r *http.Request) {
 			d.Form = map[string]string{"Username": username, "RoleID": roleID}
 			d.Flash = "Username already exists."
 			d.FlashType = "error"
-			if roles, e := s.roleService.ListRoles(r.Context()); e == nil {
+			if roles, e := s.roleService.AssignableRoles(r.Context()); e == nil {
 				d.Roles = roles
 			}
 			render.render(w, "users_create", d)
@@ -81,7 +81,7 @@ func (s *Server) handleUIUsersEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	d.User = user
 
-	roles, err := s.roleService.ListRoles(r.Context())
+	roles, err := s.roleService.AssignableRoles(r.Context())
 	if err != nil {
 		s.logger.Printf("ui edit user: list roles: %v", err)
 		d.Flash = "Failed to load roles."

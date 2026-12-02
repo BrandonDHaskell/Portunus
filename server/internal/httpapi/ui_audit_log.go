@@ -44,6 +44,8 @@ var auditActionTexts = map[string]string{
 	service.ActionRoleCreate:              "Created role",
 	service.ActionRoleUpdate:              "Renamed role or changed its description",
 	service.ActionRoleDelete:              "Deleted role",
+	service.ActionRoleArchive:             "Archived role",
+	service.ActionRoleRestore:             "Restored role",
 	service.ActionRolePermissionsSet:      "Changed role permissions",
 	service.ActionAdminUserCreated:        "Created console account",
 	service.ActionAdminUserRoleAssigned:   "Changed console account role",

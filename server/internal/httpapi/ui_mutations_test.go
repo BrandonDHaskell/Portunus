@@ -230,7 +230,7 @@ func TestUIRoles_Lifecycle(t *testing.T) {
 	f.expectFlash("/admin/ui/roles", url.Values{"name": {"Night Shift"}, "description": {"after hours"}}, "/admin/ui/roles/night_shift", "success", "Role created")
 
 	f.expectFlash("/admin/ui/roles/night_shift", url.Values{"name": {"Night Crew"}}, "/admin/ui/roles/night_shift", "success", "updated")
-	f.expectFlash("/admin/ui/roles/operator", url.Values{"name": {"x"}}, "/admin/ui/roles/operator", "error", "System roles cannot be modified")
+	f.expectFlash("/admin/ui/roles/operator", url.Values{"name": {"x"}}, "/admin/ui/roles/operator", "error", "System roles cannot be changed")
 
 	perms := url.Values{"permission": {permissions.MemberList, permissions.MemberView}}
 	f.expectFlash("/admin/ui/roles/night_shift/permissions", perms, "/admin/ui/roles/night_shift", "success", "saved")
@@ -246,9 +246,46 @@ func TestUIRoles_Lifecycle(t *testing.T) {
 		t.Errorf("limited caller granting an unheld permission: [%s] %q", kind, msg)
 	}
 
-	f.expectFlash("/admin/ui/roles/operator/delete", nil, "/admin/ui/roles", "error", "System roles cannot be deleted")
-	f.expectFlash("/admin/ui/roles/crew/delete", nil, "/admin/ui/roles", "success", "deleted")
-	f.expect404("/admin/ui/roles/crew/delete", nil)
+	// Refusals show a plain sentence, never internal error text.
+	resp = f.postForm("/admin/ui/roles", url.Values{"name": {"night crew"}}, f.Admin)
+	b, _ := io.ReadAll(resp.Body)
+	resp.Body.Close()
+	if body := string(b); !strings.Contains(body, "A role with that name already exists") || strings.Contains(body, "constraint") || strings.Contains(body, "CreateRole") {
+		t.Errorf("duplicate create: status %d, body lacks the plain message or leaks error text", resp.StatusCode)
+	}
+
+	// Roles are archived, never deleted, and can be restored.
+	f.expectFlash("/admin/ui/roles/operator/archive", nil, "/admin/ui/roles/operator", "error", "System roles cannot be changed or archived")
+	if err := f.AdminUsers.CreateAdminUser(ctx, "uuid-held", "held", "x", "night_shift"); err != nil {
+		t.Fatal(err)
+	}
+	f.expectFlash("/admin/ui/roles/night_shift/archive", nil, "/admin/ui/roles/night_shift", "error", "1 console account holds this role")
+	f.expectFlash("/admin/ui/roles/crew/archive", nil, "/admin/ui/roles/crew", "success", "Role archived")
+	f.expectFlash("/admin/ui/roles/crew/archive", nil, "/admin/ui/roles/crew", "error", "archived")
+	f.expectFlash("/admin/ui/roles/crew", url.Values{"name": {"Crew 2"}}, "/admin/ui/roles/crew", "error", "Restore it first")
+	f.expectFlash("/admin/ui/roles/crew/permissions", perms, "/admin/ui/roles/crew", "error", "Restore it first")
+	if rec, err := f.Roles.GetRole(ctx, "crew"); err != nil || !rec.Archived() {
+		t.Fatalf("archived role: %+v, %v", rec, err)
+	}
+
+	_, page := f.getPage("/admin/ui/roles/crew", f.Admin)
+	if !strings.Contains(page, `id="role-archived"`) || !strings.Contains(page, "by admin") || strings.Contains(page, "Save Permissions") || strings.Contains(page, `id="role-archive"`) {
+		t.Error("an archived role's page is not read-only with a restore offer")
+	}
+	for _, p := range []string{"/admin/ui/users/new", "/admin/ui/users/" + f.operatorUUID} {
+		if _, page := f.getPage(p, f.Admin); strings.Contains(page, `value="crew"`) {
+			t.Errorf("%s offers the archived role", p)
+		}
+	}
+	f.expectFlash("/admin/ui/users", url.Values{"username": {"ivy"}, "password": {"a-valid-password-1"}, "role_id": {"crew"}}, "/admin/ui/users/new", "error", "archived")
+
+	f.expectFlash("/admin/ui/roles/crew/restore", nil, "/admin/ui/roles/crew", "success", "Role restored")
+	f.expectFlash("/admin/ui/roles/crew/restore", nil, "/admin/ui/roles/crew", "error", "not archived")
+	if _, page := f.getPage("/admin/ui/roles/crew", f.Admin); !strings.Contains(page, "Restored ") || !strings.Contains(page, "Save Permissions") {
+		t.Error("a restored role is not editable or does not say it was restored")
+	}
+	f.expect404("/admin/ui/roles/nope/archive", nil)
+	f.expect404("/admin/ui/roles/nope/restore", nil)
 }
 
 // ── console accounts ─────────────────────────────────────────────────────────

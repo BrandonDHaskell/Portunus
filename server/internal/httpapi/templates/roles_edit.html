@@ -4,11 +4,21 @@
   <h1>
     {{.Role.Name}}
     {{if .Role.IsSystem}}<span class="badge badge-blue badge-title">System</span>{{end}}
+    {{if .Role.Archived}}<span class="badge badge-red badge-title">Archived</span>{{end}}
   </h1>
   <a class="btn btn-secondary" href="/admin/ui/roles">← Back</a>
 </div>
 
-{{if not .Role.IsSystem}}
+{{if .Role.Archived}}
+<div class="card maxw-480" id="role-archived">
+  <p>Archived {{.Role.ArchivedAt}}{{if .RoleArchivedBy}} by {{.RoleArchivedBy}}{{end}}. An archived role keeps its name and permissions, but no account can be given it and it cannot be changed.</p>
+  {{if .Session.HasPermission "role.archive"}}
+  <form method="POST" action="/admin/ui/roles/{{.Role.RoleID}}/restore">
+    <button class="btn btn-primary" type="submit">Restore Role</button>
+  </form>
+  {{end}}
+</div>
+{{else if not .Role.IsSystem}}
 <div class="card maxw-480">
   <form method="POST" action="/admin/ui/roles/{{.Role.RoleID}}">
     <div class="form-group">
@@ -25,13 +35,14 @@
     </div>
     <button class="btn btn-primary" type="submit">Save Changes</button>
   </form>
+  {{if .Role.RestoredAt}}<p class="text-muted mt-2">Restored {{.Role.RestoredAt}}{{if .RoleRestoredBy}} by {{.RoleRestoredBy}}{{end}}.</p>{{end}}
 </div>
 {{end}}
 
 <div class="card">
   <div class="section-header">
     <h2 class="section-title">Permissions</h2>
-    {{if .Role.IsSystem}}<span class="text-muted section-note">System roles cannot be edited.</span>{{end}}
+    {{if .Role.IsSystem}}<span class="text-muted section-note">System roles cannot be edited.</span>{{else if .Role.Archived}}<span class="text-muted section-note">Restore the role to change its permissions.</span>{{end}}
   </div>
   <form method="POST" action="/admin/ui/roles/{{.Role.RoleID}}/permissions">
     {{range .PermGroups}}
@@ -42,19 +53,28 @@
         <label class="perm-item">
           <input type="checkbox" name="permission" value="{{.}}"
             {{if $.HasPerm .}}checked{{end}}
-            {{if $.Role.IsSystem}}disabled{{end}}>
+            {{if or $.Role.IsSystem $.Role.Archived}}disabled{{end}}>
           <span class="perm-name">{{.}}</span>
         </label>
         {{end}}
       </div>
     </div>
     {{end}}
-    {{if not .Role.IsSystem}}
+    {{if not (or .Role.IsSystem .Role.Archived)}}
     <div class="actions mt-2">
       <button class="btn btn-primary" type="submit">Save Permissions</button>
     </div>
     {{end}}
   </form>
 </div>
+{{if and (not .Role.IsSystem) (not .Role.Archived) (.Session.HasPermission "role.archive")}}
+<div class="card maxw-480" id="role-archive">
+  <h2 class="section-title">Archive Role</h2>
+  <p class="text-muted">Archiving keeps the role and its permissions on record but stops it being assigned or changed. It can be restored later. A role a console account holds cannot be archived.</p>
+  <form method="POST" action="/admin/ui/roles/{{.Role.RoleID}}/archive">
+    <button class="btn btn-danger" type="submit" data-confirm="Archive role {{.Role.RoleID}}? It can be restored later.">Archive Role</button>
+  </form>
+</div>
+{{end}}
 {{template "historyPanel" .History}}
 {{end}}

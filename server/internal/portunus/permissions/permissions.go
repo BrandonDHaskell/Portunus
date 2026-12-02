@@ -27,7 +27,7 @@ const (
 	RoleList             = "role.list"
 	RoleCreate           = "role.create"
 	RoleEdit             = "role.edit"
-	RoleDelete           = "role.delete"
+	RoleArchive          = "role.archive" // archive and restore; roles are never deleted
 	RoleAssignPermission = "role.assign_permissions"
 
 	// Member access management
@@ -62,7 +62,7 @@ func All() []string {
 		ModuleList, ModuleGet, ModuleRegister, ModuleRevoke, ModuleEdit,
 		DoorList, DoorRegister, DoorRetire,
 		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserDisable,
-		RoleList, RoleCreate, RoleEdit, RoleDelete, RoleAssignPermission,
+		RoleList, RoleCreate, RoleEdit, RoleArchive, RoleAssignPermission,
 		MemberEnroll, MemberList, MemberView, MemberEdit, MemberDisable, MemberArchive,
 		DoorAuthGrantHeld, DoorAuthGrantAny, DoorAuthRevokeHeld, DoorAuthRevokeAny, DoorAuthList,
 		AuditLogList, AccessLogList,
