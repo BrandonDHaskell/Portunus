@@ -7,7 +7,7 @@
 Portunus keeps every record. Nothing is deleted:
 
 - modules are revoked and doors retired, permanently;
-- members and roles are archived, and can be restored;
+- members and roles are archived (roles can be restored; members cannot yet);
 - door grants are revoked, with their rows kept.
 
 The one exception is heartbeat telemetry, which the heartbeat pruner removes after `PORTUNUS_HEARTBEAT_RETENTION_DAYS`.
@@ -19,7 +19,7 @@ That leaves two tables that grow without bound:
 | `access_events` | every badge at every door | access log page, member/door/module Activity panels, dashboard denial counts |
 | `audit_log` | every console change and system action | audit log page, History panels |
 
-Keyset paging (Admin UI v1, Phase 0) keeps the log pages fast at any size, but the database file, its backups and its pre-deploy snapshots keep growing. That matters on a Raspberry Pi with an SD card or a small SSD.
+Keyset paging (Admin UI v1, Phase 0) keeps the log pages fast at any size, but the database file, its backups and its pre-deploy snapshots keep growing. That matters on a Raspberry Pi, whose SSD or SD card is small.
 
 This plan adds a **nightly job** that moves old log rows into **one archive file per year**. Nothing is lost: every row is copied and verified before it leaves the main database, every run is audited, and archived rows can be restored from the command line.
 
@@ -40,6 +40,10 @@ This plan adds a **nightly job** that moves old log rows into **one archive file
 | S11 | The start time is changed under a **new `settings.edit` permission**, admin role only, and every change is audited. |
 | S12 | The server **refuses an archive file whose schema it does not know**, as it does for the main database. Offline tools never create or migrate either file, and any secret a tool produces goes to a file, never stdout. |
 | S13 | The project docs cohesion pass (Phase 0) is part of this plan. |
+| S14 | **The server runs in UTC.** The start time is a UTC time. |
+| S15 | **A run has a time limit of 3 hours.** Rows it does not reach wait for the next night. The limit stands only if door decisions and heartbeats are not measurably slowed during a run (Phase 2); otherwise the process and schedule are reviewed. |
+| S16 | **Restore and `admin reset-password` refuse to run while the server is running**, detected through a lock file the server holds. |
+| S17 | **Restored rows are archived again** by the next run if they are still past the threshold. This is documented; the admin decides how to proceed (for example, raise or turn off the threshold first). |
 
 ## 3. Ground rules
 
@@ -58,8 +62,8 @@ These carry over from the Admin UI v1 plan.
 A `NightlyJobs` runner is constructed in `main.go` beside `HeartbeatPruner`.
 
 - **Schedule:** it sleeps until the next start time, runs the archive job, then sleeps again.
-- **Time zone:** the start time is the host's local time, as `HH:MM`. Default `02:00`.
-- **Clock changes:** when a daylight-saving change skips the start time, the job runs at the first minute after it. When the clock repeats an hour, the job still runs once that day.
+- **Time zone:** the server runs in UTC, and the start time is a UTC time, as `HH:MM`. Default `02:00`. The console labels it as UTC. Scheduling is computed in UTC whatever the host's zone, so there are no daylight-saving gaps or repeats.
+- **Time limit:** a run stops after 3 hours, between batches, and records the result `incomplete`. The remaining rows wait for the next night (S15).
 - **Missed nights:** if the server is down at the start time, nothing runs until the next night. Rows simply wait in the main database, which is safe, and it keeps the work out of working hours.
 - **Change of start time:** saving a new start time in the console reschedules the runner straight away, with no restart.
 - **One run at a time:** a run that is still going at the next start time is not started twice.
@@ -76,6 +80,7 @@ The runner is general: later overnight jobs can be added to it. The heartbeat pr
 - **Schema:** each file carries its own `schema_migrations` table and embedded migrations, checked by the same `CheckSchema` rules as the main database (S12).
 - **New years:** the job creates a year's file the first time it needs it, migrated to the current archive schema. A tool never creates one.
 - **Older files:** a past year's file is upgraded the next time the job appends to it. It is refused, and the job stops, if its schema is unknown.
+- **Unknown schema:** an archive file with an unknown schema fails that night's job with a `failure` entry. It does not stop the server from starting, since the server opens archive files only during the job.
 - **Indexes:** minimal (the primary keys), since the server never queries the files beyond the job's own checks. Restore reads by time range, so each table also gets one time index.
 
 ### 4.3 What a run does
@@ -84,10 +89,12 @@ For each log whose threshold is set, the job moves rows older than the threshold
 
 1. **Read:** read the batch from the main database with a short, indexed query.
 2. **Copy:** open the year's archive file, if it is not already open for this run. Insert the batch with `INSERT OR IGNORE` on the original keys and commit.
-3. **Verify:** read the batch back from the archive file and compare the row count and a SHA-256 over the rows' canonical content with the copy read in step 1.
+3. **Verify:** read the batch back from the archive file and compare the row count and a SHA-256 over the rows' canonical content with the copy read in step 1. The canonical content is the main table's columns only, in a fixed order with an explicit marker for NULL; it leaves out `archived_at_ms` and the run ID, so restore can verify the same way.
 4. **Remove:** only if verification passed, delete exactly those rows from the main table through `db.Worker`, in a write that re-checks they are unchanged.
 
 The two files are written in separate commits, on purpose. SQLite does not make a transaction atomic across WAL databases, and attaching would tie up the main database's only connection. So a crash between steps 2 and 4 leaves the rows in both files, and the next night's `INSERT OR IGNORE` and verify make it idempotent. **A row is never removed from the main database unless the archive file has been shown to hold an identical copy.** A batch that spans New Year is split by year. The job pauses briefly between batches so door requests are never starved, and closes every archive file when it finishes.
+
+**Load on the main database.** Door decisions, heartbeats, audit writes and console pages all share the main database's one connection and `db.Worker` queue. A run holds that connection only for each batch's read and remove, a few milliseconds to tens of milliseconds, and never while it writes the archive file, which has its own connection. Between batches the job pauses. Batch size and pause length are tuning values set from the Phase 2 measurements.
 
 Each run writes one `log.archive` audit entry (actor `system`) with:
 
@@ -95,7 +102,7 @@ Each run writes one `log.archive` audit entry (actor `system`) with:
 - the oldest and newest timestamps moved;
 - the archive files written;
 - the batch hashes;
-- how long the run took.
+- how long the run took, and whether it completed or stopped at the time limit (`incomplete`).
 
 A failed run writes a `failure` entry with a reason, and the rows stay in the main database. These entries are audit rows like any other and are archived in their turn.
 
@@ -113,7 +120,7 @@ The thresholds and the archive directory stay environment settings. They are dep
 
 **Start time, in the console (S4, S11):**
 
-- **Storage:** the start time is kept in a new `settings` table (key, value, `updated_at_ms`, `updated_by_uuid`) in the main database, so it survives restarts and upgrades. It is the first console-editable setting. An unset start time means `02:00`.
+- **Storage:** the start time (UTC) is kept in a new `settings` table (key, value, `updated_at_ms`, `updated_by_uuid`) in the main database, so it survives restarts and upgrades. It is the first console-editable setting. An unset start time means `02:00`.
 - **Console page:** a new Settings page at `/admin/ui/settings` shows:
   - the start time, editable;
   - the thresholds, read-only, since they come from the environment;
@@ -129,8 +136,9 @@ The thresholds and the archive directory stay environment settings. They are dep
 
 - **What it does:** copies the selected rows from a year's archive file back into the main database under their original keys, and verifies them the same way as §4.3.
 - **Audit:** records a `log.restore` audit entry with actor `cli`, the OS user and host, as `admin reset-password` does.
-- **The archive copy stays:** restored rows are left in the archive file too, so a restore never loses anything. A later run sees they are already archived and does not copy them again.
-- **Safety:** the command refuses to run while the server holds the database. It never creates or migrates either file (S12).
+- **The archive copy stays:** restored rows are left in the archive file too, so a restore never loses anything.
+- **Restored rows are archived again:** if a restored row is still past its threshold, the next run finds its identical copy in the archive file and removes it from the main database again. Restore does not mark rows to be skipped. The admin decides how to proceed, for example by raising or turning off the threshold before restoring, and putting it back afterwards (S17).
+- **Safety:** the command refuses to run while the server is running. The server holds an exclusive `flock` on a lock file beside the database for as long as it runs; the command takes the same lock and fails if it cannot. SQLite cannot reliably tell whether another process has a database open. It never creates or migrates either file (S12).
 
 ### 4.6 Space
 
@@ -156,7 +164,7 @@ Bring every project doc in line with the records-kept policy and with Admin UI v
 
 1. **State the policy once.** Add a "Records are kept" section to `database.md`, covering:
    - what is permanent (modules and doors);
-   - what is archived and can be restored (members and roles);
+   - what is archived (members and roles; only roles can be restored today);
    - what is revoked with its row kept (door grants);
    - the one exception (heartbeats).
 
@@ -207,18 +215,20 @@ Bring every project doc in line with the records-kept policy and with Admin UI v
   - a batch spanning New Year goes to both year files;
   - an unknown archive schema stops the run and leaves the rows in place;
   - the 30-day minimum is enforced;
-  - `Decide` latency is unaffected during a long run (race and timing tests, including on the Pi);
+  - the run stops at the time limit and records `incomplete`;
+  - door-decision and heartbeat latency during a large run stays within a stated limit, measured on the Pi; if it does not, the process and schedule are reviewed before Phase 2 merges (S15);
   - the audit entries record what they should.
 
 ### Phase 3: restore and operations
 
 - `portunus-server archive restore`.
+- The server's lock file, checked by `archive restore` and by `admin reset-password` (S16).
 - `task db:compact`.
 - Backup, deploy-snapshot and recovery docs that include the archive directory.
 - Troubleshooting entries.
 - **Tests:**
   - a restore round trip leaves both copies identical;
-  - restore refuses while the server runs;
+  - restore and `reset-password` refuse while the server runs;
   - restore records its audit entry.
 
 ### Phase 4 (optional): integrity chain

@@ -2,7 +2,7 @@
 
 Get the Portunus server running on a Debian-based Linux machine (desktop dev box or Raspberry Pi 5).
 
-**Last updated:** April 2026
+**Last updated:** December 2, 2026
 
 ---
 
@@ -117,11 +117,14 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_HTTP_ADDR` | `:8080` | Listen address for the HTTP/HTTPS server. |
 | `PORTUNUS_GRPC_ADDR` | *(empty — disabled)* | Listen address for the gRPC server. Set to `:50051` to enable. |
 | `PORTUNUS_DB_PATH` | `./data/portunus.db` | Path to the SQLite database file. The parent directory is created automatically. |
-| `PORTUNUS_KNOWN_MODULES` | *(empty)* | Comma-separated module IDs to pre-register in local mode (e.g. `door-001,door-002`). Only used when `PORTUNUS_ENV=local`. |
-| `PORTUNUS_ALLOW_ALL` | `false` | When `true`, all credentials are granted access. **Dev/testing only.** |
+| `PORTUNUS_KNOWN_MODULES` | *(empty)* | Comma-separated module IDs to pre-register in local mode, for example `pm-dcb4d9142518` (the ID a board's firmware reports; `task firmware:module-id` prints it). Defaults to `door-001` when empty. Only used when `PORTUNUS_ENV=local`. |
+| `PORTUNUS_ALLOW_ALL` | `false` | When `true`, all credentials are granted access. **Dev/testing only**; forbidden in prod. |
+| `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH` | `false` | Allow startup without `PORTUNUS_CREDENTIAL_HASH_SECRET`, hashing credentials with bare SHA-256. **Dev/testing only.** |
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat records older than this are pruned automatically. Set to `0` to keep forever. |
 | `PORTUNUS_PRUNE_INTERVAL_HOURS` | `6` | How often the background heartbeat pruner runs. |
 | `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the background member expiry sweep runs. |
+| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days before an unapproved PEU capture is archived. `0` disables. |
+| `PORTUNUS_MODULE_STALE_AFTER_SECONDS` | `120` | Seconds after a module's last contact before the dashboard shows it as stale. Must be at least `1`. |
 
 ### Local quick-start (minimal)
 
@@ -560,7 +563,7 @@ curl -s -b /tmp/portunus-cookies.txt \
   -d '{"member_uuid": "<member-uuid>"}' | jq .
 ```
 
-The admin UI does the same under **Members** or on the door's page under **Doors**. A card captured by a provisioning console instead arrives as a pending member that you approve.
+The admin UI does the same under **Members** or on the door's page under **Doors**. A card captured by a PEU instead arrives as a pending member that you approve.
 
 List modules:
 
@@ -636,7 +639,7 @@ See [docs/api.md](api.md) for the full endpoint reference.
 
 Before an ESP32 module can receive access decisions from the server, it must be commissioned. A module that has not been commissioned is `discovered`: its access requests are denied with `unknown_module` and its heartbeats are answered with `"known": false`.
 
-Commissioning is permanent. An access control unit is bound to one door and a provisioning console to a location, and neither the door nor the type can change afterwards: members are granted doors, so moving a module would move who can open which door. To replace hardware, revoke the old module (permanent; its ID is never reused) and commission the new one on the same door. The door's grants are untouched.
+Commissioning is permanent. An access control unit is bound to one door and a PEU to a location, and neither the door nor the type can change afterwards: members are granted doors, so moving a module would move who can open which door. To replace hardware, revoke the old module (permanent; its ID is never reused) and commission the new one on the same door. The door's grants are untouched.
 
 ### Local mode — automatic
 
@@ -659,9 +662,9 @@ curl -s -b /tmp/portunus-cookies.txt \
 
 | Field | Description |
 |---|---|
-| `module_type` | `access_control_unit` (default, a door reader) or `provisioning_enrollment_unit` (an enrollment console) |
-| `door_id` | The door an access control unit opens; must exist and be in service. Not allowed for a provisioning console |
-| `location` | Where a provisioning console is (required for one) |
+| `module_type` | `access_control_unit` (default, a door reader) or `provisioning_enrollment_unit` (a PEU) |
+| `door_id` | The door an access control unit opens; must exist and be in service. Not allowed for a PEU |
+| `location` | Where a PEU is (required for one) |
 | `display_name` | Human-readable label shown in the admin UI; editable later with `POST /admin/v1/modules/{module_id}/details` |
 
 Expected response (200):
