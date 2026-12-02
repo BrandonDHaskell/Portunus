@@ -299,8 +299,9 @@ void ProvisioningFSM::poll()
             }
         }
 
-        // Poll the credential reader only when armed and waiting for a card.
-        if (m_state == PEU_STATE_ARMED) {
+        // Poll the credential reader only while a step is waiting for a card.
+        const peu_state_t st = m_state;
+        if (st == PEU_STATE_ARMED || st == PEU_STATE_AWAIT_MEMBER || st == PEU_STATE_AWAIT_CONFIRM) {
             credential_t cred;
             if (m_reader->read(&cred) == PORTUNUS_OK) {
                 portunus_event_t evt;
@@ -418,12 +419,10 @@ void ProvisioningFSM::check_timeout()
         break;
 
     case PEU_STATE_ARMED:
-        ESP_LOGW(TAG, "Arm timeout — cancelling armed state");
-        if (m_has_arm) {
-            enter_idle();
-        } else {
-            enter_armed(); // no button: reset, don't go idle
-        }
+    case PEU_STATE_AWAIT_MEMBER:
+    case PEU_STATE_AWAIT_CONFIRM:
+        ESP_LOGW(TAG, "Timeout waiting for a card (state %d) — cancelling", (int)m_state.load());
+        cancel_flow();
         break;
 
     case PEU_STATE_CAPTURE_SEND:
@@ -457,8 +456,10 @@ void ProvisioningFSM::handle_arm_requested()
         break;
 
     case PEU_STATE_ARMED:
-        ESP_LOGI(TAG, "Arm button (from ARMED) → IDLE (cancel)");
-        enter_idle();
+    case PEU_STATE_AWAIT_MEMBER:
+    case PEU_STATE_AWAIT_CONFIRM:
+        ESP_LOGI(TAG, "Arm button (state %d) → IDLE (cancel)", (int)m_state.load());
+        cancel_flow();
         break;
 
     default:
@@ -469,17 +470,44 @@ void ProvisioningFSM::handle_arm_requested()
 
 void ProvisioningFSM::handle_credential_read(const event_credential_read_t *cred)
 {
-    if (m_state != PEU_STATE_ARMED) {
+    char log_id[CREDENTIAL_LOG_ID_LEN];
+    credential_uid_to_log_id(&cred->credential, log_id, sizeof(log_id));
+
+    switch (m_state) {
+    case PEU_STATE_ARMED:
+        ESP_LOGI(TAG, "Sponsor card: id=%s", log_id);
+        m_sponsor = cred->credential;
+        enter_await_member();
+        return;
+
+    case PEU_STATE_AWAIT_MEMBER:
+        if (same_card(cred->credential, m_sponsor)) {
+            /* The sponsor tapped again too soon: keep waiting for the member. */
+            ESP_LOGI(TAG, "Sponsor card again at the member step — still waiting for the member");
+            return;
+        }
+        ESP_LOGI(TAG, "Member card: id=%s", log_id);
+        m_member = cred->credential;
+        enter_await_confirm();
+        return;
+
+    case PEU_STATE_AWAIT_CONFIRM:
+        if (!same_card(cred->credential, m_sponsor)) {
+            ESP_LOGW(TAG, "Another card (id=%s) at confirm — cancelled", log_id);
+            enter_result(feedback_type_t::PEU_RESULT_CANCELLED);
+            return;
+        }
+        ESP_LOGI(TAG, "Sponsor confirmed — sending");
+        break;
+
+    default:
         ESP_LOGD(TAG, "Credential read ignored in state %d", (int)m_state.load());
         return;
     }
 
-    char log_id[CREDENTIAL_LOG_ID_LEN];
-    credential_uid_to_log_id(&cred->credential, log_id, sizeof(log_id));
-    ESP_LOGI(TAG, "Card read: id=%s", log_id);
-    if (!publish_capture_request(cred)) {
+    if (!publish_sponsor_request()) {
         /* The request never left: say so now instead of waiting it out. */
-        ESP_LOGE(TAG, "Capture request not published (event bus full)");
+        ESP_LOGE(TAG, "Sponsor request not published (event bus full)");
         enter_result(feedback_type_t::PEU_RESULT_ERROR);
         return;
     }
@@ -500,7 +528,18 @@ void ProvisioningFSM::handle_provision_result(const event_provision_result_t *re
 
     feedback_type_t fb;
     switch (result->reason) {
+    case PROVISION_RESULT_ENROLLED:
+        ESP_LOGI(TAG, "Enrolled — member %s waits for a door", result->member_uuid);
+        fb = feedback_type_t::PEU_RESULT_SUCCESS;
+        break;
+
+    case PROVISION_RESULT_REACTIVATED:
+        ESP_LOGI(TAG, "Reactivated — member %s is back", result->member_uuid);
+        fb = feedback_type_t::PEU_RESULT_SUCCESS;
+        break;
+
     case PROVISION_RESULT_PENDING_CREATED:
+        /* An old server that still runs the unsponsored capture path. */
         ESP_LOGI(TAG, "Capture accepted — pending admin approval (member_uuid=%s)",
                  result->member_uuid);
         fb = feedback_type_t::PEU_RESULT_PENDING;
@@ -514,7 +553,9 @@ void ProvisioningFSM::handle_provision_result(const event_provision_result_t *re
         break;
 
     case PROVISION_RESULT_UNAUTHORIZED:
-        ESP_LOGW(TAG, "Provisioning UNAUTHORIZED — detail=%s", result->detail);
+    case PROVISION_RESULT_SPONSOR_NOT_ACTIVE:
+    case PROVISION_RESULT_NOT_REACTIVATABLE:
+        ESP_LOGW(TAG, "Provisioning refused (%d) — detail=%s", (int)result->reason, result->detail);
         fb = feedback_type_t::PEU_RESULT_UNAUTHORIZED;
         break;
 
@@ -551,6 +592,8 @@ void ProvisioningFSM::enter_sleep()
 
 void ProvisioningFSM::enter_idle()
 {
+    m_sponsor     = credential_t{};
+    m_member      = credential_t{};
     m_state       = PEU_STATE_IDLE;
     m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_IDLE_TIMEOUT_MS;
     if (m_has_feedback) {
@@ -561,12 +604,45 @@ void ProvisioningFSM::enter_idle()
 
 void ProvisioningFSM::enter_armed()
 {
+    m_sponsor     = credential_t{};
+    m_member      = credential_t{};
     m_state       = PEU_STATE_ARMED;
     m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_ARM_TIMEOUT_MS;
     if (m_has_feedback) {
         m_feedback->indicate(feedback_type_t::PEU_ARMED_CAPTURE);
     }
     ESP_LOGI(TAG, "FSM → ARMED  arm_timeout=%dms", CONFIG_PORTUNUS_ARM_TIMEOUT_MS);
+}
+
+void ProvisioningFSM::enter_await_member()
+{
+    m_state       = PEU_STATE_AWAIT_MEMBER;
+    m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_ARM_TIMEOUT_MS;
+    if (m_has_feedback) {
+        m_feedback->indicate(feedback_type_t::PEU_AWAIT_MEMBER);
+    }
+    ESP_LOGI(TAG, "FSM → AWAIT_MEMBER");
+}
+
+void ProvisioningFSM::enter_await_confirm()
+{
+    m_state       = PEU_STATE_AWAIT_CONFIRM;
+    m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_ARM_TIMEOUT_MS;
+    if (m_has_feedback) {
+        m_feedback->indicate(feedback_type_t::PEU_AWAIT_CONFIRM);
+    }
+    ESP_LOGI(TAG, "FSM → AWAIT_CONFIRM (sponsor scans again to send)");
+}
+
+void ProvisioningFSM::cancel_flow()
+{
+    m_sponsor = credential_t{};
+    m_member  = credential_t{};
+    if (m_has_arm) {
+        enter_idle();
+    } else {
+        enter_armed(); // no button: reset, don't go idle
+    }
 }
 
 void ProvisioningFSM::enter_result(feedback_type_t fb)
@@ -590,18 +666,35 @@ void ProvisioningFSM::enter_idle_after_result()
 
 /* ── Request helpers ──────────────────────────────────────────────────────── */
 
-bool ProvisioningFSM::publish_capture_request(const event_credential_read_t *cred)
+bool ProvisioningFSM::same_card(const credential_t &a, const credential_t &b)
+{
+    return a.uid_len == b.uid_len && a.uid_len > 0 && a.uid_len <= CREDENTIAL_UID_MAX_LEN &&
+           memcmp(a.uid, b.uid, a.uid_len) == 0;
+}
+
+bool ProvisioningFSM::publish_sponsor_request()
 {
     portunus_event_t evt;
     memset(&evt, 0, sizeof(evt));
     evt.id = EVENT_PROVISION_REQUEST;
+    event_provision_request_t &req = evt.payload.provision_request;
 
-    size_t uid_n = cred->credential.uid_len;
-    if (uid_n > sizeof(evt.payload.provision_request.credential_uid)) {
-        uid_n = sizeof(evt.payload.provision_request.credential_uid);
+    size_t uid_n = m_member.uid_len;
+    if (uid_n > sizeof(req.credential_uid)) {
+        uid_n = sizeof(req.credential_uid);
     }
-    memcpy(evt.payload.provision_request.credential_uid, cred->credential.uid, uid_n);
-    evt.payload.provision_request.credential_uid_len = (uint8_t)uid_n;
+    memcpy(req.credential_uid, m_member.uid, uid_n);
+    req.credential_uid_len = (uint8_t)uid_n;
 
+    size_t sponsor_n = m_sponsor.uid_len;
+    if (sponsor_n > sizeof(req.sponsor_uid)) {
+        sponsor_n = sizeof(req.sponsor_uid);
+    }
+    memcpy(req.sponsor_uid, m_sponsor.uid, sponsor_n);
+    req.sponsor_uid_len = (uint8_t)sponsor_n;
+
+    /* The request owns the cards now; forget them here. */
+    m_sponsor = credential_t{};
+    m_member  = credential_t{};
     return event_bus_publish(&evt) == PORTUNUS_OK;
 }

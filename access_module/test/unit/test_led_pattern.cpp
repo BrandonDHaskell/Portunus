@@ -36,6 +36,7 @@ static const ft ALL[] = {
     ft::PEU_IDLE, ft::PEU_ARMED_CAPTURE, ft::PEU_ARMED_ENROLL, ft::PEU_RESULT_PENDING,
     ft::PEU_RESULT_SUCCESS, ft::PEU_RESULT_DUPLICATE, ft::PEU_RESULT_UNAUTHORIZED,
     ft::PEU_RESULT_ERROR, ft::STRIKE_FAULT,
+    ft::PEU_AWAIT_MEMBER, ft::PEU_AWAIT_CONFIRM, ft::PEU_RESULT_CANCELLED,
 };
 
 /* DRV-06: expected trace for every pattern. One-shots are shown through their
@@ -78,6 +79,11 @@ void test_every_pattern_trace(void) {
                              trace(ft::PEU_RESULT_ERROR, 16).c_str());
     TEST_ASSERT_EQUAL_STRING(trace(ft::SYSTEM_ERROR, 16).c_str(),
                              trace(ft::STRIKE_FAULT, 16).c_str());
+    TEST_ASSERT_EQUAL_STRING(trace(ft::PEU_ARMED_ENROLL, 40).c_str(),
+                             trace(ft::PEU_AWAIT_MEMBER, 40).c_str());
+    TEST_ASSERT_EQUAL_STRING(rep("#####.....", 2).c_str(), trace(ft::PEU_AWAIT_CONFIRM, 20).c_str());
+    TEST_ASSERT_EQUAL_STRING(trace(ft::ACCESS_DENIED, 16).c_str(),
+                             trace(ft::PEU_RESULT_CANCELLED, 16).c_str());
 }
 
 /* DRV-06b: the unauthorised pattern shows three rapid blinks, as documented.
@@ -214,7 +220,7 @@ void test_every_type_has_a_pattern(void) {
         const bool sized = k == led_pattern_kind_t::ONE_SHOT || k == led_pattern_kind_t::CONTINUOUS;
         TEST_ASSERT_EQUAL(sized, led_pattern_length(type) > 0);
     }
-    TEST_ASSERT_EQUAL_INT(static_cast<int>(ft::STRIKE_FAULT) + 1,
+    TEST_ASSERT_EQUAL_INT(static_cast<int>(ft::PEU_RESULT_CANCELLED) + 1,
                           static_cast<int>(sizeof ALL / sizeof ALL[0]));
 }
 

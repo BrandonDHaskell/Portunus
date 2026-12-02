@@ -21,7 +21,28 @@ func DomainProvisionStatusToProto(s types.ProvisionStatus) pb.ProvisionStatus {
 		return pb.ProvisionStatus_PROVISION_STATUS_DUPLICATE_PENDING
 	case types.ProvisionStatusUnauthorized:
 		return pb.ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED
+	case types.ProvisionStatusEnrolled:
+		return pb.ProvisionStatus_PROVISION_STATUS_ENROLLED
+	case types.ProvisionStatusReactivated:
+		return pb.ProvisionStatus_PROVISION_STATUS_REACTIVATED
+	case types.ProvisionStatusSponsorNotActive:
+		return pb.ProvisionStatus_PROVISION_STATUS_SPONSOR_NOT_ACTIVE
+	case types.ProvisionStatusNotReactivatable:
+		return pb.ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE
 	default:
 		return pb.ProvisionStatus_PROVISION_STATUS_UNSPECIFIED
+	}
+}
+
+// ProvisionRequestFromProto maps a ProvisionCredentialRequest to its domain
+// form. Both transports call it, so a new field cannot reach one and not the
+// other.
+func ProvisionRequestFromProto(p *pb.ProvisionCredentialRequest) types.ProvisionCredentialRequest {
+	return types.ProvisionCredentialRequest{
+		ModuleID:      p.GetModuleId(),
+		CredentialUID: p.GetCredentialUid(),
+		SponsorUID:    p.GetSponsorCredentialUid(),
+		Nonce:         p.GetNonce(),
+		RequestedAt:   p.GetRequestedAt(),
 	}
 }

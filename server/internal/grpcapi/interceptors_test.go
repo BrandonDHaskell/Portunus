@@ -1,6 +1,7 @@
 package grpcapi_test
 
 import (
+	"bytes"
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
@@ -41,6 +42,9 @@ func sign(req interface{}, secret string) string {
 			hex.EncodeToString(m.Nonce),
 			m.RequestedAt,
 		)
+	case *pb.ProvisionCredentialRequest:
+		proj = fmt.Sprintf("provision|%s|%x|%x|%s|%s",
+			m.ModuleId, m.SponsorCredentialUid, m.CredentialUid, hex.EncodeToString(m.Nonce), m.RequestedAt)
 	}
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(proj))
@@ -332,4 +336,37 @@ func TestHMACInterceptor_ReportsFailuresPerModule(t *testing.T) {
 	if _, ok := mon.ForModule("door-ok"); ok {
 		t.Fatal("a valid request was reported as a failure")
 	}
+}
+
+// Provision requests carry replay protection like access requests: a nonce is
+// required, and a replayed one is refused. A replay could otherwise enroll a
+// card again or bring back a member who has lapsed again.
+func TestHMACInterceptor_ProvisionReplayProtection(t *testing.T) {
+	store := replay.NewStore(time.Minute)
+	interceptor := grpcapi.HMACInterceptor(testHMACSecret, store, nil)
+	req := &pb.ProvisionCredentialRequest{
+		ModuleId: "pm-0000000000c1", SponsorCredentialUid: []byte{0x04, 0x5A}, CredentialUid: []byte{0x04, 0xA3},
+		Nonce: bytes.Repeat([]byte{0x3C}, 16), RequestedAt: time.Now().UTC().Format(time.RFC3339),
+	}
+	ctx := metadata.NewIncomingContext(context.Background(), metadata.Pairs(hmacSigHeader, sign(req, testHMACSecret)))
+	if _, err := invoke(interceptor, ctx, req); err != nil {
+		t.Fatalf("first provision request: %v", err)
+	}
+	_, err := invoke(interceptor, ctx, req)
+	assertCode(t, err, codes.Unauthenticated)
+
+	noNonce := &pb.ProvisionCredentialRequest{ModuleId: req.ModuleId, SponsorCredentialUid: req.SponsorCredentialUid,
+		CredentialUid: req.CredentialUid, RequestedAt: req.RequestedAt}
+	ctx = metadata.NewIncomingContext(context.Background(), metadata.Pairs(hmacSigHeader, sign(noNonce, testHMACSecret)))
+	_, err = invoke(grpcapi.HMACInterceptor(testHMACSecret, nil, nil), ctx, noNonce)
+	assertCode(t, err, codes.Unauthenticated)
+
+	// The sponsor's card is signed: swapping it breaks the signature.
+	swapped := &pb.ProvisionCredentialRequest{ModuleId: req.ModuleId, SponsorCredentialUid: []byte{0x04, 0x99},
+		CredentialUid: req.CredentialUid, Nonce: bytes.Repeat([]byte{0x3D}, 16), RequestedAt: req.RequestedAt}
+	signedFor := &pb.ProvisionCredentialRequest{ModuleId: req.ModuleId, SponsorCredentialUid: req.SponsorCredentialUid,
+		CredentialUid: req.CredentialUid, Nonce: swapped.Nonce, RequestedAt: req.RequestedAt}
+	ctx = metadata.NewIncomingContext(context.Background(), metadata.Pairs(hmacSigHeader, sign(signedFor, testHMACSecret)))
+	_, err = invoke(grpcapi.HMACInterceptor(testHMACSecret, nil, nil), ctx, swapped)
+	assertCode(t, err, codes.Unauthenticated)
 }

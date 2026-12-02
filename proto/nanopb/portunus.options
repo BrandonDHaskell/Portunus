@@ -45,6 +45,11 @@ portunus.v1.AccessResponse.server_time               max_size:40
 #   credential_uid – raw RFID UID bytes; ISO 14443 max UID is 10 bytes
 portunus.v1.ProvisionCredentialRequest.module_id                max_size:33
 portunus.v1.ProvisionCredentialRequest.credential_uid           max_size:10
+#   sponsor_credential_uid – the sponsor's raw UID; same bound as credential_uid
+#   nonce, requested_at    – replay protection, as on AccessRequest
+portunus.v1.ProvisionCredentialRequest.sponsor_credential_uid   max_size:10
+portunus.v1.ProvisionCredentialRequest.nonce                    max_size:16
+portunus.v1.ProvisionCredentialRequest.requested_at             max_size:40
 
 # ── ProvisionCredentialResponse ─────────────────────────────────────────
 #   member_uuid – UUID = 36 + NUL

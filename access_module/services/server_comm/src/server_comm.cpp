@@ -135,6 +135,17 @@ static_assert(static_cast<int>(PROTO_PROVISION_UNAUTHORIZED) ==
               static_cast<int>(portunus_v1_ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED), "ProvisionStatus drift");
 static_assert(static_cast<int>(PROTO_PROVISION_PENDING_CREATED) ==
               static_cast<int>(portunus_v1_ProvisionStatus_PROVISION_STATUS_PENDING_CREATED), "ProvisionStatus drift");
+static_assert(PROTO_PROVISION_ENROLLED ==
+              static_cast<int>(portunus_v1_ProvisionStatus_PROVISION_STATUS_ENROLLED), "ProvisionStatus drift");
+static_assert(PROTO_PROVISION_REACTIVATED ==
+              static_cast<int>(portunus_v1_ProvisionStatus_PROVISION_STATUS_REACTIVATED), "ProvisionStatus drift");
+static_assert(PROTO_PROVISION_SPONSOR_NOT_ACTIVE ==
+              static_cast<int>(portunus_v1_ProvisionStatus_PROVISION_STATUS_SPONSOR_NOT_ACTIVE), "ProvisionStatus drift");
+static_assert(PROTO_PROVISION_NOT_REACTIVATABLE ==
+              static_cast<int>(portunus_v1_ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE), "ProvisionStatus drift");
+static_assert(sizeof(event_provision_request_t::sponsor_uid) <=
+              sizeof(portunus_v1_ProvisionCredentialRequest_sponsor_credential_uid_t::bytes),
+              "ProvisionCredentialRequest.sponsor_credential_uid must hold the longest UID");
 
 static const char *TAG = "server_comm";
 
@@ -575,9 +586,9 @@ static void handle_heartbeat(const event_heartbeat_t *hb)
     }
 }
 
-#ifdef CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT
 /**
- * @brief Make sure requested_at will be accepted before sending an access request.
+ * @brief Make sure requested_at will be accepted before sending an access or
+ *        provision request.
  *
  * Without a synced clock the request carries no requested_at and the server's
  * replay check rejects it, so the first tap after boot (or after the server
@@ -598,9 +609,23 @@ static void ensure_clock_synced(void)
     hb.uptime_sec      = (uint32_t)(esp_timer_get_time() / 1000000);
     hb.free_heap_bytes = esp_get_free_heap_size();
 
-    ESP_LOGI(TAG, "Syncing clock before access request");
+    ESP_LOGI(TAG, "Syncing clock before a signed request");
     handle_heartbeat(&hb);
 }
+
+/* Replay protection for a signed request: 16 random bytes in nonce, and
+ * requested_at (RFC 3339) once the clock is synced. */
+static void fill_replay_fields(uint8_t nonce[16], char *requested_at, size_t cap)
+{
+    esp_fill_random(nonce, 16);
+    if (s_clock_synced) {
+        struct timeval tv;
+        gettimeofday(&tv, NULL);
+        (void)proto_format_requested_at(requested_at, cap, &tv);
+    }
+}
+
+#ifdef CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT
 
 static void handle_credential(const event_credential_read_t *cred)
 {
@@ -613,16 +638,9 @@ static void handle_credential(const event_credential_read_t *cred)
     char req_log_id[CREDENTIAL_LOG_ID_LEN];
     credential_uid_to_log_id(&cred->credential, req_log_id, sizeof(req_log_id));
 
-    /* Replay protection: fill nonce with 16 cryptographically random bytes. */
+    /* Replay protection: a random nonce, and requested_at once synced. */
     req.nonce.size = 16;
-    esp_fill_random(req.nonce.bytes, req.nonce.size);
-
-    /* Replay protection: populate requested_at when the clock is synced. */
-    if (s_clock_synced) {
-        struct timeval tv;
-        gettimeofday(&tv, NULL);
-        (void)proto_format_requested_at(req.requested_at, sizeof(req.requested_at), &tv);
-    }
+    fill_replay_fields(req.nonce.bytes, req.requested_at, sizeof(req.requested_at));
 
     /* Encode */
     uint8_t req_buf[portunus_v1_AccessRequest_size];
@@ -719,7 +737,8 @@ static void publish_provision_result(provision_result_reason_t reason,
 {
     portunus_event_t evt;
     memset(&evt, 0, sizeof(evt));
-    evt.id = (reason == PROVISION_RESULT_PENDING_CREATED)
+    evt.id = (reason == PROVISION_RESULT_ENROLLED || reason == PROVISION_RESULT_REACTIVATED ||
+              reason == PROVISION_RESULT_PENDING_CREATED)
              ? EVENT_PROVISION_SUCCESS
              : EVENT_PROVISION_FAILED;
 
@@ -737,20 +756,34 @@ static void publish_provision_result(provision_result_reason_t reason,
 
 static void handle_provision(const event_provision_request_t *req)
 {
-    /* Build ProvisionCredentialRequest (capture path only). */
+    /* The server refuses a signed request whose requested_at is missing or
+     * outside its window, as for access requests. */
+    ensure_clock_synced();
+
+    /* Build ProvisionCredentialRequest: the sponsor's card and the member's,
+     * raw; the server hashes both. */
     portunus_v1_ProvisionCredentialRequest pb_req =
         portunus_v1_ProvisionCredentialRequest_init_zero;
 
     strncpy(pb_req.module_id, s_module_id,
             sizeof(pb_req.module_id) - 1);
 
-    /* New member card UID — server applies HMAC-SHA256 before storing. */
     size_t uid_n = req->credential_uid_len;
     if (uid_n > sizeof(pb_req.credential_uid.bytes)) {
         uid_n = sizeof(pb_req.credential_uid.bytes);
     }
     pb_req.credential_uid.size = (pb_size_t)uid_n;
     memcpy(pb_req.credential_uid.bytes, req->credential_uid, uid_n);
+
+    size_t sponsor_n = req->sponsor_uid_len;
+    if (sponsor_n > sizeof(pb_req.sponsor_credential_uid.bytes)) {
+        sponsor_n = sizeof(pb_req.sponsor_credential_uid.bytes);
+    }
+    pb_req.sponsor_credential_uid.size = (pb_size_t)sponsor_n;
+    memcpy(pb_req.sponsor_credential_uid.bytes, req->sponsor_uid, sponsor_n);
+
+    pb_req.nonce.size = 16;
+    fill_replay_fields(pb_req.nonce.bytes, pb_req.requested_at, sizeof(pb_req.requested_at));
 
     /* Encode */
     uint8_t req_buf[portunus_v1_ProvisionCredentialRequest_size];
@@ -765,9 +798,13 @@ static void handle_provision(const event_provision_request_t *req)
     uint8_t resp_buf[portunus_v1_ProvisionCredentialResponse_size + RESP_FRAME_MARGIN];
     int resp_len = 0;
 
-    char proj[128];
-    if (!proto_provision_projection(proj, sizeof(proj), pb_req.module_id,
-                                    pb_req.credential_uid.bytes, pb_req.credential_uid.size)) {
+    char nonce_hex[33];
+    char proj[192];
+    if (!proto_hex_lower(pb_req.nonce.bytes, pb_req.nonce.size, nonce_hex, sizeof(nonce_hex)) ||
+        !proto_provision_projection(proj, sizeof(proj), pb_req.module_id,
+                                    pb_req.sponsor_credential_uid.bytes, pb_req.sponsor_credential_uid.size,
+                                    pb_req.credential_uid.bytes, pb_req.credential_uid.size,
+                                    nonce_hex, pb_req.requested_at)) {
         ESP_LOGE(TAG, "Provision projection does not fit");
         publish_provision_result(PROVISION_RESULT_COMM_ERROR, NULL, "encode_error");
         return;

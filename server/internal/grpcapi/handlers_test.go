@@ -98,17 +98,19 @@ func TestProvisionCredential(t *testing.T) {
 	seedModuleRow(t, conn, "peu-001", "provisioning_enrollment_unit")
 	seedModuleRow(t, conn, "acu-001", "access_control_unit")
 	uid := []byte{0x04, 0xA3, 0x2B, 0x1C}
+	sponsor := []byte{0x04, 0x5A, 0x5A, 0x01}
+	seedActiveSponsor(t, conn, sponsor)
 	ctx := context.Background()
 
-	resp, err := srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001", CredentialUid: uid})
+	resp, err := srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001", SponsorCredentialUid: sponsor, CredentialUid: uid})
 	if err != nil {
 		t.Fatalf("ProvisionCredential: %v", err)
 	}
-	if resp.GetMemberUuid() == "" || resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_PENDING_CREATED {
+	if resp.GetMemberUuid() == "" || resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_ENROLLED {
 		t.Fatalf("unexpected %+v", resp)
 	}
 
-	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001", CredentialUid: uid})
+	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001", SponsorCredentialUid: sponsor, CredentialUid: uid})
 	if err != nil {
 		t.Fatalf("duplicate scan: %v", err)
 	}
@@ -116,7 +118,13 @@ func TestProvisionCredential(t *testing.T) {
 		t.Fatalf("duplicate scan status = %v, want DUPLICATE_PENDING", resp.GetStatus())
 	}
 
-	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "acu-001", CredentialUid: uid})
+	// Old firmware sends no sponsor: refused.
+	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001", CredentialUid: []byte{0x04, 0x77}})
+	if err != nil || resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED || resp.GetMemberUuid() != "" {
+		t.Fatalf("unsponsored capture = %+v, %v; want UNAUTHORIZED", resp, err)
+	}
+
+	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "acu-001", SponsorCredentialUid: sponsor, CredentialUid: uid})
 	if err != nil {
 		t.Fatalf("ACU provision: %v", err)
 	}
@@ -188,5 +196,15 @@ func TestLoggingInterceptor(t *testing.T) {
 	_, _ = ic(context.Background(), nil, info, func(context.Context, any) (any, error) { return "ok", nil })
 	if !strings.Contains(buf.String(), "from=unknown") || !strings.Contains(buf.String(), "status=OK") {
 		t.Errorf("no-peer log line = %q", buf.String())
+	}
+}
+
+// seedActiveSponsor inserts an active member whose card is uid, able to
+// sponsor at a PEU.
+func seedActiveSponsor(t *testing.T, conn *sql.DB, uid []byte) {
+	t.Helper()
+	if _, err := conn.Exec(`INSERT INTO member_access(uuid, credential_hash, enabled, created_at_ms, lifecycle_state)
+		VALUES ('sponsor-1', ?, 1, 0, 'active')`, service.HashCredentialID(uid, testCredSecret)); err != nil {
+		t.Fatalf("seed sponsor: %v", err)
 	}
 }

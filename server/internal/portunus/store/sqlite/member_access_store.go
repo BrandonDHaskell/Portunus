@@ -47,6 +47,32 @@ VALUES (?, 1, ?, ?, ?, ?, 'created', ?);
 	})
 }
 
+func (s *MemberAccessStore) CreateSponsoredMember(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string) error {
+	if len(credentialHash) != 32 {
+		return fmt.Errorf("credential_hash must be 32 bytes, got %d", len(credentialHash))
+	}
+	now := time.Now().UTC().UnixMilli()
+	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var existing string
+		err := tx.QueryRowContext(ctx, `SELECT uuid FROM member_access WHERE credential_hash = ?;`, credentialHash).Scan(&existing)
+		if err == nil {
+			return store.ErrMemberCredentialConflict
+		}
+		if err != sql.ErrNoRows {
+			return fmt.Errorf("CreateSponsoredMember conflict check: %w", err)
+		}
+		if _, err := tx.ExecContext(ctx, `
+INSERT INTO member_access(
+  uuid, credential_hash, enabled, created_at_ms,
+  lifecycle_state, state_changed_at_ms, sponsored_by_uuid, enrolled_at_module_id)
+VALUES (?, ?, 1, ?, 'created', ?, ?, ?);
+`, uuid, credentialHash, now, now, nullIfEmpty(sponsorUUID), nullIfEmpty(moduleID)); err != nil {
+			return fmt.Errorf("CreateSponsoredMember: %w", err)
+		}
+		return nil
+	})
+}
+
 func (s *MemberAccessStore) GetMember(ctx context.Context, uuid string) (*store.MemberAccessRecord, error) {
 	row := s.db.QueryRowContext(ctx, memberAccessSelectSQL+` WHERE uuid = ?;`, uuid)
 	rec, err := scanMemberAccessRow(row)
@@ -537,7 +563,8 @@ SELECT uuid, credential_hash, lifecycle_state, COALESCE(inactive_reason,''),
        created_at_ms, COALESCE(created_by_uuid,''),
        COALESCE(promoted_from_uuid,''),
        archived_at_ms, COALESCE(archived_by_uuid,''), COALESCE(label,''),
-       restored_at_ms, COALESCE(restored_by_uuid,'')
+       restored_at_ms, COALESCE(restored_by_uuid,''),
+       COALESCE(sponsored_by_uuid,''), COALESCE(enrolled_at_module_id,'')
 FROM member_access`
 
 type rowScanner interface {
@@ -558,6 +585,7 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		archivedMs, restoredMs      sql.NullInt64
 		archivedBy, label           string
 		restoredBy                  string
+		sponsoredBy, enrolledAt     string
 	)
 	err := row.Scan(
 		&uuid, &credHash, &state, &inactiveReason, &stateChangedMs, &enabled,
@@ -565,24 +593,27 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		&createdMs, &createdBy, &promotedFrom,
 		&archivedMs, &archivedBy, &label,
 		&restoredMs, &restoredBy,
+		&sponsoredBy, &enrolledAt,
 	)
 	if err != nil {
 		return nil, err
 	}
 
 	rec := &store.MemberAccessRecord{
-		UUID:             uuid,
-		CredentialHash:   credHash,
-		State:            store.MemberState(state),
-		InactiveReason:   store.InactiveReason(inactiveReason),
-		StateChangedAt:   time.UnixMilli(stateChangedMs).UTC(),
-		Enabled:          enabled == 1,
-		CreatedAt:        time.UnixMilli(createdMs).UTC(),
-		CreatedByUUID:    createdBy,
-		PromotedFromUUID: promotedFrom,
-		Label:            label,
-		ArchivedByUUID:   archivedBy,
-		RestoredByUUID:   restoredBy,
+		UUID:               uuid,
+		CredentialHash:     credHash,
+		State:              store.MemberState(state),
+		InactiveReason:     store.InactiveReason(inactiveReason),
+		StateChangedAt:     time.UnixMilli(stateChangedMs).UTC(),
+		Enabled:            enabled == 1,
+		CreatedAt:          time.UnixMilli(createdMs).UTC(),
+		CreatedByUUID:      createdBy,
+		PromotedFromUUID:   promotedFrom,
+		Label:              label,
+		ArchivedByUUID:     archivedBy,
+		RestoredByUUID:     restoredBy,
+		SponsoredByUUID:    sponsoredBy,
+		EnrolledAtModuleID: enrolledAt,
 	}
 	if restoredMs.Valid {
 		t := time.UnixMilli(restoredMs.Int64).UTC()

@@ -334,3 +334,18 @@ func (b *lockedBuffer) String() string {
 	defer b.mu.Unlock()
 	return b.buf.String()
 }
+
+// seedActiveSponsor creates an active member with the colon UID's card, able
+// to sponsor at a PEU: a door, then a successful scan.
+func (h *harness) seedActiveSponsor(uid string) string {
+	h.t.Helper()
+	const id = "5a5a5a5a-0000-4000-8000-000000000001"
+	h.seedActiveMember(id)
+	h.enroll(id, uid)
+	h.seedDoor("sponsor-door")
+	h.grant(id, "sponsor-door")
+	if _, err := h.Members.RecordGrantedAccess(context.Background(), id, time.Now()); err != nil {
+		h.t.Fatal(err)
+	}
+	return id
+}

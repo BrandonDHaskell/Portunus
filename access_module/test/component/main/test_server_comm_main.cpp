@@ -720,13 +720,24 @@ void test_no_hmac_grant_trusts_tls(void) {
 
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
 
+static const uint8_t SPONSOR_UID[] = {0x04, 0x5A, 0x5A, 0x01};
+
 static void publish_provision_request(void) {
     portunus_event_t e;
     memset(&e, 0, sizeof e);
     e.id = EVENT_PROVISION_REQUEST;
     memcpy(e.payload.provision_request.credential_uid, CARD.uid, CARD.uid_len);
     e.payload.provision_request.credential_uid_len = CARD.uid_len;
+    memcpy(e.payload.provision_request.sponsor_uid, SPONSOR_UID, sizeof SPONSOR_UID);
+    e.payload.provision_request.sponsor_uid_len = sizeof SPONSOR_UID;
     event_bus_publish(&e);
+}
+
+static portunus_v1_ProvisionCredentialRequest decode_provision(const grpc_fake_call &call) {
+    portunus_v1_ProvisionCredentialRequest req = portunus_v1_ProvisionCredentialRequest_init_zero;
+    pb_istream_t is = pb_istream_from_buffer(call.request.data(), call.request.size());
+    TEST_ASSERT_TRUE(pb_decode(&is, portunus_v1_ProvisionCredentialRequest_fields, &req));
+    return req;
 }
 
 static portunus_event_t wait_provision_result(void) {
@@ -807,12 +818,13 @@ void test_deinit_fails_queued_provisions(void) {
     TEST_ASSERT_EQUAL_size_t(1, calls_to(PROVISION_RPC).size());
 }
 
-/* The provision path end to end: a PENDING_CREATED reply succeeds; a
- * transport failure is a COMM_ERROR. */
+/* The provision path end to end: the request carries both raw UIDs, a fresh
+ * 16-byte nonce and requested_at, all signed in the sponsor projection; an
+ * ENROLLED reply succeeds; a transport failure is a COMM_ERROR. */
 void test_provision_round_trip(void) {
     TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
     portunus_v1_ProvisionCredentialResponse r = portunus_v1_ProvisionCredentialResponse_init_zero;
-    r.status = portunus_v1_ProvisionStatus_PROVISION_STATUS_PENDING_CREATED;
+    r.status = portunus_v1_ProvisionStatus_PROVISION_STATUS_ENROLLED;
     snprintf(r.member_uuid, sizeof r.member_uuid, "%s", "11111111-2222-3333-4444-555555555555");
     grpc_fake_reply reply;
     reply.body = encode(portunus_v1_ProvisionCredentialResponse_fields, r);
@@ -820,12 +832,21 @@ void test_provision_round_trip(void) {
     publish_provision_request();
     portunus_event_t e = wait_provision_result();
     TEST_ASSERT_EQUAL(EVENT_PROVISION_SUCCESS, e.id);
-    TEST_ASSERT_EQUAL(PROVISION_RESULT_PENDING_CREATED, e.payload.provision_result.reason);
+    TEST_ASSERT_EQUAL(PROVISION_RESULT_ENROLLED, e.payload.provision_result.reason);
     TEST_ASSERT_EQUAL_STRING("11111111-2222-3333-4444-555555555555",
                              e.payload.provision_result.member_uuid);
-    grpc_fake_call c;
-    TEST_ASSERT_TRUE(grpc_fake_get_call(0, &c));
-    TEST_ASSERT_EQUAL_STRING(hmac_hex("provision|door-001|04a32b1c").c_str(), c.sig.c_str());
+
+    const std::vector<grpc_fake_call> calls = calls_to(PROVISION_RPC);
+    TEST_ASSERT_EQUAL_size_t(1, calls.size());
+    const portunus_v1_ProvisionCredentialRequest req = decode_provision(calls[0]);
+    TEST_ASSERT_EQUAL_size_t(sizeof SPONSOR_UID, req.sponsor_credential_uid.size);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(SPONSOR_UID, req.sponsor_credential_uid.bytes, sizeof SPONSOR_UID);
+    TEST_ASSERT_EQUAL_size_t(CARD.uid_len, req.credential_uid.size);
+    TEST_ASSERT_EQUAL_size_t(16, req.nonce.size);
+    char nonce_hex[33];
+    TEST_ASSERT_TRUE(proto_hex_lower(req.nonce.bytes, req.nonce.size, nonce_hex, sizeof nonce_hex));
+    const std::string proj = std::string("provision|door-001|045a5a01|04a32b1c|") + nonce_hex + "|" + req.requested_at;
+    TEST_ASSERT_EQUAL_STRING(hmac_hex(proj).c_str(), calls[0].sig.c_str());
 
     tearDown();
     setUp();

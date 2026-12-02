@@ -36,11 +36,16 @@ func TestHMACProjection_SharedGoldenVectors(t *testing.T) {
 			req = &pb.AccessRequest{ModuleId: v.Fields[0], CredentialId: v.Fields[1],
 				Nonce: nonce, RequestedAt: v.Fields[3]}
 		case "provision":
-			uid, err := hex.DecodeString(v.Fields[1])
-			if err != nil {
-				t.Fatalf("%s: %v", v.Projection, err)
+			var raw [3][]byte
+			for i, h := range v.Fields[1:4] {
+				b, err := hex.DecodeString(h)
+				if err != nil {
+					t.Fatalf("%s: %v", v.Projection, err)
+				}
+				raw[i] = b
 			}
-			req = &pb.ProvisionCredentialRequest{ModuleId: v.Fields[0], CredentialUid: uid}
+			req = &pb.ProvisionCredentialRequest{ModuleId: v.Fields[0], SponsorCredentialUid: raw[0],
+				CredentialUid: raw[1], Nonce: raw[2], RequestedAt: v.Fields[4]}
 		default:
 			continue // access_resp: devicesig's test
 		}

@@ -254,6 +254,7 @@ func memberRecordToInfo(rec *store.MemberAccessRecord) types.MemberInfo {
 		info.ArchivedAt = rec.ArchivedAt.Format(time.RFC3339)
 		info.ArchivedByUUID = rec.ArchivedByUUID
 	}
+	info.SponsoredByUUID, info.EnrolledAtModuleID = rec.SponsoredByUUID, rec.EnrolledAtModuleID
 	if rec.RestoredAt != nil {
 		info.RestoredAt = rec.RestoredAt.Format(time.RFC3339)
 		info.RestoredByUUID = rec.RestoredByUUID

@@ -61,16 +61,25 @@ bool proto_hex_lower(const uint8_t *bytes, size_t n, char *out, size_t cap)
 }
 
 bool proto_provision_projection(char *buf, size_t cap, const char *module_id,
-                                const uint8_t *uid, size_t uid_len)
+                                const uint8_t *sponsor_uid, size_t sponsor_uid_len,
+                                const uint8_t *uid, size_t uid_len,
+                                const char *nonce_hex, const char *requested_at)
 {
-    if (!usable(buf, cap) || module_id == nullptr) {
+    if (!usable(buf, cap) || module_id == nullptr || nonce_hex == nullptr ||
+        requested_at == nullptr || (sponsor_uid == nullptr && sponsor_uid_len != 0) ||
+        (uid == nullptr && uid_len != 0)) {
         return false;
     }
-    char uid_hex[2 * 32 + 1];
-    if (uid_len > 32 || !proto_hex_lower(uid, uid_len, uid_hex, sizeof(uid_hex))) {
+    char sponsor_hex[65];
+    char uid_hex[65];
+    if (sponsor_uid_len > 32 || uid_len > 32 ||
+        !proto_hex_lower(sponsor_uid, sponsor_uid_len, sponsor_hex, sizeof(sponsor_hex)) ||
+        !proto_hex_lower(uid, uid_len, uid_hex, sizeof(uid_hex))) {
+        buf[0] = '\0';
         return false;
     }
-    return fit(buf, cap, snprintf(buf, cap, "provision|%s|%s", module_id, uid_hex));
+    return fit(buf, cap, snprintf(buf, cap, "provision|%s|%s|%s|%s|%s", module_id,
+                                  sponsor_hex, uid_hex, nonce_hex, requested_at));
 }
 
 bool access_response_projection(char *buf, size_t cap, const char *module_id,
@@ -150,6 +159,10 @@ provision_result_reason_t proto_provision_reason(int status)
     case PROTO_PROVISION_DUPLICATE_INACTIVE: return PROVISION_RESULT_DUPLICATE_INACTIVE;
     case PROTO_PROVISION_DUPLICATE_PENDING:  return PROVISION_RESULT_DUPLICATE_PENDING;
     case PROTO_PROVISION_UNAUTHORIZED:       return PROVISION_RESULT_UNAUTHORIZED;
+    case PROTO_PROVISION_ENROLLED:           return PROVISION_RESULT_ENROLLED;
+    case PROTO_PROVISION_REACTIVATED:        return PROVISION_RESULT_REACTIVATED;
+    case PROTO_PROVISION_SPONSOR_NOT_ACTIVE: return PROVISION_RESULT_SPONSOR_NOT_ACTIVE;
+    case PROTO_PROVISION_NOT_REACTIVATABLE:  return PROVISION_RESULT_NOT_REACTIVATABLE;
     default:                                 return PROVISION_RESULT_COMM_ERROR;
     }
 }

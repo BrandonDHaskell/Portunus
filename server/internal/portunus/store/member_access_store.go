@@ -76,6 +76,8 @@ type MemberAccessRecord struct {
 	ArchivedByUUID      string
 	RestoredAt          *time.Time // last restore from archived; nil if never
 	RestoredByUUID      string
+	SponsoredByUUID     string // the member who sponsored this one at a PEU; "" if none
+	EnrolledAtModuleID  string // the PEU where it was sponsored; "" if none
 	// Label is the operator's optional free-text name for the member ("" =
 	// none). Personal data: archiving can clear it.
 	Label string
@@ -110,6 +112,12 @@ type MemberAccessStore interface {
 	// v4 UUID string. createdByUUID may be empty (a PEU capture, bootstrap).
 	CreateMember(ctx context.Context, uuid, createdByUUID string,
 		expiresAt *time.Time, inactivityLimitDays *int) error
+
+	// CreateSponsoredMember creates a member in the created state with its
+	// credential hash, the sponsoring member and the PEU it was enrolled at,
+	// all in one write, so no member is left without its card. Returns
+	// ErrMemberCredentialConflict if the hash already belongs to a member.
+	CreateSponsoredMember(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string) error
 
 	// GetMember returns the member with the given UUID, or ErrNotFound.
 	GetMember(ctx context.Context, uuid string) (*MemberAccessRecord, error)

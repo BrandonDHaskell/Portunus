@@ -35,6 +35,8 @@ var auditActionTexts = map[string]string{
 	service.ActionMemberState:             "Member state changed",
 	service.ActionMemberReactivate:        "Reactivated member",
 	service.ActionMemberRestore:           "Restored member",
+	service.ActionMemberSponsorEnroll:     "Enrolled at a PEU by a sponsor",
+	service.ActionMemberSponsorReactivate: "Reactivated at a PEU by a sponsor",
 	service.ActionArchiveStalePending:     "Members that never got a door archived automatically",
 	service.ActionModuleCommission:        "Commissioned module",
 	service.ActionModuleUpdateDetails:     "Changed module name or location",

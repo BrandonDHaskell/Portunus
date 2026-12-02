@@ -31,9 +31,12 @@ bool proto_access_projection(char *buf, size_t cap, const char *module_id,
                              const char *credential_id, const char *nonce_hex,
                              const char *requested_at);
 
-/** "provision|{module_id}|{lowercase hex of uid}" */
+/** "provision|{module_id}|{hex of sponsor uid}|{hex of member uid}|{nonce_hex}|{requested_at}"
+ *  (lowercase hex; requested_at may be empty before the clock is synced). */
 bool proto_provision_projection(char *buf, size_t cap, const char *module_id,
-                                const uint8_t *uid, size_t uid_len);
+                                const uint8_t *sponsor_uid, size_t sponsor_uid_len,
+                                const uint8_t *uid, size_t uid_len,
+                                const char *nonce_hex, const char *requested_at);
 
 /** "access_resp|{module_id}|{credential_id}|{nonce_hex}|{1 or 0}"
  *
@@ -95,6 +98,10 @@ enum proto_provision_status_t : int {
     PROTO_PROVISION_DUPLICATE_PENDING  = 4,
     PROTO_PROVISION_UNAUTHORIZED       = 5,
     PROTO_PROVISION_PENDING_CREATED    = 7,
+    PROTO_PROVISION_ENROLLED           = 8,
+    PROTO_PROVISION_REACTIVATED        = 9,
+    PROTO_PROVISION_SPONSOR_NOT_ACTIVE = 10,
+    PROTO_PROVISION_NOT_REACTIVATABLE  = 11,
 };
 
 /** Map a ProvisionCredentialResponse.status to the firmware reason; anything

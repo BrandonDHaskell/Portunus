@@ -53,10 +53,7 @@ func accessResponseToProto(r types.AccessResponse) *pb.AccessResponse {
 // ── Provision ────────────────────────────────────────────────────────────────
 
 func provisionRequestFromProto(p *pb.ProvisionCredentialRequest) types.ProvisionCredentialRequest {
-	return types.ProvisionCredentialRequest{
-		ModuleID:      p.GetModuleId(),
-		CredentialUID: p.GetCredentialUid(),
-	}
+	return pbconvert.ProvisionRequestFromProto(p)
 }
 
 func provisionResponseToProto(r types.ProvisionCredentialResponse) *pb.ProvisionCredentialResponse {

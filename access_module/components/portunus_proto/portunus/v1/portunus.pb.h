@@ -21,8 +21,20 @@ typedef enum _portunus_v1_ProvisionStatus {
     portunus_v1_ProvisionStatus_PROVISION_STATUS_DUPLICATE_PENDING = 4,
     /* Request denied (PEU gate, module type check). */
     portunus_v1_ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED = 5,
-    /* Capture path: new pending_authorization record created, awaiting admin approval. */
-    portunus_v1_ProvisionStatus_PROVISION_STATUS_PENDING_CREATED = 7
+    /* Retired: the unsponsored capture path created a member awaiting
+ approval. Old firmware may still decode it; the server no longer sends it. */
+    portunus_v1_ProvisionStatus_PROVISION_STATUS_PENDING_CREATED = 7,
+    /* Sponsored enrollment: a new member was created, waiting for a door. */
+    portunus_v1_ProvisionStatus_PROVISION_STATUS_ENROLLED = 8,
+    /* Sponsored reactivation: a member inactive from no recent scans is back,
+ with its doors. */
+    portunus_v1_ProvisionStatus_PROVISION_STATUS_REACTIVATED = 9,
+    /* The sponsor card is unknown, disabled, or not an active member. */
+    portunus_v1_ProvisionStatus_PROVISION_STATUS_SPONSOR_NOT_ACTIVE = 10,
+    /* The member card belongs to a member a sponsor cannot bring back: inactive
+ after a hard expiry or with its expiry passed, archived, or disabled. An
+ account must reactivate or restore it. */
+    portunus_v1_ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE = 11
 } portunus_v1_ProvisionStatus;
 
 /* Struct definitions */
@@ -137,6 +149,8 @@ typedef struct _portunus_v1_AccessResponse {
 } portunus_v1_AccessResponse;
 
 typedef PB_BYTES_ARRAY_T(10) portunus_v1_ProvisionCredentialRequest_credential_uid_t;
+typedef PB_BYTES_ARRAY_T(10) portunus_v1_ProvisionCredentialRequest_sponsor_credential_uid_t;
+typedef PB_BYTES_ARRAY_T(16) portunus_v1_ProvisionCredentialRequest_nonce_t;
 /* Sent by a provisioning console (capture path only).
  The device sends raw RFID UID bytes for the new member's card; the server
  applies HMAC-SHA256 and parks the credential as pending_authorization.
@@ -148,6 +162,16 @@ typedef struct _portunus_v1_ProvisionCredentialRequest {
     /* Raw RFID UID bytes read from the new-member card (1–10 bytes).
  The server computes HMAC-SHA256(secret, credential_uid) before storing. */
     portunus_v1_ProvisionCredentialRequest_credential_uid_t credential_uid;
+    /* Raw RFID UID bytes of the sponsor: an active member who scanned first
+ and confirmed by scanning again (1-10 bytes). Required: a request
+ without a sponsor is refused (UNAUTHORIZED). Hashed like credential_uid. */
+    portunus_v1_ProvisionCredentialRequest_sponsor_credential_uid_t sponsor_credential_uid;
+    /* Replay protection, as on AccessRequest: 16 random bytes, single use, and
+ the time the request was made (RFC 3339, same format as server_time),
+ which must fall inside the server's window. Both are in the signed
+ projection. */
+    portunus_v1_ProvisionCredentialRequest_nonce_t nonce;
+    char requested_at[40];
 } portunus_v1_ProvisionCredentialRequest;
 
 /* Returned by the server after processing a provisioning request.
@@ -168,8 +192,8 @@ extern "C" {
 
 /* Helper constants for enums */
 #define _portunus_v1_ProvisionStatus_MIN portunus_v1_ProvisionStatus_PROVISION_STATUS_UNSPECIFIED
-#define _portunus_v1_ProvisionStatus_MAX portunus_v1_ProvisionStatus_PROVISION_STATUS_PENDING_CREATED
-#define _portunus_v1_ProvisionStatus_ARRAYSIZE ((portunus_v1_ProvisionStatus)(portunus_v1_ProvisionStatus_PROVISION_STATUS_PENDING_CREATED+1))
+#define _portunus_v1_ProvisionStatus_MAX portunus_v1_ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE
+#define _portunus_v1_ProvisionStatus_ARRAYSIZE ((portunus_v1_ProvisionStatus)(portunus_v1_ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE+1))
 
 
 
@@ -184,13 +208,13 @@ extern "C" {
 #define portunus_v1_HeartbeatResponse_init_default {0, 0, "", ""}
 #define portunus_v1_AccessRequest_init_default   {"", "", false, 0, "", {0, {0}}}
 #define portunus_v1_AccessResponse_init_default  {0, 0, 0, "", "", ""}
-#define portunus_v1_ProvisionCredentialRequest_init_default {"", {0, {0}}}
+#define portunus_v1_ProvisionCredentialRequest_init_default {"", {0, {0}}, {0, {0}}, {0, {0}}, ""}
 #define portunus_v1_ProvisionCredentialResponse_init_default {"", _portunus_v1_ProvisionStatus_MIN, ""}
 #define portunus_v1_HeartbeatRequest_init_zero   {"", "", 0, false, 0, false, 0, "", 0, 0, false, 0, false, 0, 0}
 #define portunus_v1_HeartbeatResponse_init_zero  {0, 0, "", ""}
 #define portunus_v1_AccessRequest_init_zero      {"", "", false, 0, "", {0, {0}}}
 #define portunus_v1_AccessResponse_init_zero     {0, 0, 0, "", "", ""}
-#define portunus_v1_ProvisionCredentialRequest_init_zero {"", {0, {0}}}
+#define portunus_v1_ProvisionCredentialRequest_init_zero {"", {0, {0}}, {0, {0}}, {0, {0}}, ""}
 #define portunus_v1_ProvisionCredentialResponse_init_zero {"", _portunus_v1_ProvisionStatus_MIN, ""}
 
 /* Field tags (for use in manual encoding/decoding) */
@@ -222,6 +246,9 @@ extern "C" {
 #define portunus_v1_AccessResponse_server_time_tag 6
 #define portunus_v1_ProvisionCredentialRequest_module_id_tag 2
 #define portunus_v1_ProvisionCredentialRequest_credential_uid_tag 5
+#define portunus_v1_ProvisionCredentialRequest_sponsor_credential_uid_tag 8
+#define portunus_v1_ProvisionCredentialRequest_nonce_tag 9
+#define portunus_v1_ProvisionCredentialRequest_requested_at_tag 10
 #define portunus_v1_ProvisionCredentialResponse_member_uuid_tag 1
 #define portunus_v1_ProvisionCredentialResponse_status_tag 2
 #define portunus_v1_ProvisionCredentialResponse_detail_tag 3
@@ -271,7 +298,10 @@ X(a, STATIC,   SINGULAR, STRING,   server_time,       6)
 
 #define portunus_v1_ProvisionCredentialRequest_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, STRING,   module_id,         2) \
-X(a, STATIC,   SINGULAR, BYTES,    credential_uid,    5)
+X(a, STATIC,   SINGULAR, BYTES,    credential_uid,    5) \
+X(a, STATIC,   SINGULAR, BYTES,    sponsor_credential_uid,   8) \
+X(a, STATIC,   SINGULAR, BYTES,    nonce,             9) \
+X(a, STATIC,   SINGULAR, STRING,   requested_at,     10)
 #define portunus_v1_ProvisionCredentialRequest_CALLBACK NULL
 #define portunus_v1_ProvisionCredentialRequest_DEFAULT NULL
 
@@ -303,7 +333,7 @@ extern const pb_msgdesc_t portunus_v1_ProvisionCredentialResponse_msg;
 #define portunus_v1_AccessResponse_size          115
 #define portunus_v1_HeartbeatRequest_size        152
 #define portunus_v1_HeartbeatResponse_size       79
-#define portunus_v1_ProvisionCredentialRequest_size 46
+#define portunus_v1_ProvisionCredentialRequest_size 117
 #define portunus_v1_ProvisionCredentialResponse_size 105
 
 #ifdef __cplusplus
