@@ -57,6 +57,8 @@ endif()
 # COMPONENTS for this build only.
 if(PORTUNUS_TEST_NVS)
     target_link_libraries(${COMPONENT_LIB} PRIVATE idf::portunus_nvs idf::nvs_flash)
+    target_compile_definitions(${COMPONENT_LIB} PRIVATE
+        PORTUNUS_MODULE_ID_VECTORS="${AM}/../proto/testdata/module_id_vectors.txt")
 endif()
 
 # The server_comm variants link the real server_comm, the fakes it talks to,

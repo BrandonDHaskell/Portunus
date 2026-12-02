@@ -12,6 +12,7 @@
 #include "nvs_flash.h"
 #include "nvs.h"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
 #include <string>
@@ -184,12 +185,33 @@ void test_legacy_module_id_ignored(void) {
     assert_loaded(Values{}, cfg);
 }
 
-/* NVS-07: the module ID is "pm-" + the base MAC; on the linux target that is
- * the fixed, locally administered test MAC 02:00:00:00:00:01. */
+/* The ID proto/testdata/module_id_vectors.txt gives for a prefix and MAC. */
+static std::string vector_id(const char *prefix, const char *mac_hex) {
+    FILE *f = fopen(PORTUNUS_MODULE_ID_VECTORS, "r");
+    TEST_ASSERT_NOT_NULL_MESSAGE(f, PORTUNUS_MODULE_ID_VECTORS);
+    char line[256], p[8], mac[16], input[32], digest[72], id[32];
+    std::string found;
+    while (fgets(line, sizeof line, f) != nullptr) {
+        if (line[0] != '#' &&
+            sscanf(line, "%7s %15s %31s %71s %31s", p, mac, input, digest, id) == 5 &&
+            strcmp(p, prefix) == 0 && strcmp(mac, mac_hex) == 0) {
+            found = id;
+            break;
+        }
+    }
+    fclose(f);
+    TEST_ASSERT_FALSE_MESSAGE(found.empty(), "no vector for the test MAC");
+    return found;
+}
+
+/* NVS-07: the module ID is the variant's prefix plus a hash of the base MAC,
+ * computed with mbedTLS exactly as the vectors say. This variant is an access
+ * control unit, and on the linux target the MAC is the fixed, locally
+ * administered test MAC 02:00:00:00:00:01. */
 void test_module_id_from_base_mac(void) {
     char id[PORTUNUS_NVS_MODULE_ID_LEN];
     TEST_ASSERT_EQUAL(ESP_OK, portunus_module_id(id, sizeof id));
-    TEST_ASSERT_EQUAL_STRING("pm-020000000001", id);
+    TEST_ASSERT_EQUAL_STRING(vector_id("ac", "020000000001").c_str(), id);
 
     char small[8];
     TEST_ASSERT_EQUAL(ESP_ERR_INVALID_ARG, portunus_module_id(small, sizeof small));
