@@ -3,6 +3,7 @@ package httpapi
 import (
 	"errors"
 	"net/url"
+	"strings"
 	"testing"
 	"time"
 )
@@ -25,6 +26,8 @@ func TestParseListQuery(t *testing.T) {
 	}{
 		{name: "defaults", query: "", want: listQuery{Limit: 50}},
 		{name: "numeric cursor", query: "before=42", want: listQuery{Before: &pageCursor{Key: 42}, Limit: 50}},
+		{name: "door ID tie", query: "before=17.back_door%2Fnorth",
+			want: listQuery{Before: &pageCursor{Key: 17, Tie: "back_door/north"}, Limit: 50}},
 		{name: "composite cursor", query: "before=1733000000000.0d6b-ff",
 			want: listQuery{Before: &pageCursor{Key: 1733000000000, Tie: "0d6b-ff"}, Limit: 50}},
 		{name: "limit", query: "limit=10", want: listQuery{Limit: 10}},
@@ -38,7 +41,8 @@ func TestParseListQuery(t *testing.T) {
 
 		{name: "cursor not a number", query: "before=abc", wantErr: true},
 		{name: "negative cursor", query: "before=-1", wantErr: true},
-		{name: "cursor tie with sql", query: "before=1.x'%20OR%201=1", wantErr: true},
+		{name: "cursor tie with a control character", query: "before=1.x%1bz", wantErr: true},
+		{name: "cursor tie too long", query: "before=1." + strings.Repeat("x", 129), wantErr: true},
 		{name: "cursor empty tie", query: "before=1.", wantErr: true},
 		{name: "zero limit", query: "limit=0", wantErr: true},
 		{name: "bad limit", query: "limit=ten", wantErr: true},
