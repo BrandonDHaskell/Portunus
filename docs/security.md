@@ -375,6 +375,14 @@ The admin role holds every permission defined in the `permissions` package, acro
 
 The admin web UI served at `/admin/ui/` uses the same session cookie as the API. Unauthenticated requests to the UI redirect to the login page.
 
+Every response under `/admin/ui` carries a strict Content-Security-Policy:
+
+```
+default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; connect-src 'self'; form-action 'self'; frame-ancestors 'none'; base-uri 'none'
+```
+
+Scripts and styles load only from the server's own `/admin/ui/static/` files, and no inline script, event handler (`onclick=`) or `style=` attribute runs. A script injected into a page through an escaping bug is therefore refused by the browser, forms can only post back to the server, and `frame-ancestors 'none'` stops another site from framing the console (clickjacking). Page behavior lives in `static/ui.js`, driven by `data-confirm` and `data-copy` attributes, and htmx runs with `allowEval`, `allowScriptTags` and `includeIndicatorStyles` off. `TestTemplatesHaveNoInlineCode` fails if a template adds inline code.
+
 ### What is not used for admin routes
 
 Admin routes do **not** use HMAC request signing (`X-Portunus-Sig`). HMAC is a device-to-server authentication mechanism only.
@@ -394,6 +402,7 @@ The current server includes several security-relevant hardening measures in code
 | Unknown JSON field rejection | Admin JSON decoding uses `DisallowUnknownFields()` |
 | Serialized writes | SQLite writes funnel through a single worker to reduce lock contention |
 | Graceful shutdown | HTTP shutdown + gRPC graceful stop on SIGINT/SIGTERM |
+| Admin UI Content-Security-Policy | No inline script or style, same-origin only, no framing (see [Admin web UI](#admin-web-ui)) |
 
 These measures do not replace authentication, but they improve robustness against malformed or abusive requests.
 

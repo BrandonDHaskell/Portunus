@@ -44,7 +44,7 @@
       {{if .User.Enabled}}
       <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/disable">
         <button class="btn btn-danger" type="submit"
-          onclick="return confirm('Disable this account?')">Disable Account</button>
+          data-confirm="Disable this account?">Disable Account</button>
       </form>
       {{else}}
       <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/enable">

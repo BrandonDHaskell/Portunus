@@ -196,11 +196,13 @@ func NewServer(d Dependencies) *Server {
 		s.uiModuleRoutes(mux)
 	}
 
-	// Build middleware chain: logging → HMAC (if set) → HSTS (if TLS) → session → mux
+	// Build middleware chain: logging → HMAC (if set) → HSTS (if TLS) → UI CSP → session → mux
 	var handler http.Handler = mux
 
 	if d.AuthService != nil {
 		handler = sessionMiddleware(d.AuthService, handler)
+		// Outside the session check, so its redirects carry the policy too.
+		handler = uiSecurityHeaders(handler)
 	}
 
 	if d.TLSEnabled {
