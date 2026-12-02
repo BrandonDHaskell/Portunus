@@ -4,11 +4,13 @@ import (
 	"context"
 	"encoding/hex"
 	"encoding/json"
+	"fmt"
 	"log"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
@@ -225,5 +227,63 @@ func TestAudit_AutomaticExpiry(t *testing.T) {
 	_ = json.Unmarshal([]byte(e.Details), &d)
 	if e.Action != "member.expire" || e.ActorType != store.ActorTypeSystem || d["reason"] != "hard_deadline" || d["count"] != float64(1) {
 		t.Fatalf("expiry audit = %+v details %v", e, d)
+	}
+}
+
+// Every role change is audited with the acting admin, the values it changed
+// and, when refused, why.
+func TestAudit_Roles(t *testing.T) {
+	conn, w := openSvcTestDB(t)
+	audit := sqlitestore.NewAuditStore(conn, w)
+	svc := service.NewRoleService(sqlitestore.NewRoleStore(conn, w), audit)
+	ctx := service.WithRequestIP(context.Background(), "10.1.2.3:5555")
+
+	info, err := svc.CreateRole(ctx, "adm", "Front Desk", "weekday staff")
+	if err != nil {
+		t.Fatal(err)
+	}
+	r := info.RoleID
+	_ = svc.SetPermissions(ctx, "adm", allPerms(), r, []string{permissions.MemberList, permissions.DoorList})
+	_ = svc.SetPermissions(ctx, "adm", allPerms(), r, []string{permissions.MemberList, permissions.ModuleList})
+	_ = svc.SetPermissions(ctx, "adm", map[string]struct{}{}, r, []string{permissions.MemberList}) // not held: refused
+	_ = svc.SetPermissions(ctx, "adm", allPerms(), "admin", nil)                                   // admin role: refused
+	_ = svc.UpdateRole(ctx, "adm", r, "Reception", "renamed")
+	_ = svc.UpdateRole(ctx, "adm", "viewer", "Watchers", "")
+	_ = svc.DeleteRole(ctx, "adm", r)
+	_ = svc.DeleteRole(ctx, "adm", "no-such-role")
+
+	got := auditTrail(t, audit)
+	if d := wantAudit(t, got, 0, "role.create", r, "adm", "success"); d["name"] != "Front Desk" || d["description"] != "weekday staff" {
+		t.Errorf("create details = %v", d)
+	}
+	list := func(v any) string { return fmt.Sprint(v) }
+	if d := wantAudit(t, got, 1, "role.permissions_set", r, "adm", "success"); list(d["added"]) != "[door.list member.list]" || list(d["removed"]) != "[]" {
+		t.Errorf("first permissions details = %v", d)
+	}
+	if d := wantAudit(t, got, 2, "role.permissions_set", r, "adm", "success"); list(d["added"]) != "[module.list]" || list(d["removed"]) != "[door.list]" {
+		t.Errorf("second permissions details = %v", d)
+	}
+	if d := wantAudit(t, got, 3, "role.permissions_set", r, "adm", "failure"); d["reason"] != "permission_not_held" {
+		t.Errorf("refused subset reason = %v", d["reason"])
+	}
+	if d := wantAudit(t, got, 4, "role.permissions_set", "admin", "adm", "failure"); d["reason"] != "admin_role_immutable" {
+		t.Errorf("admin role reason = %v", d["reason"])
+	}
+	if d := wantAudit(t, got, 5, "role.update", r, "adm", "success"); d["name"] != "Reception" || d["previous_name"] != "Front Desk" || d["previous_description"] != "weekday staff" {
+		t.Errorf("update details = %v", d)
+	}
+	if d := wantAudit(t, got, 6, "role.update", "viewer", "adm", "failure"); d["reason"] != "system_role" {
+		t.Errorf("system role update reason = %v", d["reason"])
+	}
+	if d := wantAudit(t, got, 7, "role.delete", r, "adm", "success"); d["name"] != "Reception" {
+		t.Errorf("delete details = %v", d)
+	}
+	if d := wantAudit(t, got, 8, "role.delete", "no-such-role", "adm", "failure"); d["reason"] != "role_not_found" {
+		t.Errorf("unknown role reason = %v", d["reason"])
+	}
+	for _, e := range got {
+		if e.IPAddress != "10.1.2.3:5555" || e.ActorType != store.ActorTypeAdmin {
+			t.Errorf("%s: ip=%q actor_type=%q", e.Action, e.IPAddress, e.ActorType)
+		}
 	}
 }

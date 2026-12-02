@@ -29,6 +29,12 @@ const (
 	ActionDoorAuthGranted = "door_auth.granted"
 	ActionDoorAuthRevoked = "door_auth.revoked"
 
+	// Roles
+	ActionRoleCreate         = "role.create"
+	ActionRoleUpdate         = "role.update"
+	ActionRoleDelete         = "role.delete"
+	ActionRolePermissionsSet = "role.permissions_set"
+
 	// Console accounts
 	ActionAdminUserCreated        = "admin_user.created"
 	ActionAdminUserRoleAssigned   = "admin_user.role_assigned"
@@ -50,6 +56,7 @@ func AuditActions() []string {
 		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke,
 		ActionDoorRegister, ActionDoorRetire,
 		ActionDoorAuthGranted, ActionDoorAuthRevoked,
+		ActionRoleCreate, ActionRoleUpdate, ActionRoleDelete, ActionRolePermissionsSet,
 		ActionAdminUserCreated, ActionAdminUserRoleAssigned, ActionAdminUserEnabled,
 		ActionAdminUserDisabled, ActionAdminUserExpirySet, ActionAdminUserMemberLinked,
 		ActionAdminUserPasswordChange, ActionAdminUserLogout,

@@ -65,6 +65,11 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 		{"ui door retire", form("/admin/ui/doors/side/retire", nil), "door.retire", fixed("side")},
 		{"ui member archive", func(f uiFixture) { form("/admin/ui/members/"+f.member+"/archive", nil)(f) }, "member.archive", member},
 
+		{"ui role update", form("/admin/ui/roles/crew", url.Values{"name": {"Crew leads"}, "description": {"renamed"}}), "role.update", fixed("crew")},
+		{"ui role permissions", form("/admin/ui/roles/crew/permissions", url.Values{"permission": {"member.list", "door.list"}}), "role.permissions_set", fixed("crew")},
+		{"ui role create", form("/admin/ui/roles", url.Values{"name": {"night"}}), "role.create", fixed("night")},
+		{"ui role delete", form("/admin/ui/roles/night/delete", nil), "role.delete", fixed("night")},
+
 		// REST
 		{"rest door register", rest(http.MethodPost, "/admin/v1/doors", map[string]string{"door_id": "back", "name": "Back"}), "door.register", fixed("back")},
 		{"rest module commission", func(f uiFixture) {

@@ -42,7 +42,7 @@ func (s *Server) handleUIRolesCreate(w http.ResponseWriter, r *http.Request) {
 	name := r.FormValue("name")
 	description := r.FormValue("description")
 
-	role, err := s.roleService.CreateRole(r.Context(), name, description)
+	role, err := s.roleService.CreateRole(r.Context(), actorOf(r), name, description)
 	if err != nil {
 		s.logger.Printf("ui create role: %v", err)
 		d := newUIPageData(r, "roles")
@@ -94,7 +94,7 @@ func (s *Server) handleUIRolesUpdate(w http.ResponseWriter, r *http.Request) {
 	name := r.FormValue("name")
 	description := r.FormValue("description")
 
-	if err := s.roleService.UpdateRole(r.Context(), roleID, name, description); err != nil {
+	if err := s.roleService.UpdateRole(r.Context(), actorOf(r), roleID, name, description); err != nil {
 		if errors.Is(err, service.ErrRoleNotFound) {
 			http.NotFound(w, r)
 			return
@@ -144,7 +144,7 @@ func (s *Server) handleUIRolesSetPermissions(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	if err := s.roleService.SetPermissions(r.Context(), sess.Permissions, roleID, valid); err != nil {
+	if err := s.roleService.SetPermissions(r.Context(), actorOf(r), sess.Permissions, roleID, valid); err != nil {
 		if errors.Is(err, service.ErrAdminRoleImmutable) {
 			flashRedirect(w, r, "/admin/ui/roles/"+roleID, "The admin role's permissions cannot be modified.", "error")
 			return
@@ -166,7 +166,7 @@ func (s *Server) handleUIRolesSetPermissions(w http.ResponseWriter, r *http.Requ
 func (s *Server) handleUIRolesDelete(w http.ResponseWriter, r *http.Request) {
 	roleID := r.PathValue("role_id")
 
-	if err := s.roleService.DeleteRole(r.Context(), roleID); err != nil {
+	if err := s.roleService.DeleteRole(r.Context(), actorOf(r), roleID); err != nil {
 		if errors.Is(err, service.ErrRoleNotFound) {
 			http.NotFound(w, r)
 			return
