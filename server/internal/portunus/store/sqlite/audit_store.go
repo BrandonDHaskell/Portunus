@@ -25,7 +25,16 @@ func NewAuditStore(db *sql.DB, writer *dbpkg.Worker) *AuditStore {
 
 func (s *AuditStore) RecordAuditEntry(ctx context.Context, e store.AuditEntry) error {
 	if e.ID == "" {
-		e.ID = uuid.New().String()
+		// A UUIDv7 sorts by creation time, strictly increasing within this
+		// process, so entries written in the same millisecond still page in
+		// the order they happened: the log orders by (occurred_at_ms, id).
+		// Entries from before this change hold v4 ids, whose ties are
+		// stable but arbitrary.
+		id, err := uuid.NewV7()
+		if err != nil {
+			id = uuid.New()
+		}
+		e.ID = id.String()
 	}
 	if e.OccurredAt.IsZero() {
 		e.OccurredAt = time.Now().UTC()

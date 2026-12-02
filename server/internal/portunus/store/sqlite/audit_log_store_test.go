@@ -2,6 +2,7 @@ package sqlite_test
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -142,5 +143,35 @@ func TestAuditStore_QueryPlans(t *testing.T) {
 		if !strings.Contains(p, idx) || strings.Contains(p, "TEMP B-TREE") {
 			t.Errorf("plan %q, want %s with no sort", p, idx)
 		}
+	}
+}
+
+// Entries written in the same millisecond come back in the order they were
+// written, newest first: their ids are time-ordered.
+func TestAuditStore_SameMillisecondKeepsWriteOrder(t *testing.T) {
+	conn := openTestDB(t)
+	w := newTestWriter(t, conn)
+	ctx := context.Background()
+	as := sqlitestore.NewAuditStore(conn, w)
+	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
+	var written []string
+	for i := range 5 {
+		action := fmt.Sprintf("member.step%d", i)
+		if err := as.RecordAuditEntry(ctx, store.AuditEntry{OccurredAt: at, Action: action}); err != nil {
+			t.Fatal(err)
+		}
+		written = append(written, action)
+	}
+	got, err := as.ListAudit(ctx, store.AuditFilter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var order []string
+	for _, e := range got {
+		order = append(order, e.Action)
+	}
+	slices.Reverse(written)
+	if !slices.Equal(order, written) {
+		t.Errorf("order %v, want %v", order, written)
 	}
 }

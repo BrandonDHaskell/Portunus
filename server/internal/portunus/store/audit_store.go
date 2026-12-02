@@ -58,8 +58,9 @@ const (
 )
 
 // AuditCursor is a keyset position in newest-first order: entries strictly
-// older than (OccurredAt, ID). IDs are random UUIDs, so time orders the
-// entries and the ID only breaks ties.
+// older than (OccurredAt, ID). Time orders the entries and the ID breaks
+// ties: new IDs are UUIDv7, so same-millisecond entries keep their write
+// order; older v4 IDs tie-break arbitrarily but stably.
 type AuditCursor struct {
 	OccurredAtMS int64
 	ID           string

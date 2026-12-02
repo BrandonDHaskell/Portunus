@@ -311,7 +311,7 @@ Records every state-changing action performed through the admin API or by system
 
 `details` is JSON for most actions; older console-account entries (`admin_user.*`) hold plain text such as `username:role`. Readers must not assume JSON.
 
-The audit log viewer pages newest first on `(occurred_at_ms, id)`: ids are random UUIDs, so time orders the entries and the id breaks ties. Four indexes, replacing the single-column ones from `0021` in migration `0035`, end in those two columns, so a page filtered by actor, action or resource (or not filtered) is read from its index already in order:
+The audit log viewer pages newest first on `(occurred_at_ms, id)`. New entries get UUIDv7 ids, which sort by creation time and strictly increase within the server process, so entries written in the same millisecond keep their write order; entries from before that change hold random v4 ids, whose ties are stable but arbitrary. Four indexes, replacing the single-column ones from `0021` in migration `0035`, end in those two columns, so a page filtered by actor, action or resource (or not filtered) is read from its index already in order:
 
 | Index | Columns |
 |---|---|

@@ -1,7 +1,7 @@
 -- 0035: index the audit log for the audit log viewer.
 --
--- The viewer pages newest first on (occurred_at_ms, id): ids are random
--- UUIDs, so time orders the entries and the id breaks ties. The 0021
+-- The viewer pages newest first on (occurred_at_ms, id): time orders the
+-- entries and the id breaks ties (new ids are time-ordered UUIDv7). The 0021
 -- indexes covered one column each, so every filtered page sorted all of its
 -- matches. These end in (occurred_at_ms, id), so a filtered page, and the
 -- unfiltered one, is read from its index already in order.
