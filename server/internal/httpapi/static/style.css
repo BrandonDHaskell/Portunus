@@ -37,6 +37,10 @@ body {
   color: var(--text);
 }
 
+/* Links follow the theme. :where() keeps this at element specificity, so
+   button and nav link styles still win. */
+a:where(:link, :visited) { color: var(--primary); }
+
 /* ── Nav ─────────────────────────────────────────────────────────────── */
 nav {
   background: var(--surface);
