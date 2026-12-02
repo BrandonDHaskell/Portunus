@@ -132,6 +132,10 @@ INSERT INTO access_events(
 	})
 }
 
+// eventColumns are the columns ListEvents scans, in order.
+const eventColumns = `access_event_id, module_id, door_id, received_at_ms, requested_at_ms, door_closed,
+       credential_hash, decision_granted, decision_reason, decided_at_ms`
+
 // eventWhere builds the WHERE clause shared by ListEvents and CountEvents.
 func eventWhere(f store.AccessEventFilter) (string, []any) {
 	var conds []string
@@ -164,12 +168,8 @@ func (s *AccessEventStore) ListEvents(ctx context.Context, f store.AccessEventFi
 	}
 	where, args := eventWhere(f)
 	// where holds only fixed condition text; every value is a bound argument.
-	rows, err := s.db.QueryContext(ctx, `
-SELECT access_event_id, module_id, door_id, received_at_ms, requested_at_ms, door_closed,
-       credential_hash, decision_granted, decision_reason, decided_at_ms
-FROM access_events `+where+`
-ORDER BY access_event_id DESC
-LIMIT ?;`, append(args, limit)...) //nolint:gosec // G202: where is built from constant fragments
+	query := `SELECT ` + eventColumns + ` FROM access_events ` + where + ` ORDER BY access_event_id DESC LIMIT ?` //nolint:gosec // G202: where is built from constant fragments
+	rows, err := s.db.QueryContext(ctx, query, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("ListEvents query: %w", err)
 	}
@@ -209,7 +209,8 @@ LIMIT ?;`, append(args, limit)...) //nolint:gosec // G202: where is built from c
 func (s *AccessEventStore) CountEvents(ctx context.Context, f store.AccessEventFilter) (int, error) {
 	where, args := eventWhere(f)
 	var n int
-	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM access_events `+where, args...).Scan(&n); err != nil { //nolint:gosec // G202: where is built from constant fragments
+	query := `SELECT COUNT(*) FROM access_events ` + where //nolint:gosec // G202: where is built from constant fragments
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("CountEvents: %w", err)
 	}
 	return n, nil
