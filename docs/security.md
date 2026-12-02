@@ -2,7 +2,7 @@
 
 Current security model, implemented controls, and known limitations for the Portunus snapshot in this repository.
 
-**Last updated:** November 27, 2026
+**Last updated:** December 2, 2026
 
 For a gap analysis against IEC 62443 SL2 and the hardening roadmap, see [IEC 62443 gap analysis](iec62443_gap_analysis.md).
 

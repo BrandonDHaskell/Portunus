@@ -2,7 +2,7 @@
 
 System architecture for the Portunus door access control system.
 
-**Last updated:** April 2026
+**Last updated:** December 2, 2026
 
 ---
 

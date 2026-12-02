@@ -2,7 +2,7 @@
 
 Current-state reference for the Portunus server database: schema, migrations, write behavior, retention, and practical operational notes.
 
-**Last updated:** June 2026
+**Last updated:** December 2, 2026
 
 ---
 
