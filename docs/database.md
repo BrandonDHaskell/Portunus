@@ -252,8 +252,8 @@ Identity table for members. Members are roleless: what a member can open is expr
 | `lifecycle_state` | TEXT | NOT NULL default `created`, CHECK in `created`, `pending_permission_assignment`, `active`, `inactive`, `archived` | The member's state (see [Member lifecycle states](#member-lifecycle-states)). Added in migration `0038` |
 | `inactive_reason` | TEXT | nullable, CHECK null or in `hard_expiry`, `inactivity` | Why the member became inactive; set only while `inactive`. Added in migration `0038` |
 | `state_changed_at_ms` | INTEGER | NOT NULL default `0` | When the member entered its current state: the inactivity clock and the archive and stale sweeps count from it. Added in migration `0038` |
-| `sponsored_by_uuid` | TEXT | nullable | The member who sponsored this one at a PEU. Not written yet (sponsoring is a later phase). Added in migration `0038` |
-| `enrolled_at_module_id` | TEXT | nullable | The PEU where the member was sponsored. Not written yet. Added in migration `0038` |
+| `sponsored_by_uuid` | TEXT | nullable | The member who sponsored this one at a PEU (set when it was enrolled there). Added in migration `0038` |
+| `enrolled_at_module_id` | TEXT | nullable | The PEU where the member was enrolled by its sponsor. Added in migration `0038` |
 | `status` | TEXT | NOT NULL default `active`, CHECK in `active`, `suspended`, `expired`, `archived` | **Retired by migration `0038`**: keeps the value it held then, and a trigger refuses any write. Read `lifecycle_state` |
 | `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Manual hold, independent of the state: a disabled member is denied everywhere |
 | `expires_at_ms` | INTEGER | nullable | Hard expiry, set by an account; null means no expiry |
@@ -292,7 +292,7 @@ How a member moves between states:
 - **Inactive to pending:** an account with `member.reactivate` reactivating the member. Its grants were kept while it was inactive, and the inactivity clock starts again. If its expiry has passed (always after a hard expiry), the account must choose a new future expiry date, or no expiry.
 - **Archived to pending, or to created:** an account with `member.restore` restoring the member. This grants again, as new rows, the doors its most recent archiving revoked: grants with `revoked_reason = 'member_archived'` whose `revoked_at_ms` equals the member's `archived_at_ms`. Retired doors, grants past their own expiry and doors it already holds are skipped. With no door given back, the member returns to `created`. A label cleared at archiving is not recovered.
 
-Each change is in the audit log: `member.state`, `member.expire`, `member.archive`, `member.reactivate` or `member.restore`, and a `door_auth.granted` entry per door a restore gives back. An inactive or archived member cannot be given a door; it is reactivated or restored first. Sponsoring at a PEU is a later phase; see the [member lifecycle plan](member_lifecycle_plan.md).
+Each change is in the audit log: `member.state`, `member.expire`, `member.archive`, `member.reactivate` or `member.restore`, and a `door_auth.granted` entry per door a restore gives back. An inactive or archived member cannot be given a door; it is reactivated or restored first. At a PEU, an `active` member can also sponsor: enrolling a new card (to `created`), or bringing back a member inactive from no recent scans (to `pending_permission_assignment`), audited as `member.sponsor_enroll` or `member.sponsor_reactivate` (see [API: provision_credential](api.md#post-v1provision_credential)).
 
 Migration `0038` mapped existing members:
 - `archived` stayed `archived`;
@@ -388,7 +388,7 @@ The audit log viewer pages newest first on `(occurred_at_ms, id)`. New entries g
 | `idx_audit_log_action_time` | `action, occurred_at_ms, id` |
 | `idx_audit_log_resource_time` | `resource_type, resource_id, occurred_at_ms, id` |
 
-Members appear under two resource types: `member` (admin actions, PEU captures, and the expiry worker's per-member `member.expire` entries) and `member_access` (the stale-capture sweep, and `member.expire` entries written before expiries were recorded per member, which hold a count and no member). A door grant (`door_auth.*`) is recorded with `resource_type = 'door_authorization'` and the door as `resource_id`; the member is in `details.member_uuid`.
+Members appear under two resource types: `member` (admin actions, PEU sponsor events, and the expiry worker's per-member `member.expire` entries) and `member_access` (the stale-capture sweep, and `member.expire` entries written before expiries were recorded per member, which hold a count and no member). A door grant (`door_auth.*`) is recorded with `resource_type = 'door_authorization'` and the door as `resource_id`; the member is in `details.member_uuid`.
 
 ---
 

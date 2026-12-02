@@ -92,7 +92,7 @@ The firmware follows a domain-driven layering strategy designed to separate hard
 
 - *SystemFSM* (ACCESS_POINT): Transitions through `BOOT → INITIALIZING → OPERATIONAL → ERROR`. In the operational state it runs two FreeRTOS tasks: the FSM main loop (event processing, reed switch polling, unlock timer management) and a card polling sub-task. Programs against `ICredentialReader`, `IAccessPoint`, and `IFeedback`.
 
-- *ProvisioningFSM* (PROVISIONING_CONSOLE): Implements the single-scan capture flow: `SLEEP → IDLE → ARMED → CAPTURE_SEND → RESULT`, driven by an optional arm button (without one it boots straight into `ARMED`). A card tap in `ARMED` puts the raw UID bytes into an `EVENT_PROVISION_REQUEST` for `server_comm` to forward; the server does the hashing. Programs against `ICredentialReader`, `IFeedback` and the arm button; no door-strike hardware is needed or used.
+- *ProvisioningFSM* (PROVISIONING_CONSOLE): Implements the sponsor flow: `SLEEP → IDLE → ARMED` (waiting for the sponsor) `→ AWAIT_MEMBER → AWAIT_CONFIRM → CAPTURE_SEND → RESULT`, driven by an optional arm button (without one it boots straight into `ARMED`). A card tap in `ARMED` puts the raw UID bytes into an `EVENT_PROVISION_REQUEST` for `server_comm` to forward; the server does the hashing. Programs against `ICredentialReader`, `IFeedback` and the arm button; no door-strike hardware is needed or used.
 
 **Interfaces (portunus_interfaces/)**: Pure virtual C++ classes defining the contracts between the FSM and hardware. `ICredentialReader` exposes `read()` and `halt()`. `IAccessPoint` exposes `unlock()`, `lock()`, and `is_open()`. `IFeedback` exposes `indicate(feedback_type_t)`. Any pointer may be `nullptr` to indicate absent hardware; the FSM sets the corresponding capability flag to false and adapts.
 
@@ -169,24 +169,23 @@ If the network is unavailable when a card is tapped, `server_comm` publishes `EV
      │
      └──► [ProvisioningFSM]  IDLE → ARMED  (no arm button: boots into ARMED)
                                    │
-                    new member's card placed while ARMED
+[credential_poll task]  mfrc522 → read() → EVENT_CREDENTIAL_READ (event bus), three times:
                                    │
-[credential_poll task]  mfrc522 → read() → credential_t
-                                   │
-                          EVENT_CREDENTIAL_READ (event bus)
-                                   │
-                                   └──► [ProvisioningFSM]
-                                            publish EVENT_PROVISION_REQUEST (raw UID bytes)
-                                            ARMED → CAPTURE_SEND
+                   sponsor card:   ARMED → AWAIT_MEMBER
+                   member card:    AWAIT_MEMBER → AWAIT_CONFIRM (the sponsor's own card is ignored)
+                   sponsor again:  publish EVENT_PROVISION_REQUEST (both raw UIDs)
+                                   AWAIT_CONFIRM → CAPTURE_SEND (any other card: cancelled)
                                                 │
                                                 ▼
                                          [server_comm]
-                                            encode ProvisionCredentialRequest (nanopb), sign
+                                            sync clock if needed; encode ProvisionCredentialRequest
+                                            with nonce + requested_at (nanopb), sign
                                             gRPC ProvisionCredential
                                                 │
                                                 ▼
                                          [Portunus Server]
-                                            HashCredentialID(raw UID) → pending member
+                                            replay check; HashCredentialID(both raw UIDs)
+                                            → enroll (created), reactivate, or refuse
                                                 │
                                   ┌─────────────┴─────────────┐
                           EVENT_PROVISION_SUCCESS        EVENT_PROVISION_FAILED
@@ -194,7 +193,7 @@ If the network is unavailable when a card is tapped, `server_comm` publishes `EV
                         [ProvisioningFSM]  RESULT: show outcome, then IDLE (or ARMED)
 ```
 
-No answer within `PORTUNUS_PROVISION_TIMEOUT_MS` counts as a failure. The captured member is `created`: it opens nothing until an account grants it a door.
+No answer within `PORTUNUS_PROVISION_TIMEOUT_MS` counts as a failure. Each waiting step times out after `PORTUNUS_ARM_TIMEOUT_MS`, and the arm button cancels any of them. An enrolled member is `created`: it opens nothing until an account grants it a door.
 
 ### FreeRTOS task map
 
@@ -247,7 +246,7 @@ The server follows a conventional Go layered architecture: transport → service
         │                     │
         │ HeartbeatService    │    records telemetry, checks device registry
         │ AccessService       │    evaluates credential against policy, records audit event
-        │ ProvisionService    │    PEU captures → pending members
+        │ ProvisionService    │    PEU sponsor flow: enroll or reactivate
         │ AdminService        │    module and door lifecycle (nothing is deleted)
         │ AuthService         │    session-based admin authentication
         │ AdminUserService    │    accounts and role assignment
@@ -367,7 +366,7 @@ The server also serves the same protobuf messages over **HTTP/1.1** (`Content-Ty
 |---|---|---|---|
 | `SendHeartbeat` | `HeartbeatRequest` (module_id, firmware_version, uptime_s, door_closed, rssi_dbm, ip, free_heap_bytes, sequence, reader_ok, strike_ok, dropped_events) | `HeartbeatResponse` (ok, known, module_id, server_time) | Periodic health telemetry; `server_time` also sets the module clock |
 | `RequestAccess` | `AccessRequest` (module_id, credential_id, door_closed, requested_at, nonce) | `AccessResponse` (ok, known, granted, reason, module_id, server_time) | Credential tap → access decision, signed and bound to the nonce |
-| `ProvisionCredential` | `ProvisionCredentialRequest` (module_id, credential_uid) | `ProvisionCredentialResponse` (member_uuid, status, detail) | PEU capture → pending member |
+| `ProvisionCredential` | `ProvisionCredentialRequest` (module_id, sponsor_credential_uid, credential_uid, nonce, requested_at) | `ProvisionCredentialResponse` (member_uuid, status, detail) | PEU capture → pending member |
 
 ---
 

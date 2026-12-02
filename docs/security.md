@@ -299,16 +299,17 @@ This fallback exists only for local development and integration testing. It must
 
 **Member credential attachment** (`POST /admin/v1/members/{member_uuid}/credential`): the caller supplies the raw credential UID as `credential_id` in colon-separated hex (e.g. `"04:A3:2B:1C"`). The admin web UI form takes the same input. Both paths parse it to raw bytes and hash it server-side with `HMAC-SHA256(secret, rawUID)` through one shared helper, so an admin-enrolled card matches the door lookup byte for byte. Callers never supply a hash: the credential-hash secret stays on the server.
 
-### PROVISIONING_CONSOLE capture path
+### PEU sponsor flow
 
-The PROVISIONING_CONSOLE module uses a single-scan capture flow:
+The PEU enrolls a member only when an existing member vouches for them:
 
-1. The firmware reads one credential from the RFID reader.
-2. It sends the **raw UID bytes** in `ProvisionCredentialRequest.credential_uid` over gRPC (TLS, HMAC-signed with projection `provision|{module_id}|{hex(credential_uid)}`).
-3. The server computes `HashCredentialID(rawUID, secret)`, the same function the door lookup uses, and creates a member in the `created` state, which opens nothing.
-4. An account grants the member a door (and sets any expiry and inactivity limits). The member can then open that door; its first successful scan makes it `active`. A capture never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS`.
+1. A sponsor scans their card, the member scans theirs, and the sponsor scans again to confirm. The arm button, or any other card at the confirm step, cancels.
+2. The firmware sends both **raw UIDs** in one `ProvisionCredentialRequest` over gRPC, with a 16-byte nonce and `requested_at` (TLS, HMAC-signed with projection `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`). The server checks the nonce and timestamp against the same replay store as access requests, so a captured request cannot enroll a card again or bring back a member who has lapsed again.
+3. The server computes `HashCredentialID(rawUID, secret)` for both cards, the same function the door lookup uses. The sponsor must be an enabled `active` member.
+4. An unknown member card becomes a member in the `created` state, which opens nothing until an account grants it a door. A member inactive from no recent scans comes back with its doors. A member after a hard expiry, or with its expiry passed, or a disabled one, needs an account.
+5. Every outcome, refusals included, is audited with the sponsor as the actor (`actor_type = 'member'`).
 
-The raw UID crosses the network only inside TLS and is never stored. `TestAccess_FirmwareEnrolledCredential_IsGranted` covers this path end to end against the door lookup.
+The raw UIDs cross the network only inside TLS and are never stored. `TestProvision_SponsorEnrolledCard_IsGrantedAtTheDoor` covers this path end to end, from the PEU's raw bytes to the door lookup's colon-formatted UID.
 
 ### Access decision flow
 
@@ -329,7 +330,7 @@ Administrative changes are recorded in `audit_log` by the service layer, so the 
 
 | Area | Actions |
 |------|---------|
-| Members | `member.create`, `member.credential_attach`, `member.policy_update`, `member.label` (whether a label was set, never its text), `member.disable`, `member.enable`, `member.archive` (with whether the label was cleared and how many door grants it revoked, each also recorded as `door_auth.revoked` against its door), `member.expire` (system, one entry per member made inactive: hard deadline or inactivity), `member.archive` by the system (inactive past `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS`), `member.state` (a state change with no action of its own: a first door, the last door revoked, the first scan, with `from`, `to` and `why`), `member.reactivate` (with the inactive reason and the new expiry decision), `member.restore` (with the doors given back and those skipped, each door given back also recorded as `door_auth.granted` with `via: restore`), `member.capture` (PEU), `archive_stale_pending` (system: members never given a door). `member.approve` appears only in entries written before migration `0038` |
+| Members | `member.create`, `member.credential_attach`, `member.policy_update`, `member.label` (whether a label was set, never its text), `member.disable`, `member.enable`, `member.archive` (with whether the label was cleared and how many door grants it revoked, each also recorded as `door_auth.revoked` against its door), `member.expire` (system, one entry per member made inactive: hard deadline or inactivity), `member.archive` by the system (inactive past `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS`), `member.state` (a state change with no action of its own: a first door, the last door revoked, the first scan, with `from`, `to` and `why`), `member.reactivate` (with the inactive reason and the new expiry decision), `member.restore` (with the doors given back and those skipped, each door given back also recorded as `door_auth.granted` with `via: restore`), `member.sponsor_enroll` and `member.sponsor_reactivate` (actor: the sponsoring member; with the PEU, the outcome and, for a refusal, why: `sponsor_required`, `same_card`, `sponsor_unknown`, `sponsor_not_active`, `hard_expiry`, `expiry_passed`, `member_disabled` or a duplicate), `member.capture` (written before the sponsor flow), `archive_stale_pending` (system: members never given a door). `member.approve` appears only in entries written before migration `0038` |
 | Modules and doors | `module.commission`, `module.update_details` (with the previous name and location), `module.revoke`, `module.replace` (hardware swap, naming both modules; recorded with the new module's `module.commission` and the old one's `module.revoke`), `door.register`, `door.retire` |
 | Door access | `door_auth.granted`, `door_auth.revoked` |
 | Roles | `role.create`, `role.update` (with the previous name and description), `role.permissions_set` (with the permissions added and removed), `role.archive` and `role.restore` (with the role's name; a refusal because accounts hold the role records how many). Roles are archived, never deleted; `role.delete` appears only in entries written before migration `0037`. Refusals record `role_exists`, `role_in_use`, `role_archived`, `role_not_archived`, `name_required`, `invalid_name`, `system_role`, `role_not_found`, `admin_role_immutable` or `permission_not_held` |

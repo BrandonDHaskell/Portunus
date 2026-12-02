@@ -54,7 +54,7 @@ ACCESS_POINT runtime flow:
 - Reed switch monitoring with software debounce
 - LED feedback patterns (granted, denied, credential read, system ready, error)
 - ACCESS_POINT `SystemFSM` with hardware abstraction interfaces and capability-based degradation
-- PROVISIONING_CONSOLE `ProvisioningFSM`: single-scan capture with an optional arm button; sends the raw UID, the server hashes it and creates a member waiting for a door, which an account grants
+- PROVISIONING_CONSOLE `ProvisioningFSM`: the sponsor flow (sponsor scans, member scans, sponsor confirms) with an optional arm button to start and cancel; the server hashes both cards and enrolls the member, or brings back a lapsed one, auditing every sponsor event
 - FreeRTOS event bus (queue-backed pub/sub) for all inter-component messaging
 - WiFi management with exponential-backoff reconnection
 - Server communication over gRPC (HTTP/2 + TLS via nghttp2) with HMAC request signing, nonce and timestamp replay protection, and signed access decisions
@@ -153,7 +153,7 @@ Portunus/
 │   ├── main/                  Composition root (selects FSM via Kconfig)
 │   ├── core/
 │   │   ├── system_fsm/        ACCESS_POINT state machine
-│   │   └── provisioning_fsm/  PROVISIONING_CONSOLE capture FSM
+│   │   └── provisioning_fsm/  PROVISIONING_CONSOLE sponsor-flow FSM
 │   ├── components/
 │   │   ├── portunus_interfaces/   ICredentialReader, IAccessPoint, IFeedback
 │   │   ├── portunus_types/        Shared types (credential_t, events, errors)
