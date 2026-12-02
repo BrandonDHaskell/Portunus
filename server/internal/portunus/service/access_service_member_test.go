@@ -8,6 +8,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"testing"
 	"time"
 
@@ -90,13 +91,13 @@ func TestAccessService_MemberPath_Granted(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x01}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -132,13 +133,19 @@ func TestAccessService_MemberPath_NoAuthorization(t *testing.T) {
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000002"
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x02}, nil)
 
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	// No door authorization granted.
+	// The member holds a door, but not the one it taps: the per-door check
+	// must deny it (a member with no door at all is denied earlier, as
+	// member_created).
+	seedDoor(t, dbConn, "other-door")
+	if _, err := moStore.GrantAuthorization(ctx, memberUUID, "other-door", "", nil); err != nil {
+		t.Fatal(err)
+	}
 
 	deviceStore := memory.NewDeviceStore([]string{"module-a"})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
@@ -168,16 +175,21 @@ func TestAccessService_MemberPath_RevokedAuthorization(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x03}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
-	if err := moStore.RevokeAuthorization(ctx, memberUUID, moduleID, ""); err != nil {
+	// An active member keeps its state when it loses its only door (a member
+	// that never scanned would go back to created instead).
+	if _, err := maStore.RecordGrantedAccess(ctx, memberUUID, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := moStore.RevokeAuthorization(ctx, memberUUID, moduleID, ""); err != nil {
 		t.Fatalf("RevokeAuthorization: %v", err)
 	}
 
@@ -213,13 +225,13 @@ func TestAccessService_MemberPath_ExpiredAuthorization(t *testing.T) {
 	pastExpiry := time.Now().UTC().Add(-24 * time.Hour)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", &pastExpiry); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", &pastExpiry); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -240,7 +252,7 @@ func TestAccessService_MemberPath_ExpiredAuthorization(t *testing.T) {
 	}
 }
 
-func TestAccessService_MemberPath_ExpiredMember(t *testing.T) {
+func TestAccessService_MemberPath_InactiveMember(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
@@ -251,18 +263,22 @@ func TestAccessService_MemberPath_ExpiredMember(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x05}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
-	// Manually transition member to expired.
-	if err := maStore.SetStatus(ctx, memberUUID, store.MemberStatusExpired); err != nil {
-		t.Fatalf("SetStatus expired: %v", err)
+	// Its hard expiry passes and the sweep makes it inactive; it keeps its grant.
+	past := time.Now().Add(-time.Hour)
+	if err := maStore.UpdateMemberPolicy(ctx, memberUUID, &past, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := maStore.InactivateByHardDeadline(ctx, time.Now()); err != nil {
+		t.Fatal(err)
 	}
 
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
@@ -275,10 +291,10 @@ func TestAccessService_MemberPath_ExpiredMember(t *testing.T) {
 		t.Fatalf("Decide: %v", err)
 	}
 	if resp.Granted {
-		t.Error("expected granted=false for expired member")
+		t.Error("expected granted=false for an inactive member")
 	}
-	if resp.Reason != "member_expired" {
-		t.Errorf("expected reason=member_expired, got %q", resp.Reason)
+	if resp.Reason != "member_inactive" {
+		t.Errorf("expected reason=member_inactive, got %q", resp.Reason)
 	}
 }
 
@@ -293,13 +309,13 @@ func TestAccessService_MemberPath_DisabledMember(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x06}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	if err := maStore.SetEnabled(ctx, memberUUID, false); err != nil {
@@ -360,25 +376,26 @@ func TestAccessService_MemberPath_UpdatesLastAccess(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x07}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
 	before, _ := maStore.GetMember(ctx, memberUUID)
-	if before.LastAccessAt != nil {
-		t.Error("expected last_access_at to be nil before first access")
+	if before.LastAccessAt != nil || before.State != store.MemberStatePendingPermission {
+		t.Errorf("before first access: last %v, state %s; want none, pending_permission_assignment", before.LastAccessAt, before.State)
 	}
 
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
 	svc.SetDoorAuthStore(moStore)
+	svc.SetAuditStore(sqlitestore.NewAuditStore(dbConn, writer))
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:07"})
 	if err != nil {
@@ -395,102 +412,35 @@ func TestAccessService_MemberPath_UpdatesLastAccess(t *testing.T) {
 	if after.LastAccessAt == nil {
 		t.Error("expected last_access_at to be set after granted access")
 	}
+	// The first successful scan makes the member active, and says so in the
+	// audit log as a system change.
+	if after.State != store.MemberStateActive || after.ActivatedAt == nil {
+		t.Errorf("after first scan: state %s activated %v; want active", after.State, after.ActivatedAt)
+	}
+	var details, actorType string
+	if err := dbConn.QueryRow(`SELECT details, actor_type FROM audit_log WHERE action = 'member.state' AND resource_id = ?`, memberUUID).Scan(&details, &actorType); err != nil {
+		t.Fatalf("member.state audit entry: %v", err)
+	}
+	if actorType != "system" || !strings.Contains(details, `"to":"active"`) || !strings.Contains(details, `"why":"first_scan"`) {
+		t.Errorf("member.state entry = %s by %s", details, actorType)
+	}
 }
 
 // ── expiry worker tests ───────────────────────────────────────────────────────
-
-func TestExpiryWorker_HardDeadlineSweep(t *testing.T) {
-	ctx := context.Background()
-	dbConn, writer := openSvcTestDB(t)
-	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-
-	past := time.Now().UTC().Add(-1 * time.Hour)
-	future := time.Now().UTC().Add(24 * time.Hour)
-
-	// Expired by hard deadline.
-	if err := maStore.CreateMember(ctx, "exp-001", "", store.ProvisioningStatusActive, &past, nil); err != nil {
-		t.Fatalf("CreateMember exp-001: %v", err)
-	}
-	// Not yet expired.
-	if err := maStore.CreateMember(ctx, "exp-002", "", store.ProvisioningStatusActive, &future, nil); err != nil {
-		t.Fatalf("CreateMember exp-002: %v", err)
-	}
-	// No deadline — never expires via hard sweep.
-	if err := maStore.CreateMember(ctx, "exp-003", "", store.ProvisioningStatusActive, nil, nil); err != nil {
-		t.Fatalf("CreateMember exp-003: %v", err)
-	}
-
-	expired, err := maStore.ExpireByHardDeadline(ctx, time.Now().UTC())
-	n := len(expired)
-	if err != nil {
-		t.Fatalf("ExpireByHardDeadline: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("expected 1 row expired, got %d", n)
-	}
-
-	rec, _ := maStore.GetMember(ctx, "exp-001")
-	if rec.Status != store.MemberStatusExpired {
-		t.Errorf("exp-001 status: want expired, got %s", rec.Status)
-	}
-	rec, _ = maStore.GetMember(ctx, "exp-002")
-	if rec.Status != store.MemberStatusActive {
-		t.Errorf("exp-002 status: want active, got %s", rec.Status)
-	}
-}
-
-func TestExpiryWorker_InactivitySweep(t *testing.T) {
-	ctx := context.Background()
-	dbConn, writer := openSvcTestDB(t)
-	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-
-	// Member with 1-day inactivity limit, last seen 2 days ago → should expire.
-	inact1 := 1
-	if err := maStore.CreateMember(ctx, "inact-001", "", store.ProvisioningStatusActive, nil, &inact1); err != nil {
-		t.Fatalf("CreateMember inact-001: %v", err)
-	}
-	twoDaysAgo := time.Now().UTC().Add(-48 * time.Hour)
-	if err := maStore.UpdateLastAccess(ctx, "inact-001", twoDaysAgo); err != nil {
-		t.Fatalf("UpdateLastAccess: %v", err)
-	}
-
-	// Member with 30-day inactivity limit, last seen yesterday → should NOT expire.
-	inact30 := 30
-	if err := maStore.CreateMember(ctx, "inact-002", "", store.ProvisioningStatusActive, nil, &inact30); err != nil {
-		t.Fatalf("CreateMember inact-002: %v", err)
-	}
-	yesterday := time.Now().UTC().Add(-24 * time.Hour)
-	if err := maStore.UpdateLastAccess(ctx, "inact-002", yesterday); err != nil {
-		t.Fatalf("UpdateLastAccess: %v", err)
-	}
-
-	expired, err := maStore.ExpireByInactivity(ctx, time.Now().UTC())
-	n := len(expired)
-	if err != nil {
-		t.Fatalf("ExpireByInactivity: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("expected 1 row expired by inactivity, got %d", n)
-	}
-
-	rec, _ := maStore.GetMember(ctx, "inact-001")
-	if rec.Status != store.MemberStatusExpired {
-		t.Errorf("inact-001 status: want expired, got %s", rec.Status)
-	}
-	rec, _ = maStore.GetMember(ctx, "inact-002")
-	if rec.Status != store.MemberStatusActive {
-		t.Errorf("inact-002 status: want active, got %s", rec.Status)
-	}
-}
 
 func TestExpiryWorker_RunsOnStart(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
+	moStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
+	seedDoor(t, dbConn, "front")
 
 	past := time.Now().UTC().Add(-1 * time.Hour)
-	if err := maStore.CreateMember(ctx, "worker-001", "", store.ProvisioningStatusActive, &past, nil); err != nil {
+	if err := maStore.CreateMember(ctx, "worker-001", "", &past, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
+	}
+	if _, err := moStore.GrantAuthorization(ctx, "worker-001", "front", "", nil); err != nil {
+		t.Fatal(err)
 	}
 
 	worker := service.NewExpiryWorker(maStore, nil, service.ExpiryWorkerConfig{IntervalMinutes: 60}, silentLogger())
@@ -505,8 +455,8 @@ func TestExpiryWorker_RunsOnStart(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMember: %v", err)
 	}
-	if rec.Status != store.MemberStatusExpired {
-		t.Errorf("expected worker-001 to be expired by worker sweep, got %s", rec.Status)
+	if rec.State != store.MemberStateInactive || rec.InactiveReason != store.InactiveReasonHardExpiry {
+		t.Errorf("worker-001 = %s %s, want inactive by hard expiry after the start-up sweep", rec.State, rec.InactiveReason)
 	}
 }
 
@@ -527,10 +477,6 @@ func TestMemberAccessService_AttachCredential_DuplicateActive(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x08}, nil)
 	if err := svc.AttachCredential(ctx, m1.UUID, credHash, "test-admin"); err != nil {
 		t.Fatalf("AttachCredential m1: %v", err)
-	}
-	// Approve so the member is fully active (approval is the only activation path).
-	if err := maStore.ApprovePending(ctx, m1.UUID, "", nil, intPtr(30)); err != nil {
-		t.Fatalf("ApprovePending: %v", err)
 	}
 
 	// Provision second member and try to attach the same credential.
@@ -562,9 +508,9 @@ func TestMemberAccessService_AttachCredential_DuplicateInactive(t *testing.T) {
 	if err := svc.AttachCredential(ctx, m1.UUID, credHash, "test-admin"); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	// Expire the first member.
-	if err := maStore.SetStatus(ctx, m1.UUID, store.MemberStatusExpired); err != nil {
-		t.Fatalf("SetStatus expired: %v", err)
+	// Archive the first member.
+	if _, err := maStore.ArchiveMember(ctx, m1.UUID, "", false); err != nil {
+		t.Fatalf("ArchiveMember: %v", err)
 	}
 
 	m2, err := svc.ProvisionMember(ctx, "", nil, nil)
@@ -603,13 +549,13 @@ func TestAccess_FirmwareEnrolledCredential_IsGranted(t *testing.T) {
 	// ── End firmware side ──
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, enrolledHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -657,13 +603,19 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 
 	credHash := service.HashCredentialID([]byte{0x04, 0xBB, 0xCC, 0xDD}, nil)
 
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	// Intentionally no GrantAuthorization — the member has a credential but no module access.
+	// The member holds a door, but not the one it taps: the per-door check
+	// must deny it (a member with no door at all is denied earlier, as
+	// member_created).
+	seedDoor(t, dbConn, "other-door")
+	if _, err := moStore.GrantAuthorization(ctx, memberUUID, "other-door", "", nil); err != nil {
+		t.Fatal(err)
+	}
 
 	deviceStore := memory.NewDeviceStore([]string{moduleID})
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
@@ -690,11 +642,10 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 
 // ── pending (unapproved) members ──────────────────────────────────────────────
 
-// A card captured by a PEU is pending until an admin approves it; approval is
-// what applies expiry and inactivity policy. Even if an authorization row
-// exists (granted before the grant guard, or written directly), the door must
-// stay shut until approval.
-func TestAccessService_PendingMember_DeniedUntilApproved(t *testing.T) {
+// A member in created holds no door, so the grant check would deny it anyway;
+// the state check denies it first, by name, even if a grant row exists that
+// bypassed the store (written directly here).
+func TestAccessService_CreatedMember_DeniedWhateverRowsExist(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
@@ -703,38 +654,29 @@ func TestAccessService_PendingMember_DeniedUntilApproved(t *testing.T) {
 	secret := []byte("pending-test-secret")
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := maStore.AttachCredential(ctx, memberUUID, service.HashCredentialID([]byte{0x04, 0x11, 0x22, 0x33}, secret)); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
-		t.Fatalf("GrantAuthorization: %v", err)
+	if _, err := dbConn.Exec(`INSERT INTO door_authorizations(member_uuid, door_id, granted_at_ms) VALUES (?, ?, 0)`, memberUUID, moduleID); err != nil {
+		t.Fatal(err)
 	}
 
 	svc := service.NewAccessService(service.NewDeviceRegistry(memory.NewDeviceStore([]string{moduleID})), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetMemberAccessStore(maStore)
 	svc.SetDoorAuthStore(moStore)
 	svc.SetCredentialHashSecret(secret)
-	tap := types.AccessRequest{ModuleID: moduleID, CredentialID: "04:11:22:33"}
 
-	resp, err := svc.Decide(ctx, tap)
+	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:11:22:33"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
-	if resp.Granted || resp.Reason != "member_pending" {
-		t.Fatalf("pending member: granted=%v reason=%q, want denied member_pending", resp.Granted, resp.Reason)
+	if resp.Granted || resp.Reason != "member_created" {
+		t.Fatalf("created member: granted=%v reason=%q, want denied member_created", resp.Granted, resp.Reason)
 	}
-
-	if err := maStore.ApprovePending(ctx, memberUUID, "", nil, intPtr(30)); err != nil {
-		t.Fatalf("ApprovePending: %v", err)
-	}
-	resp, err = svc.Decide(ctx, tap)
-	if err != nil {
-		t.Fatalf("Decide after approval: %v", err)
-	}
-	if !resp.Granted {
-		t.Fatalf("approved member denied: reason=%q", resp.Reason)
+	if rec, _ := maStore.GetMember(ctx, memberUUID); rec.State != store.MemberStateCreated || rec.LastAccessAt != nil {
+		t.Errorf("a denied scan changed the member: %s, last %v", rec.State, rec.LastAccessAt)
 	}
 }

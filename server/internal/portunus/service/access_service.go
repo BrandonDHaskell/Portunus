@@ -47,6 +47,7 @@ type AccessService struct {
 	credentialHashSecret []byte
 	logger               *log.Logger
 	audit                auditState
+	auditStore           store.AuditStore // member state changes; nil skips them
 }
 
 func NewAccessService(reg *DeviceRegistry, policy AccessPolicy, es store.AccessEventStore) *AccessService {
@@ -56,6 +57,28 @@ func NewAccessService(reg *DeviceRegistry, policy AccessPolicy, es store.AccessE
 // SetLogger attaches a logger for audit failure warnings. When nil (the default),
 // audit failures are tracked in memory but not logged.
 func (s *AccessService) SetLogger(l *log.Logger) { s.logger = l }
+
+// SetAuditStore attaches the admin audit log, where a member's first scan
+// making it active is recorded. Optional: nil skips those entries, never a
+// decision.
+func (s *AccessService) SetAuditStore(as store.AuditStore) { s.auditStore = as }
+
+// recordGrantedAccess records a granted scan for the inactivity policy and,
+// on a member's first scan since it got its doors, its move to active. It runs
+// after the decision and cannot change it: failures are only logged.
+func (s *AccessService) recordGrantedAccess(ctx context.Context, memberUUID string, now time.Time) {
+	activated, err := s.memberAccessStore.RecordGrantedAccess(ctx, memberUUID, now)
+	if err != nil {
+		if s.logger != nil {
+			s.logger.Printf("WARN record granted access for member %s: %v", memberUUID, err)
+		}
+		return
+	}
+	if activated {
+		recordMemberState(ctx, s.auditStore, "", memberUUID,
+			store.MemberStatePendingPermission, store.MemberStateActive, stateWhyFirstScan)
+	}
+}
 
 // AuditHealth returns a point-in-time snapshot of audit write health.
 // ConsecutiveFailures resets to zero on any successful write.
@@ -203,9 +226,11 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 		return types.AccessResponse{}, errors.New("access service: not fully wired — call Validate() before serving")
 	}
 
-	// Only a grant counts as access for the inactivity policy.
+	// Only a grant counts as access for the inactivity policy, and the first
+	// grant since a member got its doors makes it active. The decision is
+	// already made: a failed write is logged and never changes it.
 	if granted && memberUUID != "" {
-		_ = s.memberAccessStore.UpdateLastAccess(ctx, memberUUID, now)
+		s.recordGrantedAccess(ctx, memberUUID, now)
 	}
 
 	s.recordEvent(ctx, req, granted, reason, memberUUID, now)
@@ -309,20 +334,18 @@ func (s *AccessService) decideMemberAccess(
 		return false, "", "", err
 	}
 
-	if member.Status != store.MemberStatusActive {
-		return false, MemberStatusReason(member.Status), member.UUID, nil
+	// Only a member with doors that is neither inactive nor archived may go
+	// on to the door checks. Every other state, including any state this
+	// code does not know, is an explicit deny.
+	switch member.State {
+	case store.MemberStatePendingPermission, store.MemberStateActive:
+	case store.MemberStateCreated, store.MemberStateInactive, store.MemberStateArchived:
+		return false, MemberStateReason(member.State), member.UUID, nil
+	default:
+		return false, ReasonDenied, member.UUID, nil
 	}
 	if !member.Enabled {
 		return false, ReasonMemberDisabled, member.UUID, nil
-	}
-	// Approval is where expiry and inactivity policy are applied, so a member
-	// that has not been approved never opens a door, whatever rows it holds.
-	switch member.ProvisioningStatus {
-	case store.ProvisioningStatusActive:
-	case store.ProvisioningStatusPendingAuthorization:
-		return false, ReasonMemberPending, member.UUID, nil
-	default:
-		return false, ReasonMemberNotProvisioned, member.UUID, nil
 	}
 
 	auth, err := s.doorAuthStore.GetAuthorization(ctx, member.UUID, doorID)

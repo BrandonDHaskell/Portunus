@@ -30,31 +30,9 @@
   </div>
   <div class="grid-2">
     <div class="form-group">
-      <label>Status</label>
-      <div class="mt-xs">
-        {{if eq .Status "active"}}
-          {{if .Enabled}}<span class="badge badge-green">Active</span>
-          {{else}}<span class="badge badge-yellow">Disabled</span>{{end}}
-        {{else if eq .Status "expired"}}
-          <span class="badge badge-red">Expired</span>
-        {{else if eq .Status "archived"}}
-          <span class="badge">Archived</span>
-        {{else}}
-          <span class="badge">{{.Status}}</span>
-        {{end}}
-      </div>
-    </div>
-    <div class="form-group">
-      <label>Provisioning Status</label>
-      <div class="mt-xs">
-        {{if eq .ProvisioningStatus "pending_authorization"}}
-          <span class="badge badge-yellow">Pending Authorization</span>
-        {{else if eq .ProvisioningStatus "active"}}
-          <span class="badge badge-green">Active</span>
-        {{else}}
-          <span class="badge">{{.ProvisioningStatus}}</span>
-        {{end}}
-      </div>
+      <label>State</label>
+      <div class="mt-xs" id="member-state">{{template "member_state_badge" .}}</div>
+      <p class="hint">Since {{.StateChangedAt}}.</p>
     </div>
     <div class="form-group">
       <label>Credential (hash prefix)</label>
@@ -87,32 +65,10 @@
 </div>
 
 <!-- ── Actions ───────────────────────────────────────────────────────────── -->
-{{if not (eq .Status "archived")}}
+{{if not (eq .State "archived")}}
 <div class="card">
   <h2 class="mt-0">Actions</h2>
   <div class="action-bar">
-
-    <!-- Approve & Activate (pending_authorization only) -->
-    {{if eq .ProvisioningStatus "pending_authorization"}}
-    <form class="form-row form-callout" method="POST" action="/admin/ui/members/{{.UUID}}/approve">
-      <div class="form-group m-0">
-        <label for="approve_expires_at">Hard Expiry (optional)</label>
-        <input id="approve_expires_at" name="expires_at" type="date">
-      </div>
-      <div class="form-group m-0">
-        <label for="approve_inactivity">Inactivity Limit (days) <span class="text-danger">*</span></label>
-        <select id="approve_inactivity" name="inactivity_limit_days" required>
-          <option value="">— Select —</option>
-          <option value="7">7 days</option>
-          <option value="14">14 days</option>
-          <option value="30">30 days</option>
-          <option value="90">90 days</option>
-        </select>
-      </div>
-      <button class="btn btn-primary" type="submit"
-        data-confirm="Approve and activate this member?">Approve &amp; Activate</button>
-    </form>
-    {{end}}
 
     <!-- Attach / Replace credential -->
     <form class="form-row no-wrap" method="POST" action="/admin/ui/members/{{.UUID}}/credential">
@@ -206,7 +162,7 @@
 
   <!-- Grant authorization form -->
   {{if and $.Doors $.Member}}
-  {{if not (eq $.Member.Status "archived")}}
+  {{if or (eq $.Member.State "created") (eq $.Member.State "pending_permission_assignment") (eq $.Member.State "active")}}
   <details class="mt-2">
     <summary class="btn btn-secondary">+ Grant Authorization</summary>
     <form class="form-row mt-2" method="POST" action="/admin/ui/members/{{$.Member.UUID}}/authorizations">

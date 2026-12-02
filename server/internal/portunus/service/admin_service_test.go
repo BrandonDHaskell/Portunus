@@ -34,7 +34,9 @@ func (failingModuleStore) RegisterDoor(context.Context, string, string, string) 
 func (failingModuleStore) GetDoor(context.Context, string) (*store.DoorRecord, error) {
 	return nil, errDB
 }
-func (failingModuleStore) RetireDoor(context.Context, string, string) (int, error) { return 0, errDB }
+func (failingModuleStore) RetireDoor(context.Context, string, string) (int, []string, error) {
+	return 0, nil, errDB
+}
 
 // newAdminFixture returns an AdminService over migrated in-memory SQLite.
 func newAdminFixture(t *testing.T) (*service.AdminService, *sql.DB) {

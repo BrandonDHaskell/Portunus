@@ -1,10 +1,10 @@
-{{define "title"}}Pending Authorizations — Portunus Admin{{end}}
+{{define "title"}}Waiting for a Door — Portunus Admin{{end}}
 {{define "content"}}
 <div class="page-header">
-  <h1>Pending Authorizations</h1>
+  <h1>Waiting for a Door</h1>
   <a class="btn btn-secondary" href="/admin/ui/members">← All Members</a>
 </div>
-<p class="text-muted">Members provisioned via the physical console awaiting approval and door access. Ordered oldest-first (FIFO).</p>
+<p class="text-muted">Members recorded at a PEU or in the console that have no door yet. Granting a door moves a member to <em>waiting for first scan</em>; its first successful scan makes it active. Members still waiting after <code>PORTUNUS_PENDING_TTL_DAYS</code> days (7 by default) are archived. Oldest first.</p>
 <table>
   <thead>
     <tr>
@@ -35,11 +35,11 @@
         {{if .CreatedByUUID}}{{.CreatedByUUID}}{{else}}<em>system</em>{{end}}
       </td>
       <td>
-        <a class="btn btn-primary btn-sm" href="/admin/ui/members/{{.UUID}}">Authorize →</a>
+        <a class="btn btn-primary btn-sm" href="/admin/ui/members/{{.UUID}}">Grant a door →</a>
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="5" class="text-muted empty-row">No pending authorizations.</td></tr>
+    <tr><td colspan="5" class="text-muted empty-row">No member is waiting for a door.</td></tr>
   {{end}}
   </tbody>
 </table>

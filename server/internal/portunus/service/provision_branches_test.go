@@ -47,7 +47,7 @@ func (f provFixture) svc(ms store.MemberAccessStore) *service.ProvisionService {
 
 func (f provFixture) pending(t *testing.T) []store.MemberAccessRecord {
 	t.Helper()
-	p, err := f.ms.ListPendingAuthorizations(context.Background())
+	p, err := f.ms.ListCreated(context.Background())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,36 +106,44 @@ func TestProvision_CaptureStoresCanonicalHashAndAudits(t *testing.T) {
 	}
 }
 
+// knownCardStore finds every card, as a member in the given state.
+type knownCardStore struct {
+	store.MemberAccessStore
+	state store.MemberState
+}
+
+func (k knownCardStore) GetMemberByCredential(context.Context, []byte) (*store.MemberAccessRecord, error) {
+	return &store.MemberAccessRecord{UUID: "existing", State: k.state, Enabled: true}, nil
+}
+
+// A card already enrolled is never captured again; the PEU is told which
+// kind of member holds it, for every state.
 func TestProvision_DuplicateStatuses(t *testing.T) {
 	cases := []struct {
-		name   string
-		status store.MemberStatus
-		want   types.ProvisionStatus
+		state store.MemberState
+		want  types.ProvisionStatus
 	}{
-		{"active member", store.MemberStatusActive, types.ProvisionStatusDuplicateActive},
-		{"expired member", store.MemberStatusExpired, types.ProvisionStatusDuplicateInactive},
-		{"archived member", store.MemberStatusArchived, types.ProvisionStatusDuplicateInactive},
-		{"suspended member", store.MemberStatusSuspended, types.ProvisionStatusDuplicateActive},
+		{store.MemberStateCreated, types.ProvisionStatusDuplicatePending},
+		{store.MemberStatePendingPermission, types.ProvisionStatusDuplicatePending},
+		{store.MemberStateActive, types.ProvisionStatusDuplicateActive},
+		{store.MemberStateInactive, types.ProvisionStatusDuplicateInactive},
+		{store.MemberStateArchived, types.ProvisionStatusDuplicateInactive},
+	}
+	if len(cases) != len(store.MemberStates()) {
+		t.Fatal("a member state was added: map it here")
 	}
 	for _, tc := range cases {
-		t.Run(tc.name, func(t *testing.T) {
+		t.Run(string(tc.state), func(t *testing.T) {
 			f := newProvFixture(t)
-			ctx := context.Background()
-			if err := f.ms.CreateMember(ctx, "existing", "", store.ProvisioningStatusActive, nil, nil); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.ms.AttachCredential(ctx, "existing", service.HashCredentialID(provUID, testSecret)); err != nil {
-				t.Fatal(err)
-			}
-			if err := f.ms.SetStatus(ctx, "existing", tc.status); err != nil {
-				t.Fatal(err)
-			}
-			resp, err := f.svc(nil).Provision(ctx, captureReq(provUID))
+			resp, err := f.svc(knownCardStore{f.ms, tc.state}).Provision(context.Background(), captureReq(provUID))
 			if err != nil {
 				t.Fatalf("Provision: %v", err)
 			}
 			if resp.Status != tc.want || resp.MemberUUID != "" {
 				t.Fatalf("got %+v, want status %s and no new member", resp, tc.want)
+			}
+			if waiting := f.pending(t); len(waiting) != 0 {
+				t.Fatalf("a duplicate capture created %d member(s)", len(waiting))
 			}
 		})
 	}

@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
@@ -67,45 +68,45 @@ func (h *harness) adminUUID() string {
 	return u.UUID
 }
 
-func TestAdminREST_MemberProvisionApproveFlow(t *testing.T) {
+// A member made over REST starts in created and waits for a door; the
+// retired approve route says so with 410 Gone; the first door grant moves it
+// to pending_permission_assignment.
+func TestAdminREST_MemberProvisionAndFirstDoor(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", "not-an-object", h.Admin), http.StatusBadRequest, "bad_json")
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"expires_at": "tomorrow"}, h.Admin), http.StatusBadRequest, "invalid_expires_at")
 
-	resp := h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"inactivity_limit_days": 30}, h.Admin)
+	resp := h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"inactivity_limit_days": 30, "expires_at": "2030-01-01T00:00:00Z"}, h.Admin)
 	expectStatus(t, resp, http.StatusCreated, "")
 	var created struct {
 		Member types.MemberInfo `json:"member"`
 	}
 	decodeJSON(t, resp, &created)
 	m := created.Member
-	if m.ProvisioningStatus != "pending_authorization" || m.CreatedByUUID != h.adminUUID() {
+	if m.State != "created" || m.StateChangedAt == "" || m.CreatedByUUID != h.adminUUID() {
 		t.Fatalf("created member = %+v", m)
 	}
 	h.requireAudit("member.create", m.UUID, h.adminUUID())
 
-	var pending types.ListPendingAuthorizationsResponse
-	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/members/pending", nil, h.Admin), &pending)
-	if len(pending.Members) != 1 || pending.Members[0].UUID != m.UUID {
-		t.Fatalf("pending list = %+v", pending.Members)
+	var waiting types.ListPendingAuthorizationsResponse
+	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/members/pending", nil, h.Admin), &waiting)
+	if len(waiting.Members) != 1 || waiting.Members[0].UUID != m.UUID {
+		t.Fatalf("members waiting for a door = %+v", waiting.Members)
 	}
 
-	approve := "/admin/v1/members/" + m.UUID + "/approve"
-	expectStatus(t, h.rest(http.MethodPost, approve, map[string]any{}, h.Admin), http.StatusBadRequest, "missing_inactivity_limit")
-	expectStatus(t, h.rest(http.MethodPost, approve, map[string]any{"inactivity_limit_days": 30, "expires_at": "soon"}, h.Admin), http.StatusBadRequest, "invalid_expires_at")
-	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members/no-such/approve", map[string]any{"inactivity_limit_days": 30}, h.Admin), http.StatusNotFound, "not_found")
-	expectStatus(t, h.rest(http.MethodPost, approve, map[string]any{"inactivity_limit_days": 30, "expires_at": "2030-01-01T00:00:00Z"}, h.Admin), http.StatusOK, "")
-	h.requireAudit("member.approve", m.UUID, h.adminUUID())
-	expectStatus(t, h.rest(http.MethodPost, approve, map[string]any{"inactivity_limit_days": 30}, h.Admin), http.StatusConflict, "not_pending")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members/"+m.UUID+"/approve", map[string]any{"inactivity_limit_days": 30}, h.Admin), http.StatusGone, "approval_retired")
 
+	h.seedDoor("front")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/front/authorizations", map[string]any{"member_uuid": m.UUID}, h.Admin), http.StatusCreated, "")
 	var got struct {
 		Member types.MemberInfo `json:"member"`
 	}
 	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/members/"+m.UUID, nil, h.Admin), &got)
-	if got.Member.ProvisioningStatus != "active" || got.Member.ExpiresAt != "2030-01-01T00:00:00Z" || got.Member.ActivatedAt == "" {
-		t.Fatalf("approved member = %+v", got.Member)
+	if got.Member.State != "pending_permission_assignment" || got.Member.ExpiresAt != "2030-01-01T00:00:00Z" || got.Member.ActivatedAt != "" {
+		t.Fatalf("member after its first door = %+v", got.Member)
 	}
+	h.requireAudit("member.state", m.UUID, h.adminUUID())
 	expectStatus(t, h.rest(http.MethodGet, "/admin/v1/members/no-such", nil, h.Admin), http.StatusNotFound, "not_found")
 }
 
@@ -123,8 +124,8 @@ func TestAdminREST_MemberDisableArchive(t *testing.T) {
 
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members/"+m+"/archive", nil, h.Admin), http.StatusOK, "")
 	rec, _ = h.Members.GetMember(context.Background(), m)
-	if rec.Status != store.MemberStatusArchived || rec.ArchivedByUUID != h.adminUUID() {
-		t.Fatalf("archive = status %q by %q", rec.Status, rec.ArchivedByUUID)
+	if rec.State != store.MemberStateArchived || rec.ArchivedByUUID != h.adminUUID() {
+		t.Fatalf("archive = state %q by %q", rec.State, rec.ArchivedByUUID)
 	}
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members/no-such/archive", nil, h.Admin), http.StatusNotFound, "not_found")
 }
@@ -153,7 +154,13 @@ func TestAdminREST_AttachCredentialConflicts(t *testing.T) {
 
 	active := h.seedActiveMember("dddddddd-0000-4000-8000-0000000000d1")
 	h.enroll(active, "04:00:00:01")
-	if err := h.Members.CreateMember(ctx, "dddddddd-0000-4000-8000-0000000000d2", "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
+	// Make it active: a door, then a successful scan.
+	h.seedDoor("front")
+	h.grant(active, "front")
+	if _, err := h.Members.RecordGrantedAccess(ctx, active, time.Now()); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.Members.CreateMember(ctx, "dddddddd-0000-4000-8000-0000000000d2", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	h.enroll("dddddddd-0000-4000-8000-0000000000d2", "04:00:00:02")

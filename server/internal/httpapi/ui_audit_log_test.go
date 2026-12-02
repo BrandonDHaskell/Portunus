@@ -1,6 +1,7 @@
 package httpapi_test
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"net/url"
@@ -40,17 +41,25 @@ func (f uiFixture) auditLog(t *testing.T, q url.Values) auditPageJSON {
 
 // auditedFixture adds audited changes the fixture's direct store writes do
 // not make: a grant of the rear door to the member (recorded against the
-// door), a rename of the front reader, and a refused grant.
+// door), a rename of the front reader, and a refused grant (to an archived
+// member).
 func auditedFixture(t *testing.T) uiFixture {
 	t.Helper()
 	f := newUIFixture(t)
+	const archived = "eeeeeeee-0000-4000-8000-0000000000f8"
+	if err := f.Members.CreateMember(context.Background(), archived, "", nil, nil); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.Members.ArchiveMember(context.Background(), archived, "", false); err != nil {
+		t.Fatal(err)
+	}
 	for _, step := range []struct {
 		path string
 		form url.Values
 	}{
 		{"/admin/ui/doors/rear/authorizations", url.Values{"member_uuid": {f.member}}},
 		{"/admin/ui/modules/ac-0000000000a1/details", url.Values{"display_name": {"Main entrance"}, "location": {""}}},
-		{"/admin/ui/doors/rear/authorizations", url.Values{"member_uuid": {f.pending}}}, // refused: not approved
+		{"/admin/ui/doors/rear/authorizations", url.Values{"member_uuid": {archived}}}, // refused: archived
 	} {
 		r := f.postForm(step.path, step.form, f.Admin)
 		r.Body.Close()
@@ -75,7 +84,7 @@ func TestAuditLog_HistoryPanels(t *testing.T) {
 	// The door's History shows both grants on it, the refused one too.
 	_, body = f.getPage("/admin/ui/doors/rear", f.Admin)
 	h = section(t, body, "history")
-	if strings.Count(h, `title="door_auth.granted"`) != 2 || !strings.Contains(h, "Refused") || !strings.Contains(h, "Member not approved") {
+	if strings.Count(h, `title="door_auth.granted"`) != 2 || !strings.Contains(h, "Refused") || !strings.Contains(h, "Member archived") {
 		t.Errorf("rear door History: %s", h)
 	}
 	if !strings.Contains(h, ">Alice Example</a>") {

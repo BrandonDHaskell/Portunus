@@ -272,9 +272,10 @@ func (s *ModuleAdminStore) ListDoors(ctx context.Context) ([]store.DoorRecord, e
 	return doors, rows.Err()
 }
 
-func (s *ModuleAdminStore) RetireDoor(ctx context.Context, doorID, actorUUID string) (int, error) {
+func (s *ModuleAdminStore) RetireDoor(ctx context.Context, doorID, actorUUID string) (int, []string, error) {
 	now := time.Now().UTC().UnixMilli()
 	var revokedGrants int
+	var demoted []string
 
 	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		var retiredMs sql.NullInt64
@@ -300,15 +301,35 @@ WHERE door_id = ? AND commissioned_at_ms IS NOT NULL AND revoked_at_ms IS NULL;
 			return store.ErrDoorHasActiveModules
 		}
 
-		res, err := tx.ExecContext(ctx, `
-UPDATE door_authorizations SET revoked_at_ms = ?, revoked_by_uuid = ?
-WHERE door_id = ? AND revoked_at_ms IS NULL;
+		rows, err := tx.QueryContext(ctx, `
+UPDATE door_authorizations
+   SET revoked_at_ms = ?, revoked_by_uuid = ?, revoked_reason = 'door_retired'
+ WHERE door_id = ? AND revoked_at_ms IS NULL
+RETURNING member_uuid;
 `, now, nullIfEmpty(actorUUID), doorID)
 		if err != nil {
 			return fmt.Errorf("RetireDoor revoke grants: %w", err)
 		}
-		n, _ := res.RowsAffected()
-		revokedGrants = int(n)
+		var members []string
+		for rows.Next() {
+			var m string
+			if err := rows.Scan(&m); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("RetireDoor revoke grants: %w", err)
+			}
+			members = append(members, m)
+		}
+		if err := rows.Err(); err != nil {
+			_ = rows.Close()
+			return fmt.Errorf("RetireDoor revoke grants: %w", err)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("RetireDoor revoke grants: %w", err)
+		}
+		revokedGrants = len(members)
+		if demoted, err = demoteWithoutDoors(ctx, tx, members, now); err != nil {
+			return err
+		}
 
 		if _, err := tx.ExecContext(ctx, `
 UPDATE doors SET retired_at_ms = ?, retired_by_uuid = ?, updated_at_ms = ?
@@ -318,7 +339,10 @@ WHERE door_id = ?;
 		}
 		return nil
 	})
-	return revokedGrants, err
+	if err != nil {
+		return 0, nil, err
+	}
+	return revokedGrants, demoted, nil
 }
 
 // ── scan helpers ─────────────────────────────────────────────────────────────

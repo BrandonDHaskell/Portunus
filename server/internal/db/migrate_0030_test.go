@@ -3,32 +3,65 @@ package db_test
 import (
 	"context"
 	"database/sql"
+	"os"
+	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/db"
 )
 
-// migrateUpTo29 applies every migration before 0030 by marking 0030 as
-// already applied, then returns a function that applies 0030 alone.
+// migrateUpTo29 applies every migration before 0030 by marking 0030 and
+// every later migration as already applied (later ones may depend on 0030's
+// tables), then returns a function that applies 0030 and the rest.
 func migrateUpTo29(t *testing.T, conn *sql.DB) (apply0030 func()) {
 	t.Helper()
 	ctx := context.Background()
-	if _, err := conn.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at_ms INTEGER NOT NULL);
-INSERT INTO schema_migrations VALUES (30, 0);`); err != nil {
+	if _, err := conn.Exec(`CREATE TABLE schema_migrations (version INTEGER PRIMARY KEY, applied_at_ms INTEGER NOT NULL);`); err != nil {
 		t.Fatal(err)
+	}
+	for _, v := range migrationVersionsFrom(t, 30) {
+		if _, err := conn.Exec(`INSERT INTO schema_migrations VALUES (?, 0)`, v); err != nil {
+			t.Fatal(err)
+		}
 	}
 	if err := db.Migrate(ctx, conn); err != nil {
 		t.Fatalf("migrate to 0029: %v", err)
 	}
 	return func() {
 		t.Helper()
-		if _, err := conn.Exec(`DELETE FROM schema_migrations WHERE version = 30`); err != nil {
+		if _, err := conn.Exec(`DELETE FROM schema_migrations WHERE version >= 30`); err != nil {
 			t.Fatal(err)
 		}
 		if err := db.Migrate(ctx, conn); err != nil {
 			t.Fatalf("apply 0030: %v", err)
 		}
 	}
+}
+
+// migrationVersionsFrom lists the embedded migration versions at or above
+// from, read from the migrations directory.
+func migrationVersionsFrom(t *testing.T, from int) []int {
+	t.Helper()
+	entries, err := os.ReadDir("migrations")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out []int
+	for _, e := range entries {
+		name := e.Name()
+		if !strings.HasSuffix(name, ".sql") || len(name) < 4 {
+			continue
+		}
+		v, err := strconv.Atoi(name[:4])
+		if err != nil {
+			t.Fatalf("migration %s: %v", name, err)
+		}
+		if v >= from {
+			out = append(out, v)
+		}
+	}
+	return out
 }
 
 // 0030 moves grants from modules to doors without widening anyone's access:

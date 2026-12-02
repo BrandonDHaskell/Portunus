@@ -17,12 +17,10 @@ import (
 var (
 	ErrMemberNotFound              = errors.New("member not found")
 	ErrMemberUUIDRequired          = errors.New("member_uuid is required")
-	ErrInactivityLimitRequired     = errors.New("inactivity_limit_days is required when approving a member")
 	ErrCredentialHashRequired      = errors.New("credential_hash is required")
 	ErrDuplicateCredentialActive   = errors.New("credential already assigned to an active member")
-	ErrDuplicateCredentialPending  = errors.New("credential already attached to a pending_authorization member")
-	ErrDuplicateCredentialInactive = errors.New("credential already assigned to an expired or archived member")
-	ErrMemberNotPending            = errors.New("member is not pending authorization")
+	ErrDuplicateCredentialPending  = errors.New("credential already assigned to a member that has not scanned yet")
+	ErrDuplicateCredentialInactive = errors.New("credential already assigned to an inactive or archived member")
 	ErrInvalidLabel                = fmt.Errorf("label must be at most %d characters with no control characters", MaxMemberLabelLen)
 )
 
@@ -35,8 +33,6 @@ const MaxMemberLabelLen = 100
 var memberAuditReasons = []auditReason{
 	{ErrMemberUUIDRequired, "member_uuid_required"},
 	{ErrMemberNotFound, "member_not_found"},
-	{ErrMemberNotPending, "not_pending"},
-	{ErrInactivityLimitRequired, "inactivity_limit_required"},
 	{ErrCredentialHashRequired, "credential_required"},
 	{ErrDuplicateCredentialActive, "duplicate_credential_active"},
 	{ErrDuplicateCredentialPending, "duplicate_credential_pending"},
@@ -85,8 +81,8 @@ func policyDetails(expiresAt *time.Time, inactivityLimitDays *int) map[string]an
 	return d
 }
 
-// ProvisionMember creates a new member_access record with a fresh v4 UUID.
-// createdByUUID may be empty for system-initiated provisioning.
+// ProvisionMember creates a new member, in the created state, with a fresh
+// v4 UUID. createdByUUID may be empty for system-initiated provisioning.
 func (s *MemberAccessService) ProvisionMember(
 	ctx context.Context,
 	createdByUUID string,
@@ -95,11 +91,7 @@ func (s *MemberAccessService) ProvisionMember(
 ) (*store.MemberAccessRecord, error) {
 	memberUUID := uuid.New().String()
 
-	err := s.memberStore.CreateMember(
-		ctx, memberUUID, createdByUUID,
-		store.ProvisioningStatusPendingAuthorization,
-		expiresAt, inactivityLimitDays,
-	)
+	err := s.memberStore.CreateMember(ctx, memberUUID, createdByUUID, expiresAt, inactivityLimitDays)
 	s.audit(ctx, createdByUUID, ActionMemberCreate, memberUUID, err, policyDetails(expiresAt, inactivityLimitDays))
 	if err != nil {
 		return nil, fmt.Errorf("create member: %w", err)
@@ -159,13 +151,10 @@ func (s *MemberAccessService) checkCredentialUniqueness(ctx context.Context, cre
 	if err != nil {
 		return fmt.Errorf("credential uniqueness check: %w", err)
 	}
-	switch existing.Status {
-	case store.MemberStatusActive:
-		if existing.ProvisioningStatus == store.ProvisioningStatusPendingAuthorization {
-			return ErrDuplicateCredentialPending
-		}
-		return ErrDuplicateCredentialActive
-	case store.MemberStatusExpired, store.MemberStatusArchived:
+	switch existing.State {
+	case store.MemberStateCreated, store.MemberStatePendingPermission:
+		return ErrDuplicateCredentialPending
+	case store.MemberStateInactive, store.MemberStateArchived:
 		return ErrDuplicateCredentialInactive
 	default:
 		return ErrDuplicateCredentialActive
@@ -291,9 +280,9 @@ func (s *MemberAccessService) ListMembers(ctx context.Context) ([]store.MemberAc
 	return s.memberStore.ListMembers(ctx)
 }
 
-// ListPendingAuthorizations returns live captures awaiting approval.
-func (s *MemberAccessService) ListPendingAuthorizations(ctx context.Context) ([]store.MemberAccessRecord, error) {
-	return s.memberStore.ListPendingAuthorizations(ctx)
+// ListCreated returns the members waiting for a door, oldest first.
+func (s *MemberAccessService) ListCreated(ctx context.Context) ([]store.MemberAccessRecord, error) {
+	return s.memberStore.ListCreated(ctx)
 }
 
 // UpdateMemberPolicy updates expires_at and inactivity_limit_days. Pass nil
@@ -314,47 +303,6 @@ func (s *MemberAccessService) updateMemberPolicy(ctx context.Context, memberUUID
 			return ErrMemberNotFound
 		}
 		return fmt.Errorf("update member policy: %w", err)
-	}
-	return nil
-}
-
-// ApprovePending activates a pending_authorization member.
-// inactivityLimitDays is required — the admin must explicitly choose a window.
-// expiresAt is optional; nil means no hard deadline.
-// The approver UUID comes from the authenticated admin session, never the client.
-func (s *MemberAccessService) ApprovePending(
-	ctx context.Context,
-	memberUUID, approvedByUUID string,
-	expiresAt *time.Time,
-	inactivityLimitDays *int,
-) error {
-	err := s.approvePending(ctx, memberUUID, approvedByUUID, expiresAt, inactivityLimitDays)
-	s.audit(ctx, approvedByUUID, ActionMemberApprove, memberUUID, err, policyDetails(expiresAt, inactivityLimitDays))
-	return err
-}
-
-func (s *MemberAccessService) approvePending(
-	ctx context.Context,
-	memberUUID, approvedByUUID string,
-	expiresAt *time.Time,
-	inactivityLimitDays *int,
-) error {
-	memberUUID = strings.TrimSpace(memberUUID)
-	if memberUUID == "" {
-		return ErrMemberUUIDRequired
-	}
-	if inactivityLimitDays == nil {
-		return ErrInactivityLimitRequired
-	}
-
-	if err := s.memberStore.ApprovePending(ctx, memberUUID, approvedByUUID, expiresAt, inactivityLimitDays); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrMemberNotFound
-		}
-		if errors.Is(err, store.ErrMemberNotPending) {
-			return ErrMemberNotPending
-		}
-		return fmt.Errorf("approve pending: %w", err)
 	}
 	return nil
 }

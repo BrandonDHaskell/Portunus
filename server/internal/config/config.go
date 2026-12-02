@@ -56,7 +56,8 @@ type Config struct {
 
 	// Expiry worker
 	ExpiryWorkerIntervalMinutes int // how often member expiry sweeps run (default 60)
-	PendingTTLDays              int // how many days before stale pending rows are archived; 0 disables (default 7)
+	PendingTTLDays              int // how many days a member may wait for a door before it is archived; 0 disables (default 7)
+	MemberArchiveAfterDays      int // how many days a member stays inactive before it is archived; 0 disables (default 7)
 
 	// ModuleStaleAfterSeconds is how long after its last heartbeat or access
 	// request the dashboard shows a module as stale (default 120). Firmware
@@ -145,6 +146,7 @@ func FromEnv() (Config, error) {
 		PruneIntervalHours:          p.int("PORTUNUS_PRUNE_INTERVAL_HOURS", 6),
 		ExpiryWorkerIntervalMinutes: p.int("PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES", 60),
 		PendingTTLDays:              p.int("PORTUNUS_PENDING_TTL_DAYS", 7),
+		MemberArchiveAfterDays:      p.int("PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS", 7),
 		ModuleStaleAfterSeconds:     p.positiveInt("PORTUNUS_MODULE_STALE_AFTER_SECONDS", 120),
 
 		TLSCertFile:                strings.TrimSpace(os.Getenv("PORTUNUS_TLS_CERT_FILE")),

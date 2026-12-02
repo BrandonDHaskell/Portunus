@@ -109,7 +109,7 @@
         <select id="member_uuid" name="member_uuid" required>
           <option value="">— Select member —</option>
           {{range .Members}}
-          {{if and (eq .Status "active") (eq .ProvisioningStatus "active")}}
+          {{if or (eq .State "created") (eq .State "pending_permission_assignment") (eq .State "active")}}
           <option value="{{.UUID}}">{{if .Label}}{{.Label}} · {{end}}{{.UUID}}</option>
           {{end}}
           {{end}}

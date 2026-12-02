@@ -9,29 +9,39 @@ import (
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 )
 
-// ExpiryWorker periodically transitions member_access rows based on three
-// independent policy axes:
-//   - Hard deadline: expires_at_ms has passed.
-//   - Inactivity:    COALESCE(last_access_at_ms, activated_at_ms, created_at_ms) + inactivity_limit_days has passed.
-//   - Stale pending: pending_authorization rows older than pendingTTLDays are archived.
+// ExpiryWorker periodically moves members through the lifecycle
+// (docs/member_lifecycle_plan.md §4.5):
+//   - Hard deadline: active or pending members whose expires_at_ms has passed
+//     become inactive (hard_expiry).
+//   - Inactivity: active or pending members with no successful scan within
+//     inactivity_limit_days, counted from the later of their last scan and
+//     entering their state, become inactive (inactivity).
+//   - Archive: members inactive for archiveAfterDays are archived, and their
+//     grants revoked.
+//   - Stale created: members still waiting for a door pendingTTLDays after
+//     being created are archived.
 //
 // Modeled after HeartbeatPruner.
 type ExpiryWorker struct {
-	store          store.MemberAccessStore
-	auditStore     store.AuditStore // may be nil; audit writes are best-effort
-	interval       time.Duration
-	pendingTTLDays int
-	logger         *log.Logger
-	bg             bgLoop
+	store            store.MemberAccessStore
+	auditStore       store.AuditStore // may be nil; audit writes are best-effort
+	interval         time.Duration
+	pendingTTLDays   int
+	archiveAfterDays int
+	logger           *log.Logger
+	bg               bgLoop
 }
 
 // ExpiryWorkerConfig holds configuration for NewExpiryWorker.
 type ExpiryWorkerConfig struct {
 	// IntervalMinutes is how often the worker runs. Defaults to 60.
 	IntervalMinutes int
-	// PendingTTLDays is how many days before stale pending_authorization rows
-	// are archived. 0 disables the sweep. Defaults to 7.
+	// PendingTTLDays is how many days a member may wait for a door (state
+	// created) before it is archived. 0 disables the sweep.
 	PendingTTLDays int
+	// ArchiveAfterDays is how many days a member stays inactive before it is
+	// archived. 0 disables the sweep.
+	ArchiveAfterDays int
 }
 
 // NewExpiryWorker creates a worker but does not start it.
@@ -41,16 +51,13 @@ func NewExpiryWorker(s store.MemberAccessStore, audit store.AuditStore, cfg Expi
 	if interval <= 0 {
 		interval = 60 * time.Minute
 	}
-	ttl := cfg.PendingTTLDays
-	if ttl < 0 {
-		ttl = 0
-	}
 	return &ExpiryWorker{
-		store:          s,
-		auditStore:     audit,
-		interval:       interval,
-		pendingTTLDays: ttl,
-		logger:         logger,
+		store:            s,
+		auditStore:       audit,
+		interval:         interval,
+		pendingTTLDays:   max(cfg.PendingTTLDays, 0),
+		archiveAfterDays: max(cfg.ArchiveAfterDays, 0),
+		logger:           logger,
 	}
 }
 
@@ -61,7 +68,8 @@ func (w *ExpiryWorker) Start(ctx context.Context) {
 	if !w.bg.start(ctx, w.loop) {
 		return
 	}
-	w.logger.Printf("expiry worker started (interval=%dm, pendingTTL=%dd)", int(w.interval.Minutes()), w.pendingTTLDays)
+	w.logger.Printf("expiry worker started (interval=%dm, pendingTTL=%dd, archiveAfter=%dd)",
+		int(w.interval.Minutes()), w.pendingTTLDays, w.archiveAfterDays)
 }
 
 // Stop signals the worker to exit and waits for it to finish.
@@ -89,35 +97,53 @@ func (w *ExpiryWorker) loop(ctx context.Context) {
 func (w *ExpiryWorker) sweep(ctx context.Context) {
 	now := time.Now().UTC()
 
-	expired, err := w.store.ExpireByHardDeadline(ctx, now)
+	inactive, err := w.store.InactivateByHardDeadline(ctx, now)
 	if err != nil {
 		w.logger.Printf("expiry worker: hard-deadline sweep error: %v", err)
-	} else if len(expired) > 0 {
-		w.logger.Printf("expiry worker: expired %d member(s) by hard deadline", len(expired))
-		w.auditExpiry(ctx, expired, "hard_deadline")
+	} else if len(inactive) > 0 {
+		w.logger.Printf("expiry worker: %d member(s) inactive by hard deadline", len(inactive))
+		w.auditExpiry(ctx, inactive, "hard_deadline")
 	}
 
-	expired, err = w.store.ExpireByInactivity(ctx, now)
+	inactive, err = w.store.InactivateByInactivity(ctx, now)
 	if err != nil {
 		w.logger.Printf("expiry worker: inactivity sweep error: %v", err)
-	} else if len(expired) > 0 {
-		w.logger.Printf("expiry worker: expired %d member(s) by inactivity", len(expired))
-		w.auditExpiry(ctx, expired, "inactivity")
+	} else if len(inactive) > 0 {
+		w.logger.Printf("expiry worker: %d member(s) inactive by inactivity", len(inactive))
+		w.auditExpiry(ctx, inactive, "inactivity")
+	}
+
+	if w.archiveAfterDays > 0 {
+		archived, err := w.store.ArchiveInactive(ctx, now, w.archiveAfterDays)
+		if err != nil {
+			w.logger.Printf("expiry worker: archive sweep error: %v", err)
+		} else if len(archived) > 0 {
+			w.logger.Printf("expiry worker: archived %d inactive member(s)", len(archived))
+			for _, m := range archived {
+				writeAudit(ctx, w.auditStore, store.AuditEntry{
+					Action:       ActionMemberArchive,
+					ResourceType: "member",
+					ResourceID:   m,
+					Result:       "success",
+					Details:      auditDetails(map[string]any{"reason": "inactive_threshold", "after_days": w.archiveAfterDays}),
+				})
+			}
+		}
 	}
 
 	if w.pendingTTLDays == 0 {
 		return
 	}
 
-	archived, err := w.store.ArchiveStalePending(ctx, now, w.pendingTTLDays)
+	archived, err := w.store.ArchiveStaleCreated(ctx, now, w.pendingTTLDays)
 	if err != nil {
-		w.logger.Printf("expiry worker: pending-TTL sweep error: %v", err)
+		w.logger.Printf("expiry worker: stale-created sweep error: %v", err)
 		return
 	}
 	if archived == 0 {
 		return
 	}
-	w.logger.Printf("expiry worker: archived %d stale pending member(s)", archived)
+	w.logger.Printf("expiry worker: archived %d member(s) that never got a door", archived)
 	if w.auditStore != nil {
 		entry := store.AuditEntry{
 			ActorType:    store.ActorTypeSystem,

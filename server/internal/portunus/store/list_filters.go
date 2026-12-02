@@ -33,11 +33,10 @@ const (
 
 // MemberListFilter selects a page of members, newest first.
 type MemberListFilter struct {
-	Search       string // in the label, or a UUID prefix; case-insensitive
-	Status       MemberStatus
-	Provisioning ProvisioningStatus
-	Before       *ListCursor
-	Limit        int // 0 or less means 50
+	Search string // in the label, or a UUID prefix; case-insensitive
+	State  MemberState
+	Before *ListCursor
+	Limit  int // 0 or less means 50
 }
 
 // ModuleListFilter selects a page of modules, newest first.

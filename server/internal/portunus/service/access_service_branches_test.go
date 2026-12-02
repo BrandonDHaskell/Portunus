@@ -86,13 +86,13 @@ func newBranchFixture(t *testing.T) branchFixture {
 		member: "abababab-0000-4000-8000-000000000001",
 	}
 	seedModule(t, conn, "door-1")
-	if err := f.ma.CreateMember(ctx, f.member, "", store.ProvisioningStatusActive, nil, nil); err != nil {
+	if err := f.ma.CreateMember(ctx, f.member, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if err := f.ma.AttachCredential(ctx, f.member, service.HashCredentialID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret)); err != nil {
 		t.Fatalf("AttachCredential: %v", err)
 	}
-	if err := f.mo.GrantAuthorization(ctx, f.member, "door-1", "", nil); err != nil {
+	if _, err := f.mo.GrantAuthorization(ctx, f.member, "door-1", "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	return f
@@ -173,21 +173,71 @@ func TestDecide_StoreErrors_NeverGrant(t *testing.T) {
 	}
 }
 
-func TestDecide_MemberStatuses_Denied(t *testing.T) {
-	for _, st := range []store.MemberStatus{store.MemberStatusSuspended, store.MemberStatusArchived, store.MemberStatusExpired} {
-		t.Run(string(st), func(t *testing.T) {
+// moveTo puts the fixture's member, which starts in
+// pending_permission_assignment with door-1, into state through the real
+// transitions: there is no way to set a member's state directly.
+func (f branchFixture) moveTo(t *testing.T, state store.MemberState) {
+	t.Helper()
+	ctx := context.Background()
+	switch state {
+	case store.MemberStatePendingPermission:
+	case store.MemberStateActive:
+		if _, err := f.ma.RecordGrantedAccess(ctx, f.member, time.Now()); err != nil {
+			t.Fatal(err)
+		}
+	case store.MemberStateCreated:
+		if _, err := f.mo.RevokeAuthorization(ctx, f.member, "door-1", ""); err != nil {
+			t.Fatal(err)
+		}
+	case store.MemberStateInactive:
+		past := time.Now().Add(-time.Hour)
+		if err := f.ma.UpdateMemberPolicy(ctx, f.member, &past, nil); err != nil {
+			t.Fatal(err)
+		}
+		if got, err := f.ma.InactivateByHardDeadline(ctx, time.Now()); err != nil || len(got) != 1 {
+			t.Fatalf("inactivate: %v, %v", got, err)
+		}
+	case store.MemberStateArchived:
+		if _, err := f.ma.ArchiveMember(ctx, f.member, "", false); err != nil {
+			t.Fatal(err)
+		}
+	default:
+		t.Fatalf("moveTo %s: unknown state", state)
+	}
+	if rec, err := f.ma.GetMember(ctx, f.member); err != nil || rec.State != state {
+		t.Fatalf("member is %v (%v), want %s", rec, err, state)
+	}
+}
+
+// Every state decides as plan §4.4 says: pending_permission_assignment and
+// active go on to the door checks and are granted; every other state is
+// denied with its own reason, whatever grants the member still holds.
+func TestDecide_EveryMemberState(t *testing.T) {
+	for _, tt := range []struct {
+		state      store.MemberState
+		wantReason string
+	}{
+		{store.MemberStateCreated, "member_created"},
+		{store.MemberStatePendingPermission, service.ReasonCredentialAllowed},
+		{store.MemberStateActive, service.ReasonCredentialAllowed},
+		{store.MemberStateInactive, "member_inactive"},
+		{store.MemberStateArchived, "member_archived"},
+	} {
+		t.Run(string(tt.state), func(t *testing.T) {
 			f := newBranchFixture(t)
-			if err := f.ma.SetStatus(context.Background(), f.member, st); err != nil {
-				t.Fatalf("SetStatus: %v", err)
-			}
+			f.moveTo(t, tt.state)
 			resp, err := f.svc(nil, nil, nil, memory.NewAccessEventStore()).Decide(context.Background(), tapDoor1)
 			if err != nil {
 				t.Fatalf("Decide: %v", err)
 			}
-			if resp.Granted || resp.Reason != "member_"+string(st) {
-				t.Fatalf("got granted=%v reason=%q, want member_%s", resp.Granted, resp.Reason, st)
+			wantGranted := tt.wantReason == service.ReasonCredentialAllowed
+			if resp.Granted != wantGranted || resp.Reason != tt.wantReason {
+				t.Fatalf("got granted=%v reason=%q, want granted=%v %s", resp.Granted, resp.Reason, wantGranted, tt.wantReason)
 			}
 		})
+	}
+	if len(store.MemberStates()) != 5 {
+		t.Errorf("a member state was added: decide it here")
 	}
 }
 
@@ -274,5 +324,33 @@ func TestParseCredentialUID(t *testing.T) {
 		if err != nil || !bytes.Equal(got, tc.want) {
 			t.Errorf("ParseCredentialUID(%q) = %X, %v; want %X", tc.in, got, err, tc.want)
 		}
+	}
+}
+
+// failingGrantedAccessStore fails the write that follows a grant.
+type failingGrantedAccessStore struct{ store.MemberAccessStore }
+
+func (failingGrantedAccessStore) RecordGrantedAccess(context.Context, string, time.Time) (bool, error) {
+	return false, errBoom
+}
+
+// The write after a grant (last access, and pending to active) happens after
+// the decision: when it fails, the member is still let in, the event is
+// still recorded, and the member simply stays pending until a later scan.
+func TestDecide_GrantedAccessWriteFailure_StillGrants(t *testing.T) {
+	f := newBranchFixture(t)
+	events := memory.NewAccessEventStore()
+	resp, err := f.svc(nil, failingGrantedAccessStore{f.ma}, nil, events).Decide(context.Background(), tapDoor1)
+	if err != nil {
+		t.Fatalf("Decide: %v", err)
+	}
+	if !resp.Granted || resp.Reason != service.ReasonCredentialAllowed {
+		t.Fatalf("got granted=%v reason=%q, want granted", resp.Granted, resp.Reason)
+	}
+	if got := events.Events(); len(got) != 1 || !got[0].Granted {
+		t.Fatalf("events = %+v, want the grant recorded", got)
+	}
+	if rec, _ := f.ma.GetMember(context.Background(), f.member); rec.State != store.MemberStatePendingPermission {
+		t.Errorf("state = %s, want pending_permission_assignment (the write failed)", rec.State)
 	}
 }

@@ -56,8 +56,10 @@ func (s *Server) handleAdminGrantDoorAuthorization(w http.ResponseWriter, r *htt
 			writeError(w, http.StatusConflict, "authorization_exists", "an active authorization already exists for this member and door")
 		case errors.Is(err, service.ErrGrantOutOfScope):
 			writeError(w, http.StatusForbidden, "grant_out_of_scope", "actor's linked member does not hold access to this door")
-		case errors.Is(err, service.ErrMemberNotApproved):
-			writeError(w, http.StatusConflict, "member_not_approved", "approve the member before granting door access")
+		case errors.Is(err, service.ErrMemberInactive):
+			writeError(w, http.StatusConflict, "member_inactive", err.Error())
+		case errors.Is(err, service.ErrMemberArchived):
+			writeError(w, http.StatusConflict, "member_archived", err.Error())
 		case errors.Is(err, service.ErrMemberNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "member not found")
 		case errors.Is(err, service.ErrDoorNotFound):

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -101,7 +102,7 @@ func TestDoorLifecycle_IDNeverReused(t *testing.T) {
 	if err := ms.RegisterDoor(ctx, "door-x", "Other", "elsewhere"); !errors.Is(err, store.ErrDoorIDTaken) {
 		t.Fatalf("re-register door: got %v, want ErrDoorIDTaken", err)
 	}
-	if _, err := ms.RetireDoor(ctx, "door-x", "admin"); err != nil {
+	if _, _, err := ms.RetireDoor(ctx, "door-x", "admin"); err != nil {
 		t.Fatalf("RetireDoor: %v", err)
 	}
 	if err := ms.RegisterDoor(ctx, "door-x", "X again", ""); !errors.Is(err, store.ErrDoorIDTaken) {
@@ -124,22 +125,33 @@ func TestDoorLifecycle_RetireRevokesGrantsAndNeedsNoActiveModule(t *testing.T) {
 		t.Fatalf("commission: %v", err)
 	}
 	for _, m := range []string{"m-r1", "m-r2"} {
-		if err := das.GrantAuthorization(ctx, m, "door-r", "admin", nil); err != nil {
+		if _, err := das.GrantAuthorization(ctx, m, "door-r", "admin", nil); err != nil {
 			t.Fatalf("grant %s: %v", m, err)
 		}
 	}
 
-	if _, err := ms.RetireDoor(ctx, "door-r", "admin"); !errors.Is(err, store.ErrDoorHasActiveModules) {
+	if _, _, err := ms.RetireDoor(ctx, "door-r", "admin"); !errors.Is(err, store.ErrDoorHasActiveModules) {
 		t.Fatalf("retire with active module: got %v, want ErrDoorHasActiveModules", err)
 	}
 	if err := ms.RevokeModule(ctx, "acu-r"); err != nil {
 		t.Fatalf("RevokeModule: %v", err)
 	}
-	n, err := ms.RetireDoor(ctx, "door-r", "admin")
+	n, demoted, err := ms.RetireDoor(ctx, "door-r", "admin")
 	if err != nil || n != 2 {
 		t.Fatalf("RetireDoor = %d, %v; want 2 grants revoked", n, err)
 	}
-	if _, err := ms.RetireDoor(ctx, "door-r", "admin"); !errors.Is(err, store.ErrDoorRetired) {
+	// Both members held only this door and had not scanned yet, so they go
+	// back to waiting for a door.
+	if !slices.Equal(demoted, []string{"m-r1", "m-r2"}) {
+		t.Errorf("demoted = %v, want [m-r1 m-r2]", demoted)
+	}
+	var state, reason string
+	if err := conn.QueryRow(`SELECT m.lifecycle_state, a.revoked_reason FROM member_access m
+		JOIN door_authorizations a ON a.member_uuid = m.uuid WHERE m.uuid = 'm-r1'`).Scan(&state, &reason); err != nil ||
+		state != "created" || reason != "door_retired" {
+		t.Errorf("m-r1 after retire: state %q, grant reason %q, %v", state, reason, err)
+	}
+	if _, _, err := ms.RetireDoor(ctx, "door-r", "admin"); !errors.Is(err, store.ErrDoorRetired) {
 		t.Errorf("second retire: got %v, want ErrDoorRetired", err)
 	}
 	if _, ok, _ := das.HasActiveAuthorization(ctx, "m-r1", "door-r"); ok {
@@ -203,7 +215,7 @@ func TestPermanenceTriggers(t *testing.T) {
 	if err := ms.RevokeModule(ctx, "acu-t"); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ms.RetireDoor(ctx, "door-u", ""); err != nil {
+	if _, _, err := ms.RetireDoor(ctx, "door-u", ""); err != nil {
 		t.Fatal(err)
 	}
 

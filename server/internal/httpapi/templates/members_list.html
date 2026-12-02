@@ -3,7 +3,7 @@
 <div class="page-header">
   <h1>Members</h1>
   <div class="actions">
-    <a class="btn btn-secondary" href="/admin/ui/members/pending">Pending Queue</a>
+    <a class="btn btn-secondary" href="/admin/ui/members/pending">Waiting for a door</a>
     <a class="btn btn-primary" href="/admin/ui/members/new">+ Provision Member</a>
   </div>
 </div>
@@ -14,22 +14,14 @@
     <input id="f-q" name="q" type="search" value="{{.List.Filter.Get "q"}}" placeholder="Label or UUID">
   </div>
   <div class="form-group m-0">
-    <label for="f-status">Status</label>
-    <select id="f-status" name="status">
-      <option value="" {{if eq ($.List.Filter.Get "status") ""}}selected{{end}}>Any</option>
-      <option value="active" {{if eq ($.List.Filter.Get "status") "active"}}selected{{end}}>Active</option>
-      <option value="suspended" {{if eq ($.List.Filter.Get "status") "suspended"}}selected{{end}}>Suspended</option>
-      <option value="expired" {{if eq ($.List.Filter.Get "status") "expired"}}selected{{end}}>Expired</option>
-      <option value="archived" {{if eq ($.List.Filter.Get "status") "archived"}}selected{{end}}>Archived</option>
-    </select>
-  </div>
-  <div class="form-group m-0">
-    <label for="f-provisioning">Provisioning</label>
-    <select id="f-provisioning" name="provisioning">
-      <option value="" {{if eq ($.List.Filter.Get "provisioning") ""}}selected{{end}}>Any</option>
-      <option value="pending_authorization" {{if eq ($.List.Filter.Get "provisioning") "pending_authorization"}}selected{{end}}>Pending</option>
-      <option value="active" {{if eq ($.List.Filter.Get "provisioning") "active"}}selected{{end}}>Active</option>
-      <option value="incomplete" {{if eq ($.List.Filter.Get "provisioning") "incomplete"}}selected{{end}}>Incomplete</option>
+    <label for="f-state">State</label>
+    <select id="f-state" name="state">
+      <option value="" {{if eq ($.List.Filter.Get "state") ""}}selected{{end}}>Any</option>
+      <option value="created" {{if eq ($.List.Filter.Get "state") "created"}}selected{{end}}>Waiting for a door</option>
+      <option value="pending_permission_assignment" {{if eq ($.List.Filter.Get "state") "pending_permission_assignment"}}selected{{end}}>Waiting for first scan</option>
+      <option value="active" {{if eq ($.List.Filter.Get "state") "active"}}selected{{end}}>Active</option>
+      <option value="inactive" {{if eq ($.List.Filter.Get "state") "inactive"}}selected{{end}}>Inactive</option>
+      <option value="archived" {{if eq ($.List.Filter.Get "state") "archived"}}selected{{end}}>Archived</option>
     </select>
   </div>
   <button class="btn btn-primary" type="submit">Filter</button>
@@ -41,8 +33,7 @@
   <thead>
     <tr>
       <th>Member</th>
-      <th>Status</th>
-      <th>Provisioning</th>
+      <th>State</th>
       <th>Credential</th>
       <th>Created</th>
       <th>Actions</th>
@@ -52,27 +43,7 @@
   {{range .Members}}
     <tr>
       <td>{{if .Label}}<div>{{.Label}}</div>{{end}}<div class="font-mono text-xs{{if .Label}} text-muted{{end}}">{{.UUID}}</div></td>
-      <td>
-        {{if eq .Status "active"}}
-          {{if .Enabled}}<span class="badge badge-green">Active</span>
-          {{else}}<span class="badge badge-yellow">Disabled</span>{{end}}
-        {{else if eq .Status "expired"}}
-          <span class="badge badge-red">Expired</span>
-        {{else if eq .Status "archived"}}
-          <span class="badge">Archived</span>
-        {{else}}
-          <span class="badge">{{.Status}}</span>
-        {{end}}
-      </td>
-      <td>
-        {{if eq .ProvisioningStatus "pending_authorization"}}
-          <span class="badge badge-yellow">Pending</span>
-        {{else if eq .ProvisioningStatus "active"}}
-          <span class="badge badge-green">Active</span>
-        {{else}}
-          <span class="badge">{{.ProvisioningStatus}}</span>
-        {{end}}
-      </td>
+      <td>{{template "member_state_badge" .}}</td>
       <td class="font-mono text-muted text-xs">
         {{if .CredentialHash}}{{.CredentialHash}}{{else}}<em>none</em>{{end}}
       </td>
@@ -83,7 +54,7 @@
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="6" class="text-muted empty-row">No members found.</td></tr>
+    <tr><td colspan="5" class="text-muted empty-row">No members found.</td></tr>
   {{end}}
   </tbody>
 </table>

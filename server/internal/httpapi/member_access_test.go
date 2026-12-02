@@ -7,9 +7,9 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
-	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 )
 
 // Hazard #1 cross-path tests for the two admin enrollment paths. Each side
@@ -81,20 +81,28 @@ func TestAdminREST_AttachCredential_RejectsBadInput(t *testing.T) {
 	}
 }
 
-func TestGrantToPendingMember_RefusedOverRESTAndUI(t *testing.T) {
+// A door grant never brings back an inactive member: REST answers 409
+// member_inactive and the UI flashes the way forward, and no row is written.
+func TestGrantToInactiveMember_RefusedOverRESTAndUI(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
+	ctx := context.Background()
 	h.seedKnownModule("door-p")
+	h.seedDoor("door-q")
 	const member = "dddddddd-0000-4000-8000-0000000000aa"
-	if err := h.Members.CreateMember(context.Background(), member, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
+	if err := h.Members.CreateMember(ctx, member, "", nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
-
-	resp := do(t, adminReq(t, http.MethodPost, h.TS.URL+"/admin/v1/doors/door-p/authorizations",
-		map[string]string{"member_uuid": member}, h.Admin))
-	resp.Body.Close()
-	if resp.StatusCode != http.StatusConflict {
-		t.Fatalf("REST grant: status %d, want 409", resp.StatusCode)
+	h.grant(member, "door-q")
+	past := time.Now().Add(-time.Hour)
+	if err := h.Members.UpdateMemberPolicy(ctx, member, &past, nil); err != nil {
+		t.Fatal(err)
 	}
+	if got, err := h.Members.InactivateByHardDeadline(ctx, time.Now()); err != nil || len(got) != 1 {
+		t.Fatalf("inactivate: %v, %v", got, err)
+	}
+
+	resp := h.rest(http.MethodPost, "/admin/v1/doors/door-p/authorizations", map[string]string{"member_uuid": member}, h.Admin)
+	expectStatus(t, resp, http.StatusConflict, "member_inactive")
 
 	for _, path := range []string{
 		"/admin/ui/members/" + member + "/authorizations",
@@ -102,12 +110,12 @@ func TestGrantToPendingMember_RefusedOverRESTAndUI(t *testing.T) {
 	} {
 		resp := h.postForm(path, url.Values{"door_id": {"door-p"}, "member_uuid": {member}}, h.Admin)
 		resp.Body.Close()
-		if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "approve") {
-			t.Errorf("UI grant %s: status %d location %q, want 303 with an approval flash", path, resp.StatusCode, resp.Header.Get("Location"))
+		if resp.StatusCode != http.StatusSeeOther || !strings.Contains(resp.Header.Get("Location"), "Reactivate") {
+			t.Errorf("UI grant %s: status %d location %q, want 303 with a reactivation flash", path, resp.StatusCode, resp.Header.Get("Location"))
 		}
 	}
 
-	if _, err := h.DoorAuths.GetAuthorization(context.Background(), member, "door-p"); err == nil {
-		t.Fatal("an authorization was written for a pending member")
+	if _, err := h.DoorAuths.GetAuthorization(ctx, member, "door-p"); err == nil {
+		t.Fatal("an authorization was written for an inactive member")
 	}
 }

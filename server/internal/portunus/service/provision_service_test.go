@@ -111,8 +111,8 @@ func TestProvision_Capture_CreatesNewPendingMember(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetMember: %v", err)
 	}
-	if rec.ProvisioningStatus != store.ProvisioningStatusPendingAuthorization {
-		t.Errorf("provisioning_status = %q, want pending_authorization", rec.ProvisioningStatus)
+	if rec.State != store.MemberStateCreated {
+		t.Errorf("state = %q, want created (waiting for a door)", rec.State)
 	}
 }
 

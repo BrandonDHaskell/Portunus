@@ -59,7 +59,7 @@ func TestMemberLifecycle_ArchiveIsPermanentAtTheDoor(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.Status != store.MemberStatusArchived || rec.ArchivedAt == nil || rec.ArchivedByUUID != "admin-1" {
+	if rec.State != store.MemberStateArchived || rec.ArchivedAt == nil || rec.ArchivedByUUID != "admin-1" {
 		t.Fatalf("archive not recorded: %+v", rec)
 	}
 	if d := f.door(t); d.granted || d.reason != "member_archived" {
@@ -143,7 +143,7 @@ func TestMemberLifecycle_ProvisionAndLists(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProvisionMember: %v", err)
 	}
-	if rec.ProvisioningStatus != store.ProvisioningStatusPendingAuthorization || rec.CreatedByUUID != "admin-1" || len(rec.UUID) != 36 {
+	if rec.State != store.MemberStateCreated || rec.CreatedByUUID != "admin-1" || len(rec.UUID) != 36 {
 		t.Fatalf("provisioned member = %+v", rec)
 	}
 
@@ -151,31 +151,27 @@ func TestMemberLifecycle_ProvisionAndLists(t *testing.T) {
 	if err != nil || len(all) != 2 {
 		t.Fatalf("ListMembers: %d members, err %v; want 2", len(all), err)
 	}
-	pending, err := ms.ListPendingAuthorizations(ctx)
-	if err != nil || len(pending) != 1 || pending[0].UUID != rec.UUID {
-		t.Fatalf("ListPendingAuthorizations = %+v, err %v; want only the new member", pending, err)
+	waiting, err := ms.ListCreated(ctx)
+	if err != nil || len(waiting) != 1 || waiting[0].UUID != rec.UUID {
+		t.Fatalf("ListCreated = %+v, err %v; want only the new member (the fixture's has a door)", waiting, err)
 	}
 }
 
-// Approval must never revive an archived member, even one archived while
-// still pending (a stale capture, or one an admin rejected).
-func TestMemberLifecycle_ApproveRefusesArchived(t *testing.T) {
+// A door grant never brings an archived member back: it is refused, and the
+// member stays archived.
+func TestMemberLifecycle_GrantRefusesArchived(t *testing.T) {
 	f := newBranchFixture(t)
 	ms := service.NewMemberAccessService(f.ma, nil)
+	auth := service.NewDoorAuthorizationService(f.mo, f.ma, nil)
 	ctx := context.Background()
 
-	const pend = "abababab-0000-4000-8000-0000000000a2"
-	if err := f.ma.CreateMember(ctx, pend, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
+	if _, err := ms.Archive(ctx, f.member, "admin-1", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ms.Archive(ctx, pend, "admin-1", false); err != nil {
-		t.Fatal(err)
+	if err := auth.GrantAuthorization(ctx, anyActor(), f.member, "door-1", nil); !errors.Is(err, service.ErrMemberArchived) {
+		t.Fatalf("granting an archived member: got %v, want ErrMemberArchived", err)
 	}
-	if err := ms.ApprovePending(ctx, pend, "admin-2", nil, intPtr(30)); !errors.Is(err, service.ErrMemberNotPending) {
-		t.Fatalf("approving an archived capture: got %v, want ErrMemberNotPending", err)
-	}
-	rec, _ := ms.GetMember(ctx, pend)
-	if rec.Status != store.MemberStatusArchived {
-		t.Fatalf("archived member's status became %q", rec.Status)
+	if rec, _ := ms.GetMember(ctx, f.member); rec.State != store.MemberStateArchived {
+		t.Fatalf("archived member's state became %q", rec.State)
 	}
 }

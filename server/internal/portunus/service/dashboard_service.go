@@ -135,11 +135,11 @@ func (s *DashboardService) moduleState(m types.ModuleHealth, failure *DeviceAuth
 
 func isFalse(b *bool) bool { return b != nil && !*b }
 
-// PendingCount is the number of captured members waiting for approval.
+// PendingCount is the number of members waiting for a door (state created).
 func (s *DashboardService) PendingCount(ctx context.Context) (int, error) {
-	recs, err := s.members.ListPendingAuthorizations(ctx)
+	recs, err := s.members.ListCreated(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("list pending: %w", err)
+		return 0, fmt.Errorf("list members waiting for a door: %w", err)
 	}
 	return len(recs), nil
 }

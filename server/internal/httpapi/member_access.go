@@ -29,10 +29,10 @@ func (s *Server) handleAdminListMembers(w http.ResponseWriter, r *http.Request) 
 }
 
 func (s *Server) handleAdminListPendingAuthorizations(w http.ResponseWriter, r *http.Request) {
-	members, err := s.memberAccessService.ListPendingAuthorizations(r.Context())
+	members, err := s.memberAccessService.ListCreated(r.Context())
 	if err != nil {
-		s.logger.Printf("admin list pending authorizations: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "failed to list pending authorizations")
+		s.logger.Printf("admin list members waiting for a door: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to list members waiting for a door")
 		return
 	}
 	infos := make([]types.MemberInfo, len(members))
@@ -97,54 +97,13 @@ func (s *Server) handleAdminProvisionMember(w http.ResponseWriter, r *http.Reque
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "member": memberRecordToInfo(rec)})
 }
 
-func (s *Server) handleAdminApprovePending(w http.ResponseWriter, r *http.Request) {
-	memberUUID := r.PathValue("member_uuid")
-	if memberUUID == "" {
-		writeError(w, http.StatusBadRequest, "missing_member_uuid", "member_uuid path parameter is required")
-		return
-	}
-
-	var req types.ApprovePendingRequest
-	r.Body = http.MaxBytesReader(w, r.Body, maxAdminBody)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_json", "invalid JSON body")
-		return
-	}
-
-	var expiresAt *time.Time
-	if req.ExpiresAt != "" {
-		t, err := time.Parse(time.RFC3339, req.ExpiresAt)
-		if err != nil {
-			writeError(w, http.StatusBadRequest, "invalid_expires_at", "expires_at must be RFC 3339")
-			return
-		}
-		u := t.UTC()
-		expiresAt = &u
-	}
-
-	sess := sessionFromContext(r.Context())
-	approvedByUUID := ""
-	if sess != nil {
-		approvedByUUID = sess.AdminUUID
-	}
-
-	if err := s.memberAccessService.ApprovePending(r.Context(), memberUUID, approvedByUUID, expiresAt, req.InactivityLimitDays); err != nil {
-		switch {
-		case errors.Is(err, service.ErrMemberNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "member not found")
-		case errors.Is(err, service.ErrMemberNotPending):
-			writeError(w, http.StatusConflict, "not_pending", "member is not pending authorization")
-		case errors.Is(err, service.ErrInactivityLimitRequired):
-			writeError(w, http.StatusBadRequest, "missing_inactivity_limit", err.Error())
-		default:
-			s.logger.Printf("admin approve pending: %v", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "failed to approve member")
-		}
-		return
-	}
-
-	s.logger.Printf("admin: approved pending member %s by %s", memberUUID, approvedByUUID)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "member_uuid": memberUUID})
+// handleAdminApprovePending answers the retired approve route. Approval was
+// replaced by the member lifecycle (migration 0038): granting a member its
+// first door moves it to pending_permission_assignment, and its first
+// successful scan makes it active.
+func (s *Server) handleAdminApprovePending(w http.ResponseWriter, _ *http.Request) {
+	writeError(w, http.StatusGone, "approval_retired",
+		"members are no longer approved: grant the member a door with POST /admin/v1/doors/{door_id}/authorizations")
 }
 
 func (s *Server) handleAdminAttachCredential(w http.ResponseWriter, r *http.Request) {
@@ -268,9 +227,10 @@ func memberRecordToInfo(rec *store.MemberAccessRecord) types.MemberInfo {
 	info := types.MemberInfo{
 		UUID:                rec.UUID,
 		Label:               rec.Label,
-		Status:              string(rec.Status),
+		State:               string(rec.State),
+		InactiveReason:      string(rec.InactiveReason),
+		StateChangedAt:      rec.StateChangedAt.Format(time.RFC3339),
 		Enabled:             rec.Enabled,
-		ProvisioningStatus:  string(rec.ProvisioningStatus),
 		CreatedAt:           rec.CreatedAt.Format(time.RFC3339),
 		CreatedByUUID:       rec.CreatedByUUID,
 		InactivityLimitDays: rec.InactivityLimitDays,
