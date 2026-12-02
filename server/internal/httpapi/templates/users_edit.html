@@ -41,18 +41,22 @@
     </div>
     <div class="actions">
       <button class="btn btn-primary" type="submit">Save Role</button>
-      {{if .User.Enabled}}
-      <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/disable">
-        <button class="btn btn-danger" type="submit"
-          data-confirm="Disable this account?">Disable Account</button>
-      </form>
-      {{else}}
-      <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/enable">
-        <button class="btn btn-secondary" type="submit">Enable Account</button>
-      </form>
-      {{end}}
     </div>
   </form>
+  {{/* Separate forms, not inside the role form: HTML drops a nested
+       <form>, so its button would submit the role form instead. */}}
+  <div class="actions mt-2">
+    {{if .User.Enabled}}
+    <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/disable">
+      <button class="btn btn-danger" type="submit"
+        data-confirm="Disable this account?">Disable Account</button>
+    </form>
+    {{else}}
+    <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/enable">
+      <button class="btn btn-secondary" type="submit">Enable Account</button>
+    </form>
+    {{end}}
+  </div>
 </div>
 
 <div class="card maxw-480 mt-3">

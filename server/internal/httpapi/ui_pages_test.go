@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strings"
 	"testing"
 	"time"
@@ -222,6 +223,28 @@ func TestUIFixture_SeedsOperationalData(t *testing.T) {
 	}
 	if ms := ages["pm-0000000000c1"]; ms != nil {
 		t.Errorf("PEU should never have been seen, last_seen_at_ms = %v", *ms)
+	}
+}
+
+// No page nests a form: HTML drops the inner <form> tag, so the inner
+// form's button would submit the outer form to the wrong action.
+func TestUI_NoNestedForms(t *testing.T) {
+	f := newUIFixture(t)
+	tagRe := regexp.MustCompile(`(?i)<(/?)form\b`)
+	for _, p := range f.pages() {
+		_, body := f.getPage(p, f.Admin)
+		depth := 0
+		for _, m := range tagRe.FindAllStringSubmatch(body, -1) {
+			if m[1] == "/" {
+				depth--
+				continue
+			}
+			if depth > 0 {
+				t.Errorf("%s: a <form> opens inside another form", p)
+				break
+			}
+			depth++
+		}
 	}
 }
 
