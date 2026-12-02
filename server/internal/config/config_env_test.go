@@ -14,6 +14,7 @@ func clearEnv(t *testing.T) {
 		"PORTUNUS_KNOWN_MODULES", "PORTUNUS_ALLOW_ALL", "PORTUNUS_HEARTBEAT_RETENTION_DAYS",
 		"PORTUNUS_PRUNE_INTERVAL_HOURS", "PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES",
 		"PORTUNUS_PENDING_TTL_DAYS", "PORTUNUS_TLS_CERT_FILE", "PORTUNUS_TLS_KEY_FILE",
+		"PORTUNUS_MODULE_STALE_AFTER_SECONDS",
 		"PORTUNUS_HMAC_SECRET", "PORTUNUS_CREDENTIAL_HASH_SECRET", "PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH",
 	} {
 		t.Setenv(k, "")
@@ -29,6 +30,7 @@ func TestFromEnv_Defaults(t *testing.T) {
 	want := Config{
 		HTTPAddr: ":8080", Env: EnvLocal, DBPath: "./data/portunus.db",
 		HeartbeatRetentionDays: 30, PruneIntervalHours: 6, ExpiryWorkerIntervalMinutes: 60, PendingTTLDays: 7,
+		ModuleStaleAfterSeconds: 120,
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("defaults:\n got %+v\nwant %+v", cfg, want)
@@ -144,5 +146,24 @@ func TestValidateProd_ReportsEveryProblem(t *testing.T) {
 	}
 	if err := (Config{Env: EnvProd, TLSCertFile: "c", HMACSecret: "h", CredentialHashSecret: "x"}).Validate(); err == nil {
 		t.Error("prod with a cert but no key accepted")
+	}
+}
+
+func TestFromEnv_ModuleStaleAfter(t *testing.T) {
+	clearEnv(t)
+	cfg, err := FromEnv()
+	if err != nil || cfg.ModuleStaleAfterSeconds != 120 {
+		t.Fatalf("default: %d, %v; want 120", cfg.ModuleStaleAfterSeconds, err)
+	}
+	t.Setenv("PORTUNUS_MODULE_STALE_AFTER_SECONDS", " 300 ")
+	if cfg, err := FromEnv(); err != nil || cfg.ModuleStaleAfterSeconds != 300 {
+		t.Errorf("300: %d, %v", cfg.ModuleStaleAfterSeconds, err)
+	}
+	// Zero would show every module as stale the moment it reported.
+	for _, v := range []string{"0", "-5", "2m", "1.5"} {
+		t.Setenv("PORTUNUS_MODULE_STALE_AFTER_SECONDS", v)
+		if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "PORTUNUS_MODULE_STALE_AFTER_SECONDS") {
+			t.Errorf("%q: err = %v, want an error naming the variable", v, err)
+		}
 	}
 }
