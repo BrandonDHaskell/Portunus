@@ -199,13 +199,29 @@ func (s *MemberAccessService) setEnabled(ctx context.Context, memberUUID string,
 	return nil
 }
 
-// Archive transitions a member to archived status. With clearLabel it also
-// clears the member's label, in the same transaction: members are never
-// deleted, so this is how their personal data leaves the system.
-func (s *MemberAccessService) Archive(ctx context.Context, memberUUID, archivedByUUID string, clearLabel bool) error {
-	err := s.archive(ctx, memberUUID, archivedByUUID, clearLabel)
-	s.audit(ctx, archivedByUUID, ActionMemberArchive, memberUUID, err, map[string]any{"label_cleared": clearLabel})
-	return err
+// Archive transitions a member to archived status and, in the same
+// transaction, revokes their active door grants, so no door lists an
+// archived member as having access. With clearLabel it also clears the
+// member's label: members are never deleted, so this is how their personal
+// data leaves the system. It returns the doors whose grants were revoked.
+//
+// Archiving needs no door access permission of its own: an archived member
+// is already denied at every door, so revoking the grants adds no power.
+func (s *MemberAccessService) Archive(ctx context.Context, memberUUID, archivedByUUID string, clearLabel bool) ([]string, error) {
+	doors, err := s.archive(ctx, memberUUID, archivedByUUID, clearLabel)
+	s.audit(ctx, archivedByUUID, ActionMemberArchive, memberUUID, err,
+		map[string]any{"label_cleared": clearLabel, "revoked_grants": len(doors)})
+	// One entry per grant, against its door, so each door's History shows it.
+	for _, door := range doors {
+		writeAudit(ctx, s.auditStore, store.AuditEntry{
+			ActorUUID:    archivedByUUID,
+			Action:       ActionDoorAuthRevoked,
+			ResourceType: "door_authorization",
+			ResourceID:   door,
+			Details:      auditDetails(map[string]any{"member_uuid": memberUUID, "door_id": door, "via": "member_archived"}),
+		})
+	}
+	return doors, err
 }
 
 // SetLabel sets or, with "", clears a member's label. Surrounding space is
@@ -247,17 +263,18 @@ func validateLabel(label string) error {
 	return nil
 }
 
-func (s *MemberAccessService) archive(ctx context.Context, memberUUID, archivedByUUID string, clearLabel bool) error {
+func (s *MemberAccessService) archive(ctx context.Context, memberUUID, archivedByUUID string, clearLabel bool) ([]string, error) {
 	if strings.TrimSpace(memberUUID) == "" {
-		return ErrMemberUUIDRequired
+		return nil, ErrMemberUUIDRequired
 	}
-	if err := s.memberStore.ArchiveMember(ctx, memberUUID, archivedByUUID, clearLabel); err != nil {
+	doors, err := s.memberStore.ArchiveMember(ctx, memberUUID, archivedByUUID, clearLabel)
+	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return ErrMemberNotFound
+			return nil, ErrMemberNotFound
 		}
-		return fmt.Errorf("archive member: %w", err)
+		return nil, fmt.Errorf("archive member: %w", err)
 	}
-	return nil
+	return doors, nil
 }
 
 // GetMember returns a member by UUID.

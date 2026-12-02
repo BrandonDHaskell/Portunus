@@ -378,7 +378,7 @@ func TestMemberAccessStore_ArchiveMember(t *testing.T) {
 
 	uuid := "66666666-aaaa-4aaa-8aaa-666666666666"
 	_ = ms.CreateMember(ctx, uuid, "", store.ProvisioningStatusActive, nil, nil)
-	_ = ms.ArchiveMember(ctx, uuid, "admin-uuid", false)
+	_, _ = ms.ArchiveMember(ctx, uuid, "admin-uuid", false)
 
 	rec, _ := ms.GetMember(ctx, uuid)
 	if rec.Status != store.MemberStatusArchived {
@@ -639,7 +639,7 @@ func TestMemberAccessStore_ArchivedPendingLeavesQueue(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := ms.ArchiveMember(ctx, "p-archived", "admin-1", false); err != nil {
+	if _, err := ms.ArchiveMember(ctx, "p-archived", "admin-1", false); err != nil {
 		t.Fatal(err)
 	}
 
@@ -707,7 +707,7 @@ func TestMemberAccessStore_Label(t *testing.T) {
 	if err := ms.SetMemberLabel(ctx, id, "Ada Lovelace"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ms.ArchiveMember(ctx, id, "admin-1", false); err != nil || label() != "Ada Lovelace" {
+	if _, err := ms.ArchiveMember(ctx, id, "admin-1", false); err != nil || label() != "Ada Lovelace" {
 		t.Errorf("archive without clearing: err %v, label %q", err, label())
 	}
 	const id2 = "eeeeeeee-0000-4000-8000-00000000000b"
@@ -717,7 +717,7 @@ func TestMemberAccessStore_Label(t *testing.T) {
 	if err := ms.SetMemberLabel(ctx, id2, "Grace Hopper"); err != nil {
 		t.Fatal(err)
 	}
-	if err := ms.ArchiveMember(ctx, id2, "admin-1", true); err != nil {
+	if _, err := ms.ArchiveMember(ctx, id2, "admin-1", true); err != nil {
 		t.Fatal(err)
 	}
 	rec, _ := ms.GetMember(ctx, id2)

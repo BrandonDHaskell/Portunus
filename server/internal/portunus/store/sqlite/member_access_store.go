@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"fmt"
+	"slices"
 	"time"
 
 	dbpkg "github.com/BrandonDHaskell/Portunus/server/internal/db"
@@ -172,9 +173,10 @@ func (s *MemberAccessStore) UpdateLastAccess(ctx context.Context, uuid string, t
 	})
 }
 
-func (s *MemberAccessStore) ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) error {
+func (s *MemberAccessStore) ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) ([]string, error) {
 	now := time.Now().UTC().UnixMilli()
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	var revoked []string
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 UPDATE member_access
    SET status = 'archived', archived_at_ms = ?, archived_by_uuid = ?,
@@ -184,8 +186,33 @@ UPDATE member_access
 		if err != nil {
 			return fmt.Errorf("ArchiveMember: %w", err)
 		}
-		return requireOneRow(res, "ArchiveMember")
+		if err := requireOneRow(res, "ArchiveMember"); err != nil {
+			return err
+		}
+		rows, err := tx.QueryContext(ctx, `
+UPDATE door_authorizations
+   SET revoked_at_ms = ?, revoked_by_uuid = ?
+ WHERE member_uuid = ? AND revoked_at_ms IS NULL
+RETURNING door_id;
+`, now, nullIfEmpty(archivedByUUID), uuid)
+		if err != nil {
+			return fmt.Errorf("ArchiveMember revoke grants: %w", err)
+		}
+		defer rows.Close()
+		for rows.Next() {
+			var door string
+			if err := rows.Scan(&door); err != nil {
+				return fmt.Errorf("ArchiveMember revoke grants: %w", err)
+			}
+			revoked = append(revoked, door)
+		}
+		return rows.Err()
 	})
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(revoked)
+	return revoked, nil
 }
 
 func (s *MemberAccessStore) SetMemberLabel(ctx context.Context, uuid, label string) error {

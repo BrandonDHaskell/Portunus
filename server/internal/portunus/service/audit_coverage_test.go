@@ -76,7 +76,7 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 	_ = svc.Enable(ctx, m, "adm")
 	_ = svc.SetLabel(ctx, "adm", m, "  Alice Example ")
 	_ = svc.SetLabel(ctx, "adm", m, "Alice\x1b[31m") // control character: refused
-	_ = svc.Archive(ctx, m, "adm", true)
+	_, _ = svc.Archive(ctx, m, "adm", true)
 	_ = svc.Disable(ctx, "no-such-member", "adm")
 
 	got := auditTrail(t, audit)

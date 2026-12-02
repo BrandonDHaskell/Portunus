@@ -561,14 +561,14 @@ Disable a member. The member record is retained but `enabled` is set to `false`.
 
 #### POST /admin/v1/members/{member_uuid}/archive
 
-Archive a member. Sets `status` to `archived` and records `archived_at` and `archived_by_uuid` from the session. Archived members cannot be re-activated — provision a new member if access needs to be restored.
+Archive a member. Sets `status` to `archived` and records `archived_at` and `archived_by_uuid` from the session. In the same transaction it revokes the member's active door grants, so no door lists an archived member as having access; each revocation is audited as `door_auth.revoked` against its door. Archived members cannot be re-activated — provision a new member if access needs to be restored.
 
 Optional query parameter `clear_label=true` also clears the member's `label` in the same transaction. Members are never deleted, so this is how their name leaves the system. Default `false`; any other value returns `400 invalid_clear_label`.
 
 **Response (200):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-...", "status": "archived" }
+{ "ok": true, "member_uuid": "550e8400-...", "status": "archived", "revoked_grants": 2, "revoked_doors": ["front", "lab"] }
 ```
 
 ---

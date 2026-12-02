@@ -48,6 +48,9 @@ type UIPageData struct {
 	MemberLabels   map[string]string
 	Member         *types.MemberInfo
 	Authorizations []types.DoorAuthorizationInfo
+	// ActiveGrantDoors are the doors a member holds an active grant on:
+	// what archiving them would revoke.
+	ActiveGrantDoors []string
 
 	// Activity is a detail page's recent door decisions; nil when the
 	// session may not read the access log.
