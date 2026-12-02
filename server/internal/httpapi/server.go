@@ -30,6 +30,7 @@ type Dependencies struct {
 	RoleService         *service.RoleService
 	MemberAccessService *service.MemberAccessService
 	DoorAuthService     *service.DoorAuthorizationService
+	DashboardService    *service.DashboardService
 	// HMACSecret is the pre-shared key for X-Portunus-Sig verification.
 	// Leave empty to disable HMAC enforcement (not recommended for production).
 	HMACSecret string
@@ -58,6 +59,7 @@ type Server struct {
 	adminService         *service.AdminService
 	authService          *service.AuthService
 	adminUserService     *service.AdminUserService
+	dashboardService     *service.DashboardService
 	roleService          *service.RoleService
 	memberAccessService  *service.MemberAccessService
 	doorAuthService      *service.DoorAuthorizationService
@@ -81,6 +83,7 @@ func NewServer(d Dependencies) *Server {
 		adminService:         d.AdminService,
 		authService:          d.AuthService,
 		adminUserService:     d.AdminUserService,
+		dashboardService:     d.DashboardService,
 		roleService:          d.RoleService,
 		memberAccessService:  d.MemberAccessService,
 		doorAuthService:      d.DoorAuthService,

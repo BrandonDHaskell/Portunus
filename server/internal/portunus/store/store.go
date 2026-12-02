@@ -31,3 +31,22 @@ type HeartbeatStore interface {
 	UpsertHeartbeat(ctx context.Context, moduleID string, rec HeartbeatRecord) error
 	PruneOlderThan(ctx context.Context, cutoff time.Time) (int64, error)
 }
+
+// ModuleHealthRecord is the health a module reported in its latest stored
+// heartbeat. A nil field was not reported (no reader or strike fitted, or
+// firmware too old to send it); it does not mean false.
+type ModuleHealthRecord struct {
+	ModuleID      string
+	ReceivedAt    time.Time
+	DoorClosed    *bool
+	ReaderOK      *bool
+	StrikeOK      *bool
+	DroppedEvents *int64
+}
+
+// HeartbeatHealthReader reads each module's latest reported health. Modules
+// with no stored heartbeat (never seen, or older than heartbeat retention)
+// are absent from the result.
+type HeartbeatHealthReader interface {
+	LatestHealth(ctx context.Context) (map[string]ModuleHealthRecord, error)
+}

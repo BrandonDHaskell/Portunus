@@ -58,6 +58,12 @@ type Config struct {
 	ExpiryWorkerIntervalMinutes int // how often member expiry sweeps run (default 60)
 	PendingTTLDays              int // how many days before stale pending rows are archived; 0 disables (default 7)
 
+	// ModuleStaleAfterSeconds is how long after its last heartbeat or access
+	// request the dashboard shows a module as stale (default 120). Firmware
+	// sends a heartbeat every 10 s by default, so 2 minutes rides out a WiFi
+	// reconnect without hiding a module that has gone quiet.
+	ModuleStaleAfterSeconds int
+
 	// TLS. When both files are set, the server serves HTTPS using them.
 	// When unset under the ci profile, the server generates an ephemeral
 	// self-signed cert in-process (see EphemeralCert). Under local, unset
@@ -139,6 +145,7 @@ func FromEnv() (Config, error) {
 		PruneIntervalHours:          p.int("PORTUNUS_PRUNE_INTERVAL_HOURS", 6),
 		ExpiryWorkerIntervalMinutes: p.int("PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES", 60),
 		PendingTTLDays:              p.int("PORTUNUS_PENDING_TTL_DAYS", 7),
+		ModuleStaleAfterSeconds:     p.positiveInt("PORTUNUS_MODULE_STALE_AFTER_SECONDS", 120),
 
 		TLSCertFile:                strings.TrimSpace(os.Getenv("PORTUNUS_TLS_CERT_FILE")),
 		TLSKeyFile:                 strings.TrimSpace(os.Getenv("PORTUNUS_TLS_KEY_FILE")),
@@ -174,6 +181,21 @@ func (p *envParser) int(key string, def int) int {
 	n, err := strconv.Atoi(v)
 	if err != nil || n < 0 {
 		p.errs = append(p.errs, fmt.Errorf("%s=%q: must be a non-negative whole number", key, v))
+		return def
+	}
+	return n
+}
+
+// positiveInt reads a base-10 integer of at least 1, or def when unset, for
+// values where zero would be meaningless rather than "disabled".
+func (p *envParser) positiveInt(key string, def int) int {
+	v := strings.TrimSpace(os.Getenv(key))
+	if v == "" {
+		return def
+	}
+	n, err := strconv.Atoi(v)
+	if err != nil || n < 1 {
+		p.errs = append(p.errs, fmt.Errorf("%s=%q: must be a whole number of at least 1", key, v))
 		return def
 	}
 	return n

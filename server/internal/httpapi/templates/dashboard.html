@@ -1,16 +1,97 @@
 {{define "title"}}Dashboard — Portunus Admin{{end}}
 {{define "content"}}
+{{with .Dashboard}}
 <div class="page-header"><h1>Dashboard</h1></div>
-<div class="stat-grid">
-  <a class="card stat-tile" href="/admin/ui/users">
-    <div class="stat-label">Admin Users</div>
-    <div class="stat-value">{{.UserCount}}</div>
-    <div class="stat-hint">Manage users &amp; roles →</div>
-  </a>
-  <a class="card stat-tile" href="/admin/ui/roles">
-    <div class="stat-label">Roles</div>
-    <div class="stat-value">{{.RoleCount}}</div>
-    <div class="stat-hint">Manage roles &amp; permissions →</div>
-  </a>
+
+{{with .AuditFailing}}
+<div class="flash error" role="alert" id="audit-failing">
+  <strong>Door decisions are not being recorded.</strong>
+  The last {{.ConsecutiveFailures}} access log writes failed ({{.TotalFailures}} since the server started{{if .LastFailure}}, most recently {{relTime .LastFailure}}{{end}}).
+  Doors still open and close; check the server log and the database disk.
 </div>
 {{end}}
+{{range .Unavailable}}
+<div class="flash warn">{{.}} could not be loaded; see the server log.</div>
+{{end}}
+
+{{if or .ShowPending .ShowDenials}}
+<div class="stat-grid mb-2">
+  {{if .ShowPending}}
+  <a class="card stat-tile" href="/admin/ui/members/pending" id="tile-pending">
+    <div class="stat-label">Pending enrollments</div>
+    <div class="stat-value">{{.PendingCount}}</div>
+    <div class="stat-hint">{{if .PendingCount}}Waiting for approval →{{else}}Nothing waiting{{end}}</div>
+  </a>
+  {{end}}
+  {{if .ShowDenials}}
+  <div class="card stat-tile" id="tile-denials">
+    <div class="stat-label">Denials, last 24 hours</div>
+    <div class="stat-value">{{.Denials24h}}</div>
+    <div class="stat-hint">Latest below</div>
+  </div>
+  {{end}}
+</div>
+{{end}}
+
+{{if .ShowModules}}
+<div class="card" id="module-health">
+  <div class="section-header">
+    <h2 class="section-title">Module health</h2>
+    <span class="text-muted section-note">
+      {{if .ModulesNeedingAttention}}{{.ModulesNeedingAttention}} need attention · {{end}}stale after {{staleAfterText .StaleAfter}} without contact
+    </span>
+  </div>
+  <table>
+    <thead><tr><th>State</th><th>Module</th><th>Door or location</th><th>Last seen</th><th>Reader</th><th>Strike</th><th>Door sensor</th><th>Dropped events</th></tr></thead>
+    <tbody>
+    {{range .Modules}}
+    <tr>
+      <td class="nowrap"><span class="badge {{moduleStateBadge .State}}">{{moduleStateLabel .State}}</span>{{if .SignatureFailures}} <span class="text-muted text-xs" title="Requests failing HMAC verification: the module's NVS secret likely differs from the server's">{{.SignatureFailures}} failed</span>{{end}}</td>
+      <td class="nowrap"><a class="font-mono text-sm" href="/admin/ui/modules/{{.ModuleID}}">{{.ModuleID}}</a>{{if .DisplayName}}<div class="text-muted text-xs">{{.DisplayName}}</div>{{end}}</td>
+      <td class="text-sm">{{if .DoorID}}<a class="font-mono" href="/admin/ui/doors/{{.DoorID}}">{{.DoorID}}</a>{{else if .Location}}<span class="text-muted">{{.Location}}</span>{{else}}<span class="text-muted">—</span>{{end}}</td>
+      <td class="text-sm nowrap">{{relTime .LastSeenAt}}</td>
+      {{template "healthFlag" (flag .ReaderOK)}}
+      {{template "healthFlag" (flag .StrikeOK)}}
+      <td class="text-sm">{{with flag .DoorClosed}}{{if eq . "yes"}}Closed{{else}}Open{{end}}{{else}}<span class="text-muted" title="Not reported">—</span>{{end}}</td>
+      <td class="text-sm">{{with .DroppedEvents}}{{.}}{{else}}<span class="text-muted" title="Not reported">—</span>{{end}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="8" class="empty-row text-muted">No commissioned modules yet.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+
+{{if .ShowDenials}}
+<div class="card" id="recent-denials">
+  <h2 class="mt-0">Recent denials</h2>
+  <table>
+    <thead><tr><th>When</th><th>Door</th><th>Module</th><th>Reason</th></tr></thead>
+    <tbody>
+    {{range .RecentDenials}}
+    <tr>
+      <td class="text-sm nowrap">{{relTime .ReceivedAt}}</td>
+      <td class="text-sm">{{if .DoorID}}<a class="font-mono" href="/admin/ui/doors/{{.DoorID}}">{{.DoorID}}</a>{{else}}<span class="text-muted">—</span>{{end}}</td>
+      <td class="text-sm"><a class="font-mono" href="/admin/ui/modules/{{.ModuleID}}">{{.ModuleID}}</a></td>
+      <td class="text-sm" title="{{.Reason}}">{{reasonText .Reason}}</td>
+    </tr>
+    {{else}}
+    <tr><td colspan="4" class="empty-row text-muted">No denials recorded.</td></tr>
+    {{end}}
+    </tbody>
+  </table>
+</div>
+{{end}}
+
+{{if or .ShowUsers .ShowRoles}}
+<p class="stat-line" id="console-counts">
+  {{if .ShowUsers}}<a href="/admin/ui/users">{{.UserCount}} admin user{{if ne .UserCount 1}}s{{end}}</a>{{end}}
+  {{if and .ShowUsers .ShowRoles}}·{{end}}
+  {{if .ShowRoles}}<a href="/admin/ui/roles">{{.RoleCount}} role{{if ne .RoleCount 1}}s{{end}}</a>{{end}}
+</p>
+{{end}}
+{{end}}
+{{end}}
+
+{{define "healthFlag"}}<td class="text-sm">{{if eq . "yes"}}OK{{else if eq . "no"}}<span class="badge badge-red">Fault</span>{{else}}<span class="text-muted" title="Not reported">—</span>{{end}}</td>{{end}}

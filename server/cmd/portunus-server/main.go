@@ -159,6 +159,19 @@ func main() {
 	// whose NVS hmac_secret no longer matches the server.
 	deviceAuthMonitor := service.NewDeviceAuthMonitor(logger)
 
+	// Read-only view for the admin dashboard: module health, pending
+	// enrollments and recent denials.
+	dashboardSvc, err := service.NewDashboardService(service.DashboardDeps{
+		Modules:      moduleAdminStore,
+		Health:       heartbeatStore,
+		Events:       accessEventStore,
+		Members:      memberAccessStore,
+		AuthFailures: deviceAuthMonitor,
+	}, time.Duration(cfg.ModuleStaleAfterSeconds)*time.Second)
+	if err != nil {
+		logger.Fatalf("dashboard service: %v", err)
+	}
+
 	// Acquire the serving certificate once. prod loads it from PEM files; ci
 	// generates an ephemeral self-signed cert in-process. Both the HTTP and the
 	// gRPC listener serve with this same certificate.
@@ -193,6 +206,7 @@ func main() {
 		RoleService:          roleSvc,
 		MemberAccessService:  memberAccessSvc,
 		DoorAuthService:      doorAuthSvc,
+		DashboardService:     dashboardSvc,
 		HMACSecret:           cfg.HMACSecret,
 		ReplayStore:          sharedReplayStore,
 		DeviceAuthMonitor:    deviceAuthMonitor,

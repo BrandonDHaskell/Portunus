@@ -140,3 +140,52 @@ func nullableBool(b *bool) any {
 	}
 	return 0
 }
+
+// LatestHealth returns each module's most recent stored heartbeat health.
+// The inner query is answered from idx_heartbeats_module_time.
+func (s *HeartbeatStore) LatestHealth(ctx context.Context) (map[string]store.ModuleHealthRecord, error) {
+	rows, err := s.db.QueryContext(ctx, `
+SELECT h.module_id, h.received_at_ms, h.door_closed, h.reader_ok, h.strike_ok, h.dropped_events
+FROM module_heartbeats h
+JOIN (
+  SELECT module_id, MAX(received_at_ms) AS latest
+  FROM module_heartbeats
+  GROUP BY module_id
+) l ON l.module_id = h.module_id AND l.latest = h.received_at_ms
+ORDER BY h.heartbeat_id;`)
+	if err != nil {
+		return nil, fmt.Errorf("LatestHealth query: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[string]store.ModuleHealthRecord{}
+	for rows.Next() {
+		var rec store.ModuleHealthRecord
+		var receivedMs int64
+		var doorClosed, readerOK, strikeOK, dropped sql.NullInt64
+		if err := rows.Scan(&rec.ModuleID, &receivedMs, &doorClosed, &readerOK, &strikeOK, &dropped); err != nil {
+			return nil, fmt.Errorf("LatestHealth scan: %w", err)
+		}
+		rec.ReceivedAt = time.UnixMilli(receivedMs).UTC()
+		rec.DoorClosed = boolFromNull(doorClosed)
+		rec.ReaderOK = boolFromNull(readerOK)
+		rec.StrikeOK = boolFromNull(strikeOK)
+		if dropped.Valid {
+			n := dropped.Int64
+			rec.DroppedEvents = &n
+		}
+		// Two heartbeats in the same millisecond: ORDER BY heartbeat_id
+		// leaves the later one in the map.
+		out[rec.ModuleID] = rec
+	}
+	return out, rows.Err()
+}
+
+// boolFromNull maps an SQLite 0/1 INTEGER to a bool, and NULL to nil.
+func boolFromNull(v sql.NullInt64) *bool {
+	if !v.Valid {
+		return nil
+	}
+	b := v.Int64 != 0
+	return &b
+}

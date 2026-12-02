@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	dbpkg "github.com/BrandonDHaskell/Portunus/server/internal/db"
@@ -129,4 +130,88 @@ INSERT INTO access_events(
 
 		return nil
 	})
+}
+
+// eventColumns are the columns ListEvents scans, in order.
+const eventColumns = `access_event_id, module_id, door_id, received_at_ms, requested_at_ms, door_closed,
+       credential_hash, decision_granted, decision_reason, decided_at_ms`
+
+// eventWhere builds the WHERE clause shared by ListEvents and CountEvents.
+func eventWhere(f store.AccessEventFilter) (string, []any) {
+	var conds []string
+	var args []any
+	if f.Granted != nil {
+		conds = append(conds, "decision_granted = ?")
+		if *f.Granted {
+			args = append(args, 1)
+		} else {
+			args = append(args, 0)
+		}
+	}
+	if !f.Since.IsZero() {
+		conds = append(conds, "received_at_ms >= ?")
+		args = append(args, f.Since.UTC().UnixMilli())
+	}
+	if len(conds) == 0 {
+		return "", nil
+	}
+	return "WHERE " + strings.Join(conds, " AND "), args
+}
+
+// ListEvents returns events matching f, newest first. Order is by
+// access_event_id, which follows insertion and so the time each decision was
+// recorded.
+func (s *AccessEventStore) ListEvents(ctx context.Context, f store.AccessEventFilter) ([]store.AccessEventRecord, error) {
+	limit := f.Limit
+	if limit <= 0 {
+		limit = 50
+	}
+	where, args := eventWhere(f)
+	// where holds only fixed condition text; every value is a bound argument.
+	query := `SELECT ` + eventColumns + ` FROM access_events ` + where + ` ORDER BY access_event_id DESC LIMIT ?` //nolint:gosec // G202: where is built from constant fragments
+	rows, err := s.db.QueryContext(ctx, query, append(args, limit)...)
+	if err != nil {
+		return nil, fmt.Errorf("ListEvents query: %w", err)
+	}
+	defer rows.Close()
+
+	var out []store.AccessEventRecord
+	for rows.Next() {
+		var rec store.AccessEventRecord
+		var doorID sql.NullString
+		var receivedMs, decidedMs int64
+		var requestedMs, doorClosed sql.NullInt64
+		var granted int
+		if err := rows.Scan(
+			&rec.ID, &rec.ModuleID, &doorID, &receivedMs, &requestedMs, &doorClosed,
+			&rec.CredentialHash, &granted, &rec.Reason, &decidedMs,
+		); err != nil {
+			return nil, fmt.Errorf("ListEvents scan: %w", err)
+		}
+		rec.DoorID = doorID.String
+		rec.ReceivedAt = time.UnixMilli(receivedMs).UTC()
+		rec.DecidedAt = time.UnixMilli(decidedMs).UTC()
+		if requestedMs.Valid {
+			t := time.UnixMilli(requestedMs.Int64).UTC()
+			rec.RequestedAt = &t
+		}
+		if doorClosed.Valid {
+			b := doorClosed.Int64 != 0
+			rec.DoorClosed = &b
+		}
+		rec.Granted = granted != 0
+		out = append(out, rec)
+	}
+	return out, rows.Err()
+}
+
+// CountEvents counts events matching f (Limit is ignored).
+func (s *AccessEventStore) CountEvents(ctx context.Context, f store.AccessEventFilter) (int, error) {
+	where, args := eventWhere(f)
+	var n int
+	query := `SELECT COUNT(*) FROM access_events ` + where //nolint:gosec // G202: where is built from constant fragments
+	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+		return 0, fmt.Errorf("CountEvents: %w", err)
+	}
+	return n, nil
 }

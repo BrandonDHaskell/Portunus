@@ -665,10 +665,11 @@ An admin user may be linked to a member identity via `member_uuid` in `admin_use
 | `PORTUNUS_PRUNE_INTERVAL_HOURS` | `6` | Pruner run interval |
 | `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the member expiry worker runs |
 | `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days before an unapproved capture is archived (`0` disables) |
+| `PORTUNUS_MODULE_STALE_AFTER_SECONDS` | `120` | Seconds after a module's last contact before the admin dashboard shows it as stale. Firmware sends a heartbeat every 10 s by default. Must be at least `1` |
 | `PORTUNUS_GRPC_ADDR` | (empty — disabled) | gRPC listen address (e.g. `:50051`) |
 
 An unset or empty variable takes its default. A variable that is set but malformed stops startup
-with an error naming every bad variable: numeric settings must be non-negative whole numbers, and
+with an error naming every bad variable: numeric settings must be non-negative whole numbers (`PORTUNUS_MODULE_STALE_AFTER_SECONDS` at least `1`), and
 the `ALLOW_*` switches accept only `true`, `false`, `1` or `0` (case-insensitive).
 
 ---

@@ -37,6 +37,10 @@ body {
   color: var(--text);
 }
 
+/* Links follow the theme. :where() keeps this at element specificity, so
+   button and nav link styles still win. */
+a:where(:link, :visited) { color: var(--primary); }
+
 /* ── Nav ─────────────────────────────────────────────────────────────── */
 nav {
   background: var(--surface);
@@ -235,6 +239,7 @@ input[readonly], input[disabled] { background: var(--bg); color: var(--text-mute
 .stat-label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
 .stat-value { font-size: 28px; font-weight: 700; margin: .25rem 0; }
 .stat-hint { font-size: 12px; color: var(--text-muted); }
+.stat-line { font-size: 13px; color: var(--text-muted); }
 
 /* ── Detail-page layout ──────────────────────────────────────────────── */
 .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
@@ -286,6 +291,7 @@ input.uid-input { width: 28rem; }
 .maxw-520 { max-width: 520px; }
 .maxw-32rem { max-width: 32rem; }
 .font-mono { font-family: monospace; }
+.nowrap { white-space: nowrap; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 20ch; }
 
 /* HTMX in-flight indicator */

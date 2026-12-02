@@ -140,38 +140,3 @@ func (s *Server) handleUIChangePassword(w http.ResponseWriter, r *http.Request) 
 	clearSessionCookie(w, s.tlsEnabled)
 	http.Redirect(w, r, "/admin/ui/login?flash=Password+changed.+Please+sign+in.&ft=success", http.StatusSeeOther)
 }
-
-// handleUIDashboard serves GET /admin/ui/.
-func (s *Server) handleUIDashboard(w http.ResponseWriter, r *http.Request) {
-	// Redirect sub-paths to the right place (e.g. /admin/ui → /admin/ui/).
-	if r.URL.Path != "/admin/ui/" {
-		http.Redirect(w, r, "/admin/ui/", http.StatusMovedPermanently)
-		return
-	}
-
-	sess := sessionFromContext(r.Context())
-	if sess == nil {
-		http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
-		return
-	}
-	if sess.MustChangePW {
-		http.Redirect(w, r, "/admin/ui/change-password", http.StatusSeeOther)
-		return
-	}
-
-	d := newUIPageData(r, "dashboard")
-
-	// Best-effort counts for the dashboard tiles.
-	if s.adminUserService != nil {
-		if users, err := s.adminUserService.ListUsers(r.Context()); err == nil {
-			d.UserCount = len(users)
-		}
-	}
-	if s.roleService != nil {
-		if roles, err := s.roleService.ListRoles(r.Context()); err == nil {
-			d.RoleCount = len(roles)
-		}
-	}
-
-	render.render(w, "dashboard", d)
-}

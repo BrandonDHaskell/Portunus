@@ -30,8 +30,7 @@ type UIPageData struct {
 	FlashType  string // "success", "error", "warn"
 
 	// Page-specific fields — only the relevant ones are set per page.
-	UserCount  int
-	RoleCount  int
+	Dashboard  *UIDashboard
 	Users      []service.AdminUserInfo
 	Roles      []service.RoleInfo
 	User       *service.AdminUserInfo
@@ -94,6 +93,21 @@ var templateFuncs = template.FuncMap{
 	// reasonText turns an access decision reason code into a sentence:
 	// {{reasonText .Reason}}.
 	"reasonText": reasonText,
+	// flag reads an optional health flag: "yes", "no", or "" when the
+	// module did not report it. {{if .ReaderOK}} would be true for a
+	// non-nil pointer to false.
+	"flag": func(b *bool) string {
+		switch {
+		case b == nil:
+			return ""
+		case *b:
+			return "yes"
+		}
+		return "no"
+	},
+	"moduleStateLabel": moduleStateLabel,
+	"moduleStateBadge": moduleStateBadge,
+	"staleAfterText":   staleAfterText,
 }
 
 // uiRenderer renders a named page template against the base layout.
@@ -135,15 +149,16 @@ func newUIPageData(r *http.Request, activePage string) *UIPageData {
 // permGroups builds the grouped permission list from the constants package.
 func permGroups() []PermGroup {
 	groups := []struct {
-		label  string
-		prefix string
+		label    string
+		prefixes []string
 	}{
-		{"Module Management", "module."},
-		{"Door Management", "door."},
-		{"Admin User Management", "admin_user."},
-		{"Role Management", "role."},
-		{"Member Management", "member."},
-		{"Door Access", "door_auth."},
+		{"Module Management", []string{"module."}},
+		{"Door Management", []string{"door."}},
+		{"Admin User Management", []string{"admin_user."}},
+		{"Role Management", []string{"role."}},
+		{"Member Management", []string{"member."}},
+		{"Door Access", []string{"door_auth."}},
+		{"Logs", []string{"audit_log.", "access_log."}},
 	}
 
 	all := permissions.All()
@@ -153,9 +168,12 @@ func permGroups() []PermGroup {
 	for _, g := range groups {
 		var perms []string
 		for _, p := range all {
-			if strings.HasPrefix(p, g.prefix) {
-				perms = append(perms, p)
-				claimed[p] = true
+			for _, prefix := range g.prefixes {
+				if strings.HasPrefix(p, prefix) {
+					perms = append(perms, p)
+					claimed[p] = true
+					break
+				}
 			}
 		}
 		if len(perms) > 0 {
