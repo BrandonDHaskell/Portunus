@@ -469,7 +469,7 @@ tasks:
         echo "NVS partition flashed. Now flash firmware with: task firmware:flash"
 
   firmware:module-id:
-    desc: "Print the connected module's ID (pm- + its factory base MAC), to match a board before commissioning it"
+    desc: "Print the connected board's module ID for each firmware variant (ac- access control unit, pm- PEU), to match a board before commissioning it"
     dir: "{{.FIRMWARE_DIR}}"
     env:
       IDF_PATH: "{{.IDF_PATH}}"
@@ -478,7 +478,15 @@ tasks:
         eval "$({{.IDF_PYTHON}} {{.IDF_PATH}}/tools/idf_tools.py export 2>/dev/null)"
         mac=$(esptool.py read_mac 2>&1 | grep -m1 -oiE '([0-9a-f]{2}:){5}[0-9a-f]{2}') || true
         [ -n "$mac" ] || { echo "ERROR: could not read the MAC (is the board connected and the serial port free?)" >&2; exit 1; }
-        echo "pm-$(echo "$mac" | tr -d ':' | tr 'A-F' 'a-f')"
+        # Both variants, not the one in sdkconfig: that file holds whichever
+        # profile built last (CLAUDE.md hazard #8). Derivation and vectors:
+        # proto/testdata/module_id_vectors.txt.
+        hex=$(echo "$mac" | tr -d ':' | tr 'A-F' 'a-f')
+        for p in ac pm; do
+          d=$(printf '%s|%s' "$p" "$hex" | sha256sum | cut -c1-12)
+          case $p in ac) what="access control unit";; pm) what="PEU";; esac
+          echo "$p-$d  ($what firmware)"
+        done
 
   firmware:flash:
     desc: Flash firmware to connected ESP32

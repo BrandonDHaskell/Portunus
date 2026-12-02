@@ -117,7 +117,7 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_HTTP_ADDR` | `:8080` | Listen address for the HTTP/HTTPS server. |
 | `PORTUNUS_GRPC_ADDR` | *(empty — disabled)* | Listen address for the gRPC server. Set to `:50051` to enable. |
 | `PORTUNUS_DB_PATH` | `./data/portunus.db` | Path to the SQLite database file. The parent directory is created automatically. |
-| `PORTUNUS_KNOWN_MODULES` | *(empty)* | Comma-separated module IDs to pre-register in local mode, for example `pm-dcb4d9142518` (the ID a board's firmware reports; `task firmware:module-id` prints it). Defaults to `door-001` when empty. Only used when `PORTUNUS_ENV=local`. |
+| `PORTUNUS_KNOWN_MODULES` | *(empty)* | Comma-separated module IDs to pre-register in local mode, for example `ac-6d0f1c73aba8` (the ID a board's firmware reports; `task firmware:module-id` prints it). Defaults to `door-001` when empty. Only used when `PORTUNUS_ENV=local`. |
 | `PORTUNUS_ALLOW_ALL` | `false` | When `true`, all credentials are granted access. **Dev/testing only**; forbidden in prod. |
 | `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH` | `false` | Allow startup without `PORTUNUS_CREDENTIAL_HASH_SECRET`, hashing credentials with bare SHA-256. **Dev/testing only.** |
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat records older than this are pruned automatically. Set to `0` to keep forever. |
@@ -643,15 +643,15 @@ Commissioning is permanent. An access control unit is bound to one door and a PE
 
 ### Local mode — automatic
 
-When `PORTUNUS_ENV=local`, the server auto-seeds a module with `module_id: door-001` on startup, or the comma-separated IDs in `PORTUNUS_KNOWN_MODULES`, already commissioned on `door_main`. That is for API and curl testing: real firmware reports its chip-derived ID (`pm-` plus its factory MAC, printed in its boot log and by `task firmware:module-id`). Put that ID in `PORTUNUS_KNOWN_MODULES` to have it pre-seeded, or commission it from the admin UI after its first heartbeat.
+When `PORTUNUS_ENV=local`, the server auto-seeds a module with `module_id: door-001` on startup, or the comma-separated IDs in `PORTUNUS_KNOWN_MODULES`, already commissioned on `door_main`. That is for API and curl testing: real firmware reports its chip-derived ID (`ac-` or `pm-` for its variant plus a hash of its factory MAC, printed in its boot log and by `task firmware:module-id`). Put that ID in `PORTUNUS_KNOWN_MODULES` to have it pre-seeded, or commission it from the admin UI after its first heartbeat.
 
 ### Production mode — commission after first contact
 
-In production, every module is commissioned by an admin. Flash the module and let it send one heartbeat: it then appears in the module list as `discovered`, under the ID derived from its chip's factory MAC (`pm-dcb4d9142518` in the examples below; the boot log prints it as `Module ID: pm-…`, and `task firmware:module-id` reads it from a connected board). Only IDs of that form can be commissioned (`invalid_module_id` otherwise), so a module still running firmware with a configured ID must be updated first. Commission it from its page in the admin UI (**Modules**), or log in (see [First-run admin credentials](#first-run-admin-credentials) above) and:
+In production, every module is commissioned by an admin. Flash the module and let it send one heartbeat: it then appears in the module list as `discovered`, under the ID derived from its firmware variant and its chip's factory MAC (`ac-6d0f1c73aba8` in the examples below; the boot log prints it as `Module ID: ac-…`, and `task firmware:module-id` reads it from a connected board). The prefix is the module's type: `ac-` an access control unit, `pm-` a PEU. Only IDs of that form can be commissioned (`invalid_module_id` otherwise), so a module still running firmware with a configured ID must be updated first. Commission it from its page in the admin UI (**Modules**), or log in (see [First-run admin credentials](#first-run-admin-credentials) above) and:
 
 ```bash
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/modules/pm-dcb4d9142518/commission \
+  -X POST https://localhost:8443/admin/v1/modules/ac-6d0f1c73aba8/commission \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
   -d '{
@@ -662,7 +662,7 @@ curl -s -b /tmp/portunus-cookies.txt \
 
 | Field | Description |
 |---|---|
-| `module_type` | `access_control_unit` (default, a door reader) or `provisioning_enrollment_unit` (a PEU) |
+| `module_type` | Optional: the ID's prefix already sets it (`ac-` is `access_control_unit`, `pm-` is `provisioning_enrollment_unit`). When sent it must match, or the request fails with `module_type_mismatch` |
 | `door_id` | The door an access control unit opens; must exist and be in service. Not allowed for a PEU |
 | `location` | Where a PEU is (required for one) |
 | `display_name` | Human-readable label shown in the admin UI; editable later with `POST /admin/v1/modules/{module_id}/details` |
@@ -673,7 +673,7 @@ Expected response (200):
 {
   "ok": true,
   "module": {
-    "module_id": "pm-dcb4d9142518",
+    "module_id": "ac-6d0f1c73aba8",
     "door_id": "door_main",
     "display_name": "Main entrance",
     "enabled": true,

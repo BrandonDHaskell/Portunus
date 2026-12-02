@@ -67,7 +67,7 @@ ACCESS_POINT runtime flow:
 - SQLite persistence with embedded migrations applied at startup (the server refuses a schema it does not know), serialized writes, and heartbeat pruning; records are kept, not deleted
 - Credential registration with keyed HMAC-SHA256 hashing (raw UIDs never stored)
 - Module commissioning, revocation, and door management via admin API
-- Kconfig for build-time settings (module variant, pins, timing, security); per-device settings (WiFi, server address, HMAC secret) in NVS; the module ID comes from the chip's factory MAC
+- Kconfig for build-time settings (module variant, pins, timing, security); per-device settings (WiFi, server address, HMAC secret) in NVS; the module ID comes from the firmware variant and the chip's factory MAC (`ac-` or `pm-`)
 - Private CA certificate generation and firmware embedding for LAN TLS pinning
 - Cross-platform Taskfile with build, test, lint, format, proto gen, cert management, and deploy
 

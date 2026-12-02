@@ -1,6 +1,6 @@
 # Portunus: Module ID Plan
 
-> **Status: planned, not started.** Until it ships, every module's ID is `pm-` plus the twelve hex digits of its chip's factory MAC, whatever the module does (see [API: Modules](api.md#modules)).
+> **Status: implemented.** The derivation, the server's type check and the builder spec are described in [API: Modules](api.md#modules) and [Firmware setup: Building your own module](setup_firmware.md#building-your-own-module). This plan is kept for its reasoning.
 
 ## 1. Why
 

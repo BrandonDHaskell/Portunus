@@ -254,7 +254,7 @@ Change the authenticated user's password. Requires a valid session; no additiona
 
 ### Modules
 
-A module appears the first time it reports in (heartbeat or request), under the ID its hardware gives it, with `status: "discovered"`. Firmware derives that ID from the chip's factory MAC: `pm-` plus twelve lowercase hex digits, for example `pm-dcb4d9142518`. Only IDs of that form can be commissioned, so every commissioned module is one specific chip. It is then commissioned once, with a type and (for an access control unit) a door. **The type and door are fixed from then on**: access is granted to doors, so moving a module between doors would silently move who can open them. To replace hardware, revoke the old module and commission the new one; the door's grants are untouched. Modules are never deleted, and **a revoke is permanent**: a revoked module ID is never trusted or commissioned again.
+A module appears the first time it reports in (heartbeat or request), under the ID its hardware gives it, with `status: "discovered"`. Firmware derives that ID from its variant and the chip's factory MAC: `ac-` (an access control unit) or `pm-` (a PEU), then the first twelve lowercase hex digits of SHA-256 over `{prefix}|{mac_hex}`, for example `ac-6d0f1c73aba8` (vectors in `proto/testdata/module_id_vectors.txt`). Only IDs of that form can be commissioned, so every commissioned module is one specific chip running one variant, and its type is read from its prefix. It is then commissioned once, with (for an access control unit) a door. **The type and door are fixed from then on**: access is granted to doors, so moving a module between doors would silently move who can open them. To replace hardware, revoke the old module and commission the new one; the door's grants are untouched. Modules are never deleted, and **a revoke is permanent**: a revoked module ID is never trusted or commissioned again.
 
 #### GET /admin/v1/modules
 
@@ -267,7 +267,7 @@ List all modules, revoked ones included.
   "ok": true,
   "modules": [
     {
-      "module_id": "pm-dcb4d9142518",
+      "module_id": "ac-6d0f1c73aba8",
       "door_id": "door_main",
       "display_name": "Main entrance",
       "module_type": "access_control_unit",
@@ -309,11 +309,11 @@ Commission a discovered module. Requires `module.register`.
 }
 ```
 
-`module_type` is `access_control_unit` (the default, a door reader) or `provisioning_enrollment_unit` (a PEU; `ProvisionCredential` accepts only those). An access control unit needs `door_id`, a door in service. A PEU has no door and needs `location` instead (for example `"Front desk, building A"`). Unknown fields are rejected.
+The type comes from the ID's prefix: `ac-` is `access_control_unit` (a door reader) and `pm-` is `provisioning_enrollment_unit` (a PEU; `ProvisionCredential` accepts only those). `module_type` is optional; when sent it must match the prefix. An access control unit needs `door_id`, a door in service. A PEU has no door and needs `location` instead (for example `"Front desk, building A"`). Unknown fields are rejected.
 
 **Response (200):** `{"ok": true, "module": {...}}`.
 
-**Response (400):** `bad_json`, `invalid_module_id` (not a chip-derived `pm-…` ID, so older firmware with a configured ID), `invalid_module_type`, `module_door_required`, `module_door_not_allowed`, `module_location_required` or `door_not_found`. **Response (404):** module not found (it has never reported in). **Response (409):** `module_already_commissioned`, `module_revoked` or `door_retired`.
+**Response (400):** `bad_json`, `invalid_module_id` (not a chip-derived `ac-…` or `pm-…` ID, so older firmware with a configured ID), `invalid_module_type`, `module_type_mismatch` (the `module_type` sent disagrees with the ID's prefix), `module_door_required`, `module_door_not_allowed`, `module_location_required` or `door_not_found`. **Response (404):** module not found (it has never reported in). **Response (409):** `module_already_commissioned`, `module_revoked` or `door_retired`.
 
 #### POST /admin/v1/modules/{module_id}/details
 
@@ -334,28 +334,28 @@ Permanently revoke a module (sets `enabled=0`, records `revoked_at`). The module
 **Response (200):**
 
 ```json
-{ "ok": true, "module_id": "pm-dcb4d9142518", "status": "revoked" }
+{ "ok": true, "module_id": "ac-6d0f1c73aba8", "status": "revoked" }
 ```
 
 **Response (404):** module not found. **Response (409):** `module_revoked` (already revoked).
 
 #### POST /admin/v1/modules/{module_id}/replace
 
-Replace a commissioned module's hardware. The new module, a discovered one with a chip-derived ID that has never been commissioned, is commissioned with this module's door (or location, for a PEU), type and display name, and this module is revoked permanently, in one transaction: if either step fails, neither happens. Grants belong to doors, so nobody's access changes. Nothing is rebound: the old module keeps its door, revoked, as history. Requires both `module.register` and `module.revoke`.
+Replace a commissioned module's hardware. The new module, a discovered one with a chip-derived ID of the same type (prefix) that has never been commissioned, is commissioned with this module's door (or location, for a PEU), type and display name, and this module is revoked permanently, in one transaction: if either step fails, neither happens. Grants belong to doors, so nobody's access changes. Nothing is rebound: the old module keeps its door, revoked, as history. Requires both `module.register` and `module.revoke`.
 
 **Request:**
 
 ```json
-{ "new_module_id": "pm-a1b2c3d4e5f6" }
+{ "new_module_id": "ac-a1b2c3d4e5f6" }
 ```
 
 **Response (200):**
 
 ```json
-{ "ok": true, "replaced_module_id": "pm-dcb4d9142518", "module": { "module_id": "pm-a1b2c3d4e5f6", "door_id": "front", "status": "active", "...": "..." } }
+{ "ok": true, "replaced_module_id": "ac-6d0f1c73aba8", "module": { "module_id": "ac-a1b2c3d4e5f6", "door_id": "front", "status": "active", "...": "..." } }
 ```
 
-**Response (400):** `invalid_module_id` (the new ID is not chip-derived), `same_module`. **Response (404):** either module not found. **Response (409):** `module_not_commissioned` or `module_revoked` (the old module is not in service), `replacement_not_discovered` (the new module was commissioned or revoked before).
+**Response (400):** `invalid_module_id` (the new ID is not chip-derived), `module_type_mismatch` (the new module's prefix names another type), `same_module`. **Response (404):** either module not found. **Response (409):** `module_not_commissioned` or `module_revoked` (the old module is not in service), `replacement_not_discovered` (the new module was commissioned or revoked before).
 
 Audited as `module.replace` (naming both IDs), plus `module.commission` for the new module and `module.revoke` for the old one.
 
@@ -678,7 +678,7 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
       "received_at": "2026-12-01T08:31:07.120Z",
       "door_id": "front",
       "door_name": "Front Door",
-      "module_id": "pm-a1b2c3d4e5f6",
+      "module_id": "ac-a1b2c3d4e5f6",
       "member_uuid": "550e8400-e29b-41d4-a716-446655440000",
       "member_label": "Ada Lovelace",
       "granted": false,
@@ -805,7 +805,7 @@ the `ALLOW_*` switches accept only `true`, `false`, `1` or `0` (case-insensitive
 PORTUNUS_ENV=local PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true go run ./cmd/portunus-server
 ```
 
-The server seeds a default `door_main` door with a `door-001` module on it (a stand-in for curl testing; real firmware reports a `pm-…` chip ID), and creates an `admin` account with a random password written to `initial-admin-password.txt` next to the database (`./data/` by default). The password must be changed before any other admin call works.
+The server seeds a default `door_main` door with a `door-001` module on it (a stand-in for curl testing; real firmware reports an `ac-…` or `pm-…` chip ID), and creates an `admin` account with a random password written to `initial-admin-password.txt` next to the database (`./data/` by default). The password must be changed before any other admin call works.
 
 ```bash
 # Log in, change the bootstrap password, log in again
