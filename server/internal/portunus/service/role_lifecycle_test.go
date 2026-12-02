@@ -20,7 +20,7 @@ func newRoleFixture(t *testing.T) (*service.RoleService, *sqlitestore.RoleStore,
 	return service.NewRoleService(rs, nil), rs, sqlitestore.NewAdminUserStore(conn, w)
 }
 
-func TestRoles_CreateGetUpdateDelete(t *testing.T) {
+func TestRoles_CreateGetUpdateArchiveRestore(t *testing.T) {
 	svc, _, _ := newRoleFixture(t)
 	ctx := context.Background()
 
@@ -31,8 +31,8 @@ func TestRoles_CreateGetUpdateDelete(t *testing.T) {
 	if info.RoleID != "front_desk_weekends" || info.Name != "Front Desk - Weekends" || info.Description != "weekend staff" || info.IsSystem {
 		t.Fatalf("created = %+v", info)
 	}
-	if _, err := svc.CreateRole(ctx, "adm", "front desk weekends", ""); err == nil {
-		t.Error("duplicate role id accepted")
+	if _, err := svc.CreateRole(ctx, "adm", "front desk weekends", ""); !errors.Is(err, store.ErrRoleExists) {
+		t.Errorf("duplicate role id: %v", err)
 	}
 
 	perms := []string{permissions.MemberList, permissions.MemberView}
@@ -57,11 +57,25 @@ func TestRoles_CreateGetUpdateDelete(t *testing.T) {
 		t.Errorf("after update = %+v (role id must not change)", got)
 	}
 
-	if err := svc.DeleteRole(ctx, "adm", info.RoleID); err != nil {
-		t.Fatalf("DeleteRole: %v", err)
+	if err := svc.ArchiveRole(ctx, "adm", info.RoleID); err != nil {
+		t.Fatalf("ArchiveRole: %v", err)
 	}
-	if _, err := svc.GetRole(ctx, info.RoleID); !errors.Is(err, service.ErrRoleNotFound) {
-		t.Errorf("deleted role still readable: %v", err)
+	got, err = svc.GetRole(ctx, info.RoleID)
+	if err != nil || !got.Archived || got.ArchivedByUUID != "adm" || got.ArchivedAt == "" || len(got.Permissions) != 2 {
+		t.Fatalf("archived role = %+v, %v (it must stay, with its permissions)", got, err)
+	}
+	assignable, _ := svc.AssignableRoles(ctx)
+	for _, r := range assignable {
+		if r.RoleID == info.RoleID {
+			t.Error("an archived role is offered for assignment")
+		}
+	}
+	if err := svc.RestoreRole(ctx, "adm2", info.RoleID); err != nil {
+		t.Fatalf("RestoreRole: %v", err)
+	}
+	got, _ = svc.GetRole(ctx, info.RoleID)
+	if got.Archived || got.RestoredByUUID != "adm2" || got.RestoredAt == "" {
+		t.Errorf("restored role = %+v", got)
 	}
 }
 
@@ -91,8 +105,8 @@ func TestRoles_SystemRolesProtected(t *testing.T) {
 		t.Fatal("no system roles seeded")
 	}
 	for _, id := range system {
-		if err := svc.DeleteRole(ctx, "adm", id); !errors.Is(err, store.ErrRoleIsSystem) {
-			t.Errorf("DeleteRole(%s): got %v, want ErrRoleIsSystem", id, err)
+		if err := svc.ArchiveRole(ctx, "adm", id); !errors.Is(err, store.ErrRoleIsSystem) {
+			t.Errorf("ArchiveRole(%s): got %v, want ErrRoleIsSystem", id, err)
 		}
 		if err := svc.UpdateRole(ctx, "adm", id, "renamed", ""); !errors.Is(err, store.ErrRoleIsSystem) {
 			t.Errorf("UpdateRole(%s): got %v, want ErrRoleIsSystem", id, err)
@@ -100,8 +114,9 @@ func TestRoles_SystemRolesProtected(t *testing.T) {
 	}
 }
 
-// A role still assigned to an account cannot be deleted out from under it.
-func TestRoles_DeleteInUseRefused(t *testing.T) {
+// A role still assigned to an account cannot be archived out from under it,
+// and an archived role cannot be given to an account.
+func TestRoles_ArchiveInUseRefused(t *testing.T) {
 	svc, _, users := newRoleFixture(t)
 	ctx := context.Background()
 	info, err := svc.CreateRole(ctx, "adm", "contractors", "")
@@ -111,8 +126,10 @@ func TestRoles_DeleteInUseRefused(t *testing.T) {
 	if err := users.CreateAdminUser(ctx, "uuid-c", "carl", "x", info.RoleID); err != nil {
 		t.Fatal(err)
 	}
-	if err := svc.DeleteRole(ctx, "adm", info.RoleID); err == nil {
-		t.Fatal("deleted a role that is still assigned")
+	err = svc.ArchiveRole(ctx, "adm", info.RoleID)
+	var inUse *service.RoleInUseError
+	if !errors.As(err, &inUse) || inUse.Holders != 1 || !errors.Is(err, store.ErrRoleInUse) {
+		t.Fatalf("archiving a held role: %v", err)
 	}
 	rec, err := users.GetAdminUserByUUID(ctx, "uuid-c")
 	if err != nil || rec.RoleID != info.RoleID {
@@ -129,8 +146,11 @@ func TestRoles_NotFound(t *testing.T) {
 	if err := svc.UpdateRole(ctx, "adm", "nope", "x", ""); !errors.Is(err, service.ErrRoleNotFound) {
 		t.Errorf("UpdateRole: %v", err)
 	}
-	if err := svc.DeleteRole(ctx, "adm", "nope"); !errors.Is(err, service.ErrRoleNotFound) {
-		t.Errorf("DeleteRole: %v", err)
+	if err := svc.ArchiveRole(ctx, "adm", "nope"); !errors.Is(err, service.ErrRoleNotFound) {
+		t.Errorf("ArchiveRole: %v", err)
+	}
+	if err := svc.RestoreRole(ctx, "adm", "nope"); !errors.Is(err, service.ErrRoleNotFound) {
+		t.Errorf("RestoreRole: %v", err)
 	}
 	if err := svc.UpdateRole(ctx, "adm", "nope", "  ", ""); err == nil {
 		t.Error("UpdateRole with blank name accepted")

@@ -124,7 +124,7 @@ func (s *Server) handleUIDashboard(w http.ResponseWriter, r *http.Request) {
 	}
 	if s.roleService != nil && sess.HasPermission(permissions.RoleList) {
 		dash.ShowRoles = true
-		if roles, err := s.roleService.ListRoles(ctx); err != nil {
+		if roles, err := s.roleService.AssignableRoles(ctx); err != nil {
 			unavailable("Roles", err)
 		} else {
 			dash.RoleCount = len(roles)

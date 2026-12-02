@@ -19,6 +19,8 @@ const adminRoleID = "admin"
 var (
 	ErrRoleNotFound       = errors.New("role not found")
 	ErrAdminRoleImmutable = errors.New("the admin role's permissions cannot be modified")
+	ErrRoleNameRequired   = errors.New("name is required")
+	ErrRoleNameInvalid    = errors.New("the name needs at least one letter or digit")
 )
 
 // RoleInfo is the view type for role management pages.
@@ -29,6 +31,15 @@ type RoleInfo struct {
 	IsSystem    bool
 	CreatedAt   string
 	Permissions []string
+
+	// Archived is true while the role is archived. The archive and restore
+	// fields describe the most recent of each, whether or not it is archived
+	// now; times are RFC 3339 and empty when it never happened.
+	Archived       bool
+	ArchivedAt     string
+	ArchivedByUUID string
+	RestoredAt     string
+	RestoredByUUID string
 }
 
 // RoleService manages roles and their permission sets.
@@ -46,6 +57,12 @@ var roleAuditReasons = []auditReason{
 	{store.ErrRoleIsSystem, "system_role"},
 	{ErrAdminRoleImmutable, "admin_role_immutable"},
 	{ErrPermissionSubsetViolation, "permission_not_held"},
+	{store.ErrRoleExists, "role_exists"},
+	{store.ErrRoleInUse, "role_in_use"},
+	{store.ErrRoleArchived, "role_archived"},
+	{store.ErrRoleNotArchived, "role_not_archived"},
+	{ErrRoleNameRequired, "name_required"},
+	{ErrRoleNameInvalid, "invalid_name"},
 }
 
 // recordAudit records a role action and its outcome.
@@ -84,14 +101,17 @@ func (s *RoleService) CreateRole(ctx context.Context, actorUUID, name, descripti
 func (s *RoleService) createRole(ctx context.Context, name, description string) (*RoleInfo, error) {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return nil, fmt.Errorf("name is required")
+		return nil, ErrRoleNameRequired
 	}
 	roleID := nameToRoleID(name)
 	if roleID == "" {
-		return nil, fmt.Errorf("name produces an empty role_id; use alphanumeric characters")
+		return nil, ErrRoleNameInvalid
 	}
 
 	if err := s.roles.CreateRole(ctx, roleID, name, strings.TrimSpace(description)); err != nil {
+		if errors.Is(err, store.ErrRoleExists) {
+			return nil, store.ErrRoleExists
+		}
 		return nil, fmt.Errorf("create role: %w", err)
 	}
 
@@ -115,6 +135,22 @@ func (s *RoleService) ListRoles(ctx context.Context) ([]RoleInfo, error) {
 		infos[i] = roleRecordToInfo(&recs[i])
 	}
 	return infos, nil
+}
+
+// AssignableRoles returns the roles an account may be given: every role
+// that is not archived.
+func (s *RoleService) AssignableRoles(ctx context.Context) ([]RoleInfo, error) {
+	all, err := s.ListRoles(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := all[:0]
+	for _, r := range all {
+		if !r.Archived {
+			out = append(out, r)
+		}
+	}
+	return out, nil
 }
 
 // GetRole returns a role with its current permissions.
@@ -152,42 +188,61 @@ func (s *RoleService) UpdateRole(ctx context.Context, actorUUID, roleID, name, d
 func (s *RoleService) updateRole(ctx context.Context, roleID, name, description string) error {
 	name = strings.TrimSpace(name)
 	if name == "" {
-		return fmt.Errorf("name is required")
+		return ErrRoleNameRequired
 	}
 	if err := s.roles.UpdateRole(ctx, roleID, name, strings.TrimSpace(description)); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrRoleNotFound
-		}
-		if errors.Is(err, store.ErrRoleIsSystem) {
-			return err
 		}
 		return fmt.Errorf("update role: %w", err)
 	}
 	return nil
 }
 
-// DeleteRole removes a non-system role.
-// DeleteRole deletes a role no account holds. The audit entry keeps the
-// role's name, since the role itself is gone afterwards.
-func (s *RoleService) DeleteRole(ctx context.Context, actorUUID, roleID string) error {
-	var details map[string]any
+// ArchiveRole archives a role no console account holds. Roles are never
+// deleted: an archived role keeps its permissions and name, cannot be
+// assigned or changed, and can be restored. A refusal because accounts hold
+// the role records how many do.
+func (s *RoleService) ArchiveRole(ctx context.Context, actorUUID, roleID string) error {
+	details := map[string]any{}
 	if prev, err := s.roles.GetRole(ctx, roleID); err == nil {
-		details = map[string]any{"name": prev.Name}
+		details["name"] = prev.Name
 	}
-	err := s.deleteRole(ctx, roleID)
-	s.recordAudit(ctx, actorUUID, ActionRoleDelete, roleID, err, details)
+	holders, err := s.roles.ArchiveRole(ctx, roleID, actorUUID)
+	if errors.Is(err, store.ErrNotFound) {
+		err = ErrRoleNotFound
+	}
+	if errors.Is(err, store.ErrRoleInUse) {
+		details["holders"] = holders
+		err = &RoleInUseError{Holders: holders}
+	}
+	s.recordAudit(ctx, actorUUID, ActionRoleArchive, roleID, err, details)
 	return err
 }
 
-func (s *RoleService) deleteRole(ctx context.Context, roleID string) error {
-	if err := s.roles.DeleteRole(ctx, roleID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrRoleNotFound
-		}
-		return err
+// RestoreRole un-archives a role, so it can be assigned and changed again.
+func (s *RoleService) RestoreRole(ctx context.Context, actorUUID, roleID string) error {
+	details := map[string]any{}
+	if prev, err := s.roles.GetRole(ctx, roleID); err == nil {
+		details["name"] = prev.Name
 	}
-	return nil
+	err := s.roles.RestoreRole(ctx, roleID, actorUUID)
+	if errors.Is(err, store.ErrNotFound) {
+		err = ErrRoleNotFound
+	}
+	s.recordAudit(ctx, actorUUID, ActionRoleRestore, roleID, err, details)
+	return err
 }
+
+// RoleInUseError refuses archiving a role that console accounts hold. It
+// matches store.ErrRoleInUse with errors.Is.
+type RoleInUseError struct{ Holders int }
+
+func (e *RoleInUseError) Error() string {
+	return fmt.Sprintf("%d console account(s) hold this role", e.Holders)
+}
+
+func (e *RoleInUseError) Unwrap() error { return store.ErrRoleInUse }
 
 // SetPermissions replaces the full permission set for a role.
 // callerPerms is the resolved permission set of the caller; every permission
@@ -247,6 +302,9 @@ func (s *RoleService) setPermissions(ctx context.Context, callerPerms map[string
 		}
 	}
 	if err := s.roles.SetRolePermissions(ctx, roleID, unique); err != nil {
+		if errors.Is(err, store.ErrRoleArchived) {
+			return store.ErrRoleArchived
+		}
 		return fmt.Errorf("set permissions: %w", err)
 	}
 	return nil
@@ -259,12 +317,24 @@ func (s *RoleService) GetPermissions(ctx context.Context, roleID string) ([]stri
 
 func roleRecordToInfo(r *store.RoleRecord) RoleInfo {
 	return RoleInfo{
-		RoleID:      r.RoleID,
-		Name:        r.Name,
-		Description: r.Description,
-		IsSystem:    r.IsSystem,
-		CreatedAt:   r.CreatedAt.Format(time.RFC3339),
+		RoleID:         r.RoleID,
+		Name:           r.Name,
+		Description:    r.Description,
+		IsSystem:       r.IsSystem,
+		CreatedAt:      r.CreatedAt.Format(time.RFC3339),
+		Archived:       r.Archived(),
+		ArchivedAt:     rfc3339(r.ArchivedAt),
+		ArchivedByUUID: r.ArchivedByUUID,
+		RestoredAt:     rfc3339(r.RestoredAt),
+		RestoredByUUID: r.RestoredByUUID,
 	}
+}
+
+func rfc3339(t *time.Time) string {
+	if t == nil {
+		return ""
+	}
+	return t.Format(time.RFC3339)
 }
 
 // nameToRoleID converts a human-readable role name to a snake_case identifier.

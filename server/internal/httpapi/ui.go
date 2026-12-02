@@ -30,13 +30,16 @@ type UIPageData struct {
 	FlashType  string // "success", "error", "warn"
 
 	// Page-specific fields — only the relevant ones are set per page.
-	Dashboard  *UIDashboard
-	Users      []service.AdminUserInfo
-	Roles      []service.RoleInfo
-	User       *service.AdminUserInfo
-	Role       *service.RoleInfo
-	PermGroups []PermGroup
-	Form       map[string]string
+	Dashboard *UIDashboard
+	Users     []service.AdminUserInfo
+	Roles     []service.RoleInfo
+	User      *service.AdminUserInfo
+	Role      *service.RoleInfo
+	// RoleArchivedBy and RoleRestoredBy name the accounts behind the role's
+	// latest archive and restore (the UUID when the account is unknown).
+	RoleArchivedBy, RoleRestoredBy string
+	PermGroups                     []PermGroup
+	Form                           map[string]string
 	// TempPassword is a just-reset temporary password, shown once.
 	TempPassword string
 	MustChange   bool

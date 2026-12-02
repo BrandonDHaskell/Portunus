@@ -33,7 +33,9 @@ const (
 	// Roles
 	ActionRoleCreate         = "role.create"
 	ActionRoleUpdate         = "role.update"
-	ActionRoleDelete         = "role.delete"
+	ActionRoleDelete         = "role.delete" // older entries only: roles are archived now
+	ActionRoleArchive        = "role.archive"
+	ActionRoleRestore        = "role.restore"
 	ActionRolePermissionsSet = "role.permissions_set"
 
 	// Console accounts
@@ -58,7 +60,7 @@ func AuditActions() []string {
 		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke, ActionModuleReplace,
 		ActionDoorRegister, ActionDoorRetire,
 		ActionDoorAuthGranted, ActionDoorAuthRevoked,
-		ActionRoleCreate, ActionRoleUpdate, ActionRoleDelete, ActionRolePermissionsSet,
+		ActionRoleCreate, ActionRoleUpdate, ActionRoleDelete, ActionRoleArchive, ActionRoleRestore, ActionRolePermissionsSet,
 		ActionAdminUserCreated, ActionAdminUserRoleAssigned, ActionAdminUserEnabled,
 		ActionAdminUserDisabled, ActionAdminUserExpirySet, ActionAdminUserMemberLinked,
 		ActionAdminUserPasswordChange, ActionAdminUserPasswordReset, ActionAdminUserLogout,

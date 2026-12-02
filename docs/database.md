@@ -181,14 +181,20 @@ So the schema is slightly ahead of the data actually being written.
 
 Defines named RBAC roles for admin console users. Physical access policy is expressed exclusively through `door_authorizations`, not through roles. Added in migration `0005`; shrunk to console-only in migration `0024`.
 
+Roles are never deleted (migration `0037`). A role that is no longer wanted is archived: it keeps its name and permissions, no console account may be given it, and it cannot be changed until it is restored. Triggers enforce this in the database: `trg_roles_no_delete` aborts any `DELETE`; `trg_roles_archive_guard` refuses archiving a system role or one an account holds; `trg_admin_users_role_not_archived_insert` and `_update` refuse giving an account an archived role. Names stay reserved while archived, and the service compares them case-insensitively.
+
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `role_id` | TEXT | PRIMARY KEY | Stable identifier such as `admin`, `operator`, `viewer` |
 | `name` | TEXT | NOT NULL UNIQUE | Human-readable display name |
 | `description` | TEXT | nullable | Optional description |
-| `is_system` | INTEGER | NOT NULL default `0`, CHECK 0/1 | System roles cannot be deleted |
+| `is_system` | INTEGER | NOT NULL default `0`, CHECK 0/1 | System roles cannot be changed or archived |
 | `created_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `updated_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
+| `archived_at_ms` | INTEGER | nullable | Set while the role is archived; cleared by a restore (migration `0037`) |
+| `archived_by_uuid` | TEXT | nullable | Console account that last archived the role |
+| `restored_at_ms` | INTEGER | nullable | When the role was last restored |
+| `restored_by_uuid` | TEXT | nullable | Console account that last restored the role |
 
 Three system roles are seeded by migrations `0008` and `0024`: `admin`, `operator`, `viewer`. The `member` and `guest` roles seeded by `0008` were removed by `0024` when members became roleless.
 
@@ -204,7 +210,7 @@ Maps roles to named permission constants. Added in migration `0005`.
 | `permission` | TEXT | NOT NULL | Named permission constant |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 
-Primary key is `(role_id, permission)`. The `admin` role holds 30 permissions, `operator` 13 and `viewer` 8 (seeded by migration `0010`; updated by migrations `0016`, `0019`, `0022`, `0023`, `0026`, `0027`, `0028` and `0032`). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
+Primary key is `(role_id, permission)`. The `admin` role holds 30 permissions, `operator` 13 and `viewer` 8 (seeded by migration `0010`; updated by migrations `0016`, `0019`, `0022`, `0023`, `0026`, `0027`, `0028`, `0032` and `0037`). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
 
 ---
 
@@ -404,7 +410,7 @@ This table is created by `db.Migrate()` before versioned migrations are applied.
 Current foreign key behavior in the schema:
 
 - `modules` and `doors` rows are never deleted (`BEFORE DELETE` triggers abort it, migration `0030`), so their `ON DELETE` actions never fire: `module_heartbeats`, `access_events` and `door_authorizations` history is kept
-- Deleting a `role` cascades to `role_permissions`
+- `roles` rows are never deleted (`trg_roles_no_delete`, migration `0037`), so the cascade to `role_permissions` never fires
 - Deleting a `member_access` row cascades to `door_authorizations`
 - Deleting a `member_access` row sets referencing `admin_users.member_uuid` to `NULL` (closes the admin's grant scope without blocking member lifecycle operations)
 - Deleting an `admin_users` row cascades to `sessions`
@@ -560,6 +566,7 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 | `0034` | `0034_access_events_member.sql` | Adds `access_events.member_uuid` and indexes on `door_id`, `member_uuid` and `module_id`. Backfills `member_uuid` best effort through members' current credentials, only for events newer than the member's creation: events from a reissued card's old card stay NULL, and a card reassigned to a member who already existed can be misattributed, since there is no credential history. Rows recorded after `0034` are exact |
 | `0035` | `0035_audit_log_filter_indexes.sql` | Replaces the single-column `audit_log` indexes from `0021` with `(column, occurred_at_ms, id)` indexes, so the audit log viewer's filtered pages are read in order without sorting |
 | `0036` | `0036_audit_log_cli_actor.sql` | Rebuilds `audit_log` to allow `actor_type = 'cli'` for host commands. Nothing references `audit_log`, so the rebuild cannot cascade; every row is copied and the `0035` indexes are recreated |
+| `0037` | `0037_role_archive.sql` | Roles are archived, never deleted: adds `roles.archived_at_ms`, `archived_by_uuid`, `restored_at_ms` and `restored_by_uuid`, the role triggers, and renames `role.delete` to `role.archive` in `role_permissions` in place (no row removed, counts unchanged) |
 
 ### Current compatibility note
 

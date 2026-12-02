@@ -244,6 +244,7 @@ func TestAudit_Roles(t *testing.T) {
 	conn, w := openSvcTestDB(t)
 	audit := sqlitestore.NewAuditStore(conn, w)
 	svc := service.NewRoleService(sqlitestore.NewRoleStore(conn, w), audit)
+	users := sqlitestore.NewAdminUserStore(conn, w)
 	ctx := service.WithRequestIP(context.Background(), "10.1.2.3:5555")
 
 	info, err := svc.CreateRole(ctx, "adm", "Front Desk", "weekday staff")
@@ -257,8 +258,19 @@ func TestAudit_Roles(t *testing.T) {
 	_ = svc.SetPermissions(ctx, "adm", allPerms(), "admin", nil)                                   // admin role: refused
 	_ = svc.UpdateRole(ctx, "adm", r, "Reception", "renamed")
 	_ = svc.UpdateRole(ctx, "adm", "viewer", "Watchers", "")
-	_ = svc.DeleteRole(ctx, "adm", r)
-	_ = svc.DeleteRole(ctx, "adm", "no-such-role")
+	_ = svc.ArchiveRole(ctx, "adm", r)
+	_ = svc.ArchiveRole(ctx, "adm", "no-such-role")
+	_, _ = svc.CreateRole(ctx, "adm", "reception", "")                                // name taken by the archived role
+	_, _ = svc.CreateRole(ctx, "adm", "  ", "")                                       // blank
+	_, _ = svc.CreateRole(ctx, "adm", "!!!", "")                                      // no letters or digits
+	_ = svc.UpdateRole(ctx, "adm", r, "Front", "")                                    // archived: read-only
+	_ = svc.SetPermissions(ctx, "adm", allPerms(), r, []string{permissions.DoorList}) // archived: read-only
+	_ = svc.RestoreRole(ctx, "adm", r)
+	_ = svc.RestoreRole(ctx, "adm", r) // not archived
+	if err := users.CreateAdminUser(ctx, "uuid-h", "holder", "x", r); err != nil {
+		t.Fatal(err)
+	}
+	_ = svc.ArchiveRole(ctx, "adm", r) // held
 
 	got := auditTrail(t, audit)
 	if d := wantAudit(t, got, 0, "role.create", r, "adm", "success"); d["name"] != "Front Desk" || d["description"] != "weekday staff" {
@@ -283,11 +295,31 @@ func TestAudit_Roles(t *testing.T) {
 	if d := wantAudit(t, got, 6, "role.update", "viewer", "adm", "failure"); d["reason"] != "system_role" {
 		t.Errorf("system role update reason = %v", d["reason"])
 	}
-	if d := wantAudit(t, got, 7, "role.delete", r, "adm", "success"); d["name"] != "Reception" {
-		t.Errorf("delete details = %v", d)
+	if d := wantAudit(t, got, 7, "role.archive", r, "adm", "success"); d["name"] != "Reception" {
+		t.Errorf("archive details = %v", d)
 	}
-	if d := wantAudit(t, got, 8, "role.delete", "no-such-role", "adm", "failure"); d["reason"] != "role_not_found" {
+	if d := wantAudit(t, got, 8, "role.archive", "no-such-role", "adm", "failure"); d["reason"] != "role_not_found" {
 		t.Errorf("unknown role reason = %v", d["reason"])
+	}
+	for i, tt := range []struct{ action, id, reason string }{
+		{"role.create", "reception", "role_exists"},
+		{"role.create", "", "name_required"},
+		{"role.create", "", "invalid_name"},
+		{"role.update", r, "role_archived"},
+		{"role.permissions_set", r, "role_archived"},
+	} {
+		if d := wantAudit(t, got, 9+i, tt.action, tt.id, "adm", "failure"); d["reason"] != tt.reason {
+			t.Errorf("entry %d %s: reason %v, want %s", 9+i, tt.action, d["reason"], tt.reason)
+		}
+	}
+	if d := wantAudit(t, got, 14, "role.restore", r, "adm", "success"); d["name"] != "Reception" {
+		t.Errorf("restore details = %v", d)
+	}
+	if d := wantAudit(t, got, 15, "role.restore", r, "adm", "failure"); d["reason"] != "role_not_archived" {
+		t.Errorf("restore active role reason = %v", d["reason"])
+	}
+	if d := wantAudit(t, got, 16, "role.archive", r, "adm", "failure"); d["reason"] != "role_in_use" || fmt.Sprint(d["holders"]) != "1" {
+		t.Errorf("held role details = %v", d)
 	}
 	for _, e := range got {
 		if e.IPAddress != "10.1.2.3:5555" || e.ActorType != store.ActorTypeAdmin {

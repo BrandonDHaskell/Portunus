@@ -2,6 +2,7 @@ package httpapi
 
 import (
 	"errors"
+	"fmt"
 	"net/http"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
@@ -50,7 +51,7 @@ func (s *Server) handleUIRolesCreate(w http.ResponseWriter, r *http.Request) {
 			"Name":        name,
 			"Description": description,
 		}
-		d.Flash = err.Error()
+		d.Flash = roleErrorText(err, "Failed to create role.")
 		d.FlashType = "error"
 		render.render(w, "roles_create", d)
 		return
@@ -77,6 +78,8 @@ func (s *Server) handleUIRolesEdit(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	d.Role = role
+	d.RoleArchivedBy = s.accountName(r, role.ArchivedByUUID)
+	d.RoleRestoredBy = s.accountName(r, role.RestoredByUUID)
 	d.PermGroups = permGroups()
 	d.History = s.history(r.Context(), r, "role", roleID)
 
@@ -99,12 +102,8 @@ func (s *Server) handleUIRolesUpdate(w http.ResponseWriter, r *http.Request) {
 			http.NotFound(w, r)
 			return
 		}
-		if errors.Is(err, store.ErrRoleIsSystem) {
-			flashRedirect(w, r, "/admin/ui/roles/"+roleID, "System roles cannot be modified.", "error")
-			return
-		}
 		s.logger.Printf("ui update role: %v", err)
-		flashRedirect(w, r, "/admin/ui/roles/"+roleID, err.Error(), "error")
+		flashRedirect(w, r, "/admin/ui/roles/"+roleID, roleErrorText(err, "Failed to update role."), "error")
 		return
 	}
 
@@ -154,7 +153,7 @@ func (s *Server) handleUIRolesSetPermissions(w http.ResponseWriter, r *http.Requ
 			return
 		}
 		s.logger.Printf("ui set permissions: %v", err)
-		flashRedirect(w, r, "/admin/ui/roles/"+roleID, "Failed to save permissions.", "error")
+		flashRedirect(w, r, "/admin/ui/roles/"+roleID, roleErrorText(err, "Failed to save permissions."), "error")
 		return
 	}
 
@@ -162,26 +161,64 @@ func (s *Server) handleUIRolesSetPermissions(w http.ResponseWriter, r *http.Requ
 	flashRedirect(w, r, "/admin/ui/roles/"+roleID, "Permissions saved.", "success")
 }
 
-// handleUIRolesDelete handles POST /admin/ui/roles/{role_id}/delete.
-func (s *Server) handleUIRolesDelete(w http.ResponseWriter, r *http.Request) {
+// handleUIRolesArchive handles POST /admin/ui/roles/{role_id}/archive.
+func (s *Server) handleUIRolesArchive(w http.ResponseWriter, r *http.Request) {
 	roleID := r.PathValue("role_id")
-
-	if err := s.roleService.DeleteRole(r.Context(), actorOf(r), roleID); err != nil {
+	if err := s.roleService.ArchiveRole(r.Context(), actorOf(r), roleID); err != nil {
 		if errors.Is(err, service.ErrRoleNotFound) {
 			http.NotFound(w, r)
 			return
 		}
-		if errors.Is(err, store.ErrRoleIsSystem) {
-			flashRedirect(w, r, "/admin/ui/roles", "System roles cannot be deleted.", "error")
-			return
-		}
-		s.logger.Printf("ui delete role: %v", err)
-		flashRedirect(w, r, "/admin/ui/roles", "Failed to delete role.", "error")
+		s.logger.Printf("ui archive role: %v", err)
+		flashRedirect(w, r, "/admin/ui/roles/"+roleID, roleErrorText(err, "Failed to archive role."), "error")
 		return
 	}
+	s.logger.Printf("admin ui: archived role %q", roleID)
+	flashRedirect(w, r, "/admin/ui/roles/"+roleID, "Role archived. Restore it to assign or change it again.", "success")
+}
 
-	s.logger.Printf("admin ui: deleted role %q", roleID)
-	flashRedirect(w, r, "/admin/ui/roles", "Role "+roleID+" deleted.", "success")
+// handleUIRolesRestore handles POST /admin/ui/roles/{role_id}/restore.
+func (s *Server) handleUIRolesRestore(w http.ResponseWriter, r *http.Request) {
+	roleID := r.PathValue("role_id")
+	if err := s.roleService.RestoreRole(r.Context(), actorOf(r), roleID); err != nil {
+		if errors.Is(err, service.ErrRoleNotFound) {
+			http.NotFound(w, r)
+			return
+		}
+		s.logger.Printf("ui restore role: %v", err)
+		flashRedirect(w, r, "/admin/ui/roles/"+roleID, roleErrorText(err, "Failed to restore role."), "error")
+		return
+	}
+	s.logger.Printf("admin ui: restored role %q", roleID)
+	flashRedirect(w, r, "/admin/ui/roles/"+roleID, "Role restored.", "success")
+}
+
+// roleErrorText is the message shown for a refused role change. Errors it
+// does not know get fallback, so no internal error text reaches the page.
+func roleErrorText(err error, fallback string) string {
+	var inUse *service.RoleInUseError
+	switch {
+	case errors.As(err, &inUse):
+		if inUse.Holders == 1 {
+			return "1 console account holds this role. Assign it another role first."
+		}
+		return fmt.Sprintf("%d console accounts hold this role. Assign them another role first.", inUse.Holders)
+	case errors.Is(err, store.ErrRoleExists):
+		return "A role with that name already exists (archived roles keep their names)."
+	case errors.Is(err, store.ErrRoleIsSystem):
+		return "System roles cannot be changed or archived."
+	case errors.Is(err, store.ErrRoleArchived):
+		return "This role is archived. Restore it first."
+	case errors.Is(err, store.ErrRoleNotArchived):
+		return "This role is not archived."
+	case errors.Is(err, service.ErrRoleNameRequired):
+		return "Name is required."
+	case errors.Is(err, service.ErrRoleNameInvalid):
+		return "The name needs at least one letter or digit."
+	case errors.Is(err, service.ErrPermissionSubsetViolation):
+		return "You can only grant permissions you hold."
+	}
+	return fallback
 }
 
 // uiRoleRoutes registers all /admin/ui/roles/* routes.
@@ -199,6 +236,20 @@ func (s *Server) uiRoleRoutes(mux *http.ServeMux) {
 		perm(permissions.RoleEdit, s.handleUIRolesUpdate))
 	mux.HandleFunc("POST /admin/ui/roles/{role_id}/permissions",
 		perm(permissions.RoleAssignPermission, s.handleUIRolesSetPermissions))
-	mux.HandleFunc("POST /admin/ui/roles/{role_id}/delete",
-		perm(permissions.RoleDelete, s.handleUIRolesDelete))
+	mux.HandleFunc("POST /admin/ui/roles/{role_id}/archive",
+		perm(permissions.RoleArchive, s.handleUIRolesArchive))
+	mux.HandleFunc("POST /admin/ui/roles/{role_id}/restore",
+		perm(permissions.RoleArchive, s.handleUIRolesRestore))
+}
+
+// accountName is a console account's username, or uuid itself when the
+// account cannot be read.
+func (s *Server) accountName(r *http.Request, uuid string) string {
+	if uuid == "" || s.adminUserService == nil {
+		return uuid
+	}
+	if u, err := s.adminUserService.GetUser(r.Context(), uuid); err == nil {
+		return u.Username
+	}
+	return uuid
 }

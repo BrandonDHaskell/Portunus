@@ -78,12 +78,14 @@ func (s *AdminUserService) CreateUser(ctx context.Context, callerUUID string, ca
 		return nil, fmt.Errorf("role_id is required")
 	}
 
-	// Verify the role exists.
-	if _, err := s.roles.GetRole(ctx, roleID); err != nil {
+	// Verify the role exists and may be assigned.
+	if role, err := s.roles.GetRole(ctx, roleID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, fmt.Errorf("role %q not found", roleID)
 		}
 		return nil, fmt.Errorf("create user: verify role: %w", err)
+	} else if role.Archived() {
+		return nil, fmt.Errorf("role %q: %w", roleID, store.ErrRoleArchived)
 	}
 	rolePerms, err := s.roles.GetRolePermissions(ctx, roleID)
 	if err != nil {
@@ -190,11 +192,13 @@ func (s *AdminUserService) AssignRole(ctx context.Context, callerUUID string, ca
 	if roleID == "" {
 		return fmt.Errorf("role_id is required")
 	}
-	if _, err := s.roles.GetRole(ctx, roleID); err != nil {
+	if role, err := s.roles.GetRole(ctx, roleID); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return fmt.Errorf("role %q not found", roleID)
 		}
 		return fmt.Errorf("assign role: verify role: %w", err)
+	} else if role.Archived() {
+		return fmt.Errorf("role %q: %w", roleID, store.ErrRoleArchived)
 	}
 
 	// Enforce that the caller can only assign roles whose permission set is a
