@@ -78,7 +78,7 @@
   <div class="form-group">
     <label>Current link</label>
     <div class="mt-xs">
-      <span class="font-mono">{{.Member.UUID}}</span>
+      {{if .Member.Label}}{{.Member.Label}} {{end}}<span class="font-mono">{{.Member.UUID}}</span>
       &nbsp;
       {{if eq .Member.Status "active"}}
         <span class="badge badge-green">active</span>

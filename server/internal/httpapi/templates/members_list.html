@@ -10,7 +10,7 @@
 <table>
   <thead>
     <tr>
-      <th>UUID</th>
+      <th>Member</th>
       <th>Status</th>
       <th>Provisioning</th>
       <th>Credential</th>
@@ -21,7 +21,7 @@
   <tbody>
   {{range .Members}}
     <tr>
-      <td class="font-mono text-xs">{{.UUID}}</td>
+      <td>{{if .Label}}<div>{{.Label}}</div>{{end}}<div class="font-mono text-xs{{if .Label}} text-muted{{end}}">{{.UUID}}</div></td>
       <td>
         {{if eq .Status "active"}}
           {{if .Enabled}}<span class="badge badge-green">Active</span>

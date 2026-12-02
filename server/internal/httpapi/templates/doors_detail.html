@@ -77,7 +77,7 @@
     <tbody>
     {{range .Authorizations}}
       <tr>
-        <td class="font-mono text-xs"><a href="/admin/ui/members/{{.MemberUUID}}">{{.MemberUUID}}</a></td>
+        <td>{{with index $.MemberLabels .MemberUUID}}<div>{{.}}</div>{{end}}<a class="font-mono text-xs" href="/admin/ui/members/{{.MemberUUID}}">{{.MemberUUID}}</a></td>
         <td class="text-muted text-sm">{{.GrantedAt}}</td>
         <td class="font-mono text-muted text-xs">
           {{if .GrantedByUUID}}{{.GrantedByUUID}}{{else}}<em>system</em>{{end}}
@@ -110,7 +110,7 @@
           <option value="">— Select member —</option>
           {{range .Members}}
           {{if and (eq .Status "active") (eq .ProvisioningStatus "active")}}
-          <option value="{{.UUID}}">{{.UUID}}</option>
+          <option value="{{.UUID}}">{{if .Label}}{{.Label}} · {{end}}{{.UUID}}</option>
           {{end}}
           {{end}}
         </select>

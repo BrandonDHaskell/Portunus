@@ -40,6 +40,9 @@ func newUIFixture(t *testing.T) uiFixture {
 	}
 	f := uiFixture{harness: h, member: "eeeeeeee-0000-4000-8000-0000000000f1", pending: "eeeeeeee-0000-4000-8000-0000000000f2"}
 	h.seedActiveMember(f.member)
+	if err := h.Members.SetMemberLabel(ctx, f.member, "Alice Example"); err != nil {
+		t.Fatal(err)
+	}
 	h.enroll(f.member, "04:A3:2B:1C")
 	h.grant(f.member, "front")
 	h.decide("pm-0000000000a1", "04:A3:2B:1C") // one access event for the history table
@@ -336,7 +339,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	}
 	render("revoked grant, linked and expiring account")
 
-	if err := f.Members.ArchiveMember(ctx, f.member, ""); err != nil {
+	if err := f.Members.ArchiveMember(ctx, f.member, "", false); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Conn.Exec(`UPDATE modules SET revoked_at_ms = 1, enabled = 0 WHERE module_id = 'pm-0000000000a1'`); err != nil {

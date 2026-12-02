@@ -214,13 +214,24 @@ func (s *Server) handleAdminArchiveMember(w http.ResponseWriter, r *http.Request
 		return
 	}
 
+	// clear_label=true also clears the member's label (personal data).
+	var clearLabel bool
+	switch r.URL.Query().Get("clear_label") {
+	case "", "false":
+	case "true":
+		clearLabel = true
+	default:
+		writeError(w, http.StatusBadRequest, "invalid_clear_label", "clear_label must be true or false")
+		return
+	}
+
 	sess := sessionFromContext(r.Context())
 	archivedByUUID := ""
 	if sess != nil {
 		archivedByUUID = sess.AdminUUID
 	}
 
-	if err := s.memberAccessService.Archive(r.Context(), memberUUID, archivedByUUID); err != nil {
+	if err := s.memberAccessService.Archive(r.Context(), memberUUID, archivedByUUID, clearLabel); err != nil {
 		if errors.Is(err, service.ErrMemberNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "member not found")
 			return
@@ -235,9 +246,21 @@ func (s *Server) handleAdminArchiveMember(w http.ResponseWriter, r *http.Request
 
 // ── helpers ──────────────────────────────────────────────────────────────────
 
+// memberLabels maps each labeled member's UUID to its label.
+func memberLabels(recs []store.MemberAccessRecord) map[string]string {
+	out := map[string]string{}
+	for _, r := range recs {
+		if r.Label != "" {
+			out[r.UUID] = r.Label
+		}
+	}
+	return out
+}
+
 func memberRecordToInfo(rec *store.MemberAccessRecord) types.MemberInfo {
 	info := types.MemberInfo{
 		UUID:                rec.UUID,
+		Label:               rec.Label,
 		Status:              string(rec.Status),
 		Enabled:             rec.Enabled,
 		ProvisioningStatus:  string(rec.ProvisioningStatus),

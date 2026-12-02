@@ -228,6 +228,7 @@ Identity table for members. Members are roleless — what a member can open is e
 | `provisioning_status` | TEXT | NOT NULL default `active`, CHECK in `pending_authorization`, `active`, `incomplete` | Enrollment queue state |
 | `archived_at_ms` | INTEGER | nullable | Set when status transitions to `archived` |
 | `archived_by_uuid` | TEXT | nullable | Admin UUID who archived the member |
+| `label` | TEXT | nullable, 1 to 100 characters | Operator's optional name for the member (a name, a badge number). Personal data: archiving can clear it, and the audit log records only that it changed, never its text. Added in migration `0033` |
 
 #### provisioning_status semantics
 
@@ -539,6 +540,7 @@ If a migration fails, the transaction is rolled back and server startup fails.
 | `0030` | `0030_door_access_model.sql` | Access is per door: replaces `module_authorizations` with `door_authorizations` (moving grants to each module's door), adds `doors.retired_at_ms`/`retired_by_uuid` and `modules.location`, moves provisioning consoles off doors, renames `module_auth.*` to `door_auth.*` and `door.delete` to `door.retire`, seeds `module.edit`, drops `module.delete`, and adds triggers that make modules and doors permanent. |
 | `0031` | `0031_access_events_time_index.sql` | Adds `idx_access_events_received` on `access_events(received_at_ms)`; the `0016` rebuild had left only the per-credential index, so time-range queries scanned the table |
 | `0032` | `0032_seed_access_log_permission.sql` | Seeds `access_log.list` for `admin` and `operator` (bringing them to 30 and 13); `viewer` does not get it, since the access log records where people went |
+| `0033` | `0033_member_label.sql` | Adds the optional `member_access.label` (1 to 100 characters, checked), so members can be named in lists and logs |
 
 ### Current compatibility note
 

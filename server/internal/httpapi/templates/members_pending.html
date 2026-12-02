@@ -20,6 +20,7 @@
     <tr>
       <td>
         <div class="row-center">
+          {{if .Label}}<span>{{.Label}}</span>{{end}}
           <span class="font-mono text-xs">{{.UUID}}</span>
           <button class="btn btn-secondary btn-sm"
             type="button" data-copy="{{.UUID}}"
