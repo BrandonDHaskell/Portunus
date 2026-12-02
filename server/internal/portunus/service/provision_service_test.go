@@ -1,11 +1,7 @@
 package service_test
 
-// Integration tests for ProvisionService.
-//
-// Capture path: PEU + credential UID → pending_authorization created.
-//
-// Gate checks:
-//   - ACU module → unauthorized (PEU gate)
+// Integration tests for ProvisionService: the PEU gate here, the sponsor flow
+// in provision_branches_test.go.
 
 import (
 	"context"
@@ -13,7 +9,6 @@ import (
 	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
-	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/memory"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
@@ -23,29 +18,11 @@ var testSecret = []byte("test-secret-key-32-bytes-padding!!")
 
 const testModuleID = "prov-module-001"
 
-func newProvisionSvc(t *testing.T) (
-	*service.ProvisionService,
-	store.MemberAccessStore,
-	*memory.AccessEventStore,
-) {
-	t.Helper()
-	conn, writer := openSvcTestDB(t)
-	seedModule(t, conn, testModuleID)
-
-	maStore := sqlitestore.NewMemberAccessStore(conn, writer)
-	eventStore := memory.NewAccessEventStore()
-	registry := service.NewDeviceRegistry(memory.NewDeviceStore([]string{testModuleID}))
-
-	svc := service.NewProvisionService(
-		registry, maStore, eventStore,
-		testSecret, nil,
-	)
-	return svc, maStore, eventStore
-}
-
-func captureReq(credUID []byte) types.ProvisionCredentialRequest {
+// sponsorReq is a PEU request: the sponsor's card, then the member's.
+func sponsorReq(sponsorUID, credUID []byte) types.ProvisionCredentialRequest {
 	return types.ProvisionCredentialRequest{
 		ModuleID:      testModuleID,
+		SponsorUID:    sponsorUID,
 		CredentialUID: credUID,
 	}
 }
@@ -79,6 +56,7 @@ VALUES ('acu-module', 1, ?, ?, ?)`, now, now, now); err != nil {
 
 	req := types.ProvisionCredentialRequest{
 		ModuleID:      "acu-module",
+		SponsorUID:    []byte{0x04, 0x09, 0x09, 0x09},
 		CredentialUID: []byte{0x04, 0x01, 0x02, 0x03},
 	}
 	resp, err := svc.Provision(context.Background(), req)
@@ -91,45 +69,3 @@ VALUES ('acu-module', 1, ?, ?, ?)`, now, now, now); err != nil {
 }
 
 // ── Capture path ──────────────────────────────────────────────────────────────
-
-func TestProvision_Capture_CreatesNewPendingMember(t *testing.T) {
-	svc, maStore, _ := newProvisionSvc(t)
-	credUID := []byte{0x04, 0xAA, 0xBB, 0xCC}
-
-	resp, err := svc.Provision(context.Background(), captureReq(credUID))
-	if err != nil {
-		t.Fatalf("Provision: %v", err)
-	}
-	if resp.Status != types.ProvisionStatusPendingCreated {
-		t.Errorf("expected pending_created, got status=%q detail=%q", resp.Status, resp.Detail)
-	}
-	if resp.MemberUUID == "" {
-		t.Error("expected non-empty MemberUUID")
-	}
-
-	rec, err := maStore.GetMember(context.Background(), resp.MemberUUID)
-	if err != nil {
-		t.Fatalf("GetMember: %v", err)
-	}
-	if rec.State != store.MemberStateCreated {
-		t.Errorf("state = %q, want created (waiting for a door)", rec.State)
-	}
-}
-
-func TestProvision_Capture_DuplicateScan_ReturnsDuplicatePending(t *testing.T) {
-	svc, _, _ := newProvisionSvc(t)
-	credUID := []byte{0x04, 0x11, 0x22, 0x33}
-
-	resp1, err := svc.Provision(context.Background(), captureReq(credUID))
-	if err != nil || resp1.Status != types.ProvisionStatusPendingCreated {
-		t.Fatalf("first capture failed: err=%v status=%q", err, resp1.Status)
-	}
-
-	resp2, err := svc.Provision(context.Background(), captureReq(credUID))
-	if err != nil {
-		t.Fatalf("second capture: %v", err)
-	}
-	if resp2.Status != types.ProvisionStatusDuplicatePending {
-		t.Errorf("expected duplicate_pending on second scan, got %q", resp2.Status)
-	}
-}

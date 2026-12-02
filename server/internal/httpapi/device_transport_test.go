@@ -10,6 +10,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"strings"
 	"testing"
 	"time"
 
@@ -280,15 +281,16 @@ func TestProtobuf_AccessUnknownModule_403WithProtoBody(t *testing.T) {
 func TestProtobuf_ProvisionCapture(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	h.seedPEU("peu-001")
+	h.seedActiveSponsor("04:5A:5A:01")
 	resp := h.device("/v1/provision_credential", protoCT, mustProto(t, &pb.ProvisionCredentialRequest{
-		ModuleId: "peu-001", CredentialUid: []byte{0x04, 0xA3, 0x2B, 0x1C},
+		ModuleId: "peu-001", SponsorCredentialUid: []byte{0x04, 0x5A, 0x5A, 0x01}, CredentialUid: []byte{0x04, 0xA3, 0x2B, 0x1C},
 	}), "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	var got pb.ProvisionCredentialResponse
 	readProtoResp(t, resp, &got)
-	if got.GetMemberUuid() == "" || got.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_PENDING_CREATED {
+	if got.GetMemberUuid() == "" || got.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_ENROLLED {
 		t.Fatalf("unexpected %+v", &got)
 	}
 }
@@ -391,5 +393,54 @@ func TestTransportParity_AccessDecision(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// The HTTP provision path enforces the same replay protection as access.
+func TestHTTPProvision_ReplayProtection(t *testing.T) {
+	h := newHarness(t, harnessOptions{HMACSecret: deviceSecret, ReplayWindow: time.Minute})
+	h.seedPEU("pm-0000000000c1")
+	h.seedActiveSponsor("04:5A:5A:01")
+	now := time.Now().UTC().Format(time.RFC3339)
+	req := types.ProvisionCredentialRequest{ModuleID: "pm-0000000000c1", SponsorUID: []byte{0x04, 0x5A, 0x5A, 0x01},
+		CredentialUID: []byte{0x04, 0xA3, 0x2B, 0x1C}, RequestedAt: now}
+
+	b := mustJSON(t, req)
+	if resp := h.device("/v1/provision_credential", "application/json", b, signBody(deviceSecret, b)); resp.StatusCode != http.StatusUnauthorized || errCode(t, resp) != "missing_nonce" {
+		t.Fatalf("no nonce: got %d, want 401 missing_nonce", resp.StatusCode)
+	}
+	req.Nonce = bytes.Repeat([]byte{0x3C}, 16)
+	b = mustJSON(t, req)
+	sig := signBody(deviceSecret, b)
+	if resp := h.device("/v1/provision_credential", "application/json", b, sig); resp.StatusCode != http.StatusOK {
+		t.Fatalf("first request: got %d, want 200", resp.StatusCode)
+	}
+	if resp := h.device("/v1/provision_credential", "application/json", b, sig); resp.StatusCode != http.StatusUnauthorized || errCode(t, resp) != "replay" {
+		t.Fatalf("replay: got %d, want 401 replay", resp.StatusCode)
+	}
+}
+
+// A sponsored member's page and REST record say who sponsored it, and where.
+func TestProvision_SponsorShownOnMember(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	h.seedPEU("pm-0000000000c1")
+	sponsor := h.seedActiveSponsor("04:5A:5A:01")
+	resp := h.device("/v1/provision_credential", protoCT, mustProto(t, &pb.ProvisionCredentialRequest{
+		ModuleId: "pm-0000000000c1", SponsorCredentialUid: []byte{0x04, 0x5A, 0x5A, 0x01}, CredentialUid: []byte{0x04, 0x11},
+	}), "")
+	var got pb.ProvisionCredentialResponse
+	readProtoResp(t, resp, &got)
+	if got.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_ENROLLED {
+		t.Fatalf("enroll = %+v", &got)
+	}
+	var m struct {
+		Member types.MemberInfo `json:"member"`
+	}
+	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/members/"+got.GetMemberUuid(), nil, h.Admin), &m)
+	if m.Member.SponsoredByUUID != sponsor || m.Member.EnrolledAtModuleID != "pm-0000000000c1" || m.Member.State != "created" {
+		t.Fatalf("member = %+v", m.Member)
+	}
+	if _, body := h.getPage("/admin/ui/members/"+got.GetMemberUuid(), h.Admin); !strings.Contains(body, `id="member-sponsor"`) || !strings.Contains(body, sponsor) {
+		t.Error("the member page does not name its sponsor")
 	}
 }

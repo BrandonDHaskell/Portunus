@@ -31,7 +31,13 @@ func FuzzHMACProjection(f *testing.F) {
 		if err != nil {
 			t.Fatalf("heartbeat projection: %v", err)
 		}
-		provision, err := hmacProjection(&pb.ProvisionCredentialRequest{ModuleId: moduleID, CredentialUid: uid})
+		// The sponsor's UID is the member's reversed: a second, independent
+		// byte string without changing the fuzz signature (and its corpus).
+		sponsor := slices.Clone(uid)
+		slices.Reverse(sponsor)
+		provision, err := hmacProjection(&pb.ProvisionCredentialRequest{
+			ModuleId: moduleID, SponsorCredentialUid: sponsor, CredentialUid: uid, Nonce: nonce, RequestedAt: requestedAt,
+		})
 		if err != nil {
 			t.Fatalf("provision projection: %v", err)
 		}
@@ -48,7 +54,7 @@ func FuzzHMACProjection(f *testing.F) {
 		if got := strings.Split(string(heartbeat), "|"); !slices.Equal(got, want) {
 			t.Fatalf("heartbeat projection %q splits to %q, want %q", heartbeat, got, want)
 		}
-		want = []string{"provision", moduleID, hex.EncodeToString(uid)}
+		want = []string{"provision", moduleID, hex.EncodeToString(sponsor), hex.EncodeToString(uid), hex.EncodeToString(nonce), requestedAt}
 		if got := strings.Split(string(provision), "|"); !slices.Equal(got, want) {
 			t.Fatalf("provision projection %q splits to %q, want %q", provision, got, want)
 		}

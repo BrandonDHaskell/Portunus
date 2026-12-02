@@ -373,19 +373,8 @@ func (s *Server) handleAccessRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// When HMAC is enabled: require a nonce and validate replay (F-3, D3).
-	if s.hmacSecret != "" {
-		if len(req.Nonce) == 0 {
-			writeError(w, http.StatusUnauthorized, "missing_nonce", "nonce is required for access requests")
-			return
-		}
-		if s.replayStore != nil {
-			nonceHex := hex.EncodeToString(req.Nonce)
-			if err := s.replayStore.Check(req.ModuleID, nonceHex, req.RequestedAt); err != nil {
-				writeError(w, http.StatusUnauthorized, "replay", err.Error())
-				return
-			}
-		}
+	if !s.checkReplay(w, req.ModuleID, req.Nonce, req.RequestedAt) {
+		return
 	}
 
 	resp, err := s.accessService.Decide(r.Context(), req)
@@ -445,6 +434,10 @@ func (s *Server) handleProvisionCredential(w http.ResponseWriter, r *http.Reques
 		}
 	}
 
+	if !s.checkReplay(w, req.ModuleID, req.Nonce, req.RequestedAt) {
+		return
+	}
+
 	resp, err := s.provisionService.Provision(r.Context(), req)
 	if err != nil {
 		switch {
@@ -471,4 +464,25 @@ func (s *Server) handleProvisionCredential(w http.ResponseWriter, r *http.Reques
 	} else {
 		writeJSON(w, http.StatusOK, resp)
 	}
+}
+
+// checkReplay enforces replay protection on a signed device request (access
+// or provision) when HMAC is enabled: a nonce is required, and the nonce and
+// timestamp must pass the shared replay store, which the gRPC transport uses
+// too. It writes the error and returns false when the request must stop.
+func (s *Server) checkReplay(w http.ResponseWriter, moduleID string, nonce []byte, requestedAt string) bool {
+	if s.hmacSecret == "" {
+		return true
+	}
+	if len(nonce) == 0 {
+		writeError(w, http.StatusUnauthorized, "missing_nonce", "nonce is required for this request")
+		return false
+	}
+	if s.replayStore != nil {
+		if err := s.replayStore.Check(moduleID, hex.EncodeToString(nonce), requestedAt); err != nil {
+			writeError(w, http.StatusUnauthorized, "replay", err.Error())
+			return false
+		}
+	}
+	return true
 }

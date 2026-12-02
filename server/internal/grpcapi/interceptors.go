@@ -33,12 +33,14 @@ const hmacHeaderKey = "x-portunus-sig"
 //
 //	Heartbeat:  "heartbeat|{module_id}|{sequence}"
 //	Access:     "access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}"
-//	Provision:  "provision|{module_id}|{hex(credential_uid)}"
+//	Provision:  "provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}"
 //
-// The access projection includes the nonce (hex-encoded) and requested_at so
-// that every request has a unique signed payload — a captured access request
-// cannot be replayed because the nonce is single-use.  requested_at must be
-// present when HMAC is enabled; the server rejects requests with empty timestamps.
+// The access and provision projections include the nonce (hex-encoded) and
+// requested_at so that every request has a unique signed payload: a captured
+// request cannot be replayed because the nonce is single-use. requested_at
+// must be present when HMAC is enabled; the server rejects requests with
+// empty timestamps. A replayed provision request could otherwise enroll a
+// card again or bring back a member who has since lapsed again.
 func hmacProjection(req interface{}) ([]byte, error) {
 	switch m := req.(type) {
 	case *pb.HeartbeatRequest:
@@ -51,9 +53,11 @@ func hmacProjection(req interface{}) ([]byte, error) {
 			m.RequestedAt,
 		)), nil
 	case *pb.ProvisionCredentialRequest:
-		// credential_uid (raw RFID bytes of the new member's card) is the
-		// key field for the capture-only path. Matches the firmware projection.
-		return []byte(fmt.Sprintf("provision|%s|%x", m.ModuleId, m.CredentialUid)), nil
+		// Both raw UIDs: the sponsor's and the member's. Matches the
+		// firmware projection.
+		return []byte(fmt.Sprintf("provision|%s|%x|%x|%s|%s",
+			m.ModuleId, m.SponsorCredentialUid, m.CredentialUid,
+			hex.EncodeToString(m.Nonce), m.RequestedAt)), nil
 	default:
 		return nil, fmt.Errorf("unsupported request type %T", req)
 	}
@@ -126,16 +130,16 @@ func HMACInterceptor(secret string, replayStore *replay.Store, monitor *service.
 			return nil, status.Errorf(codes.Unauthenticated, "invalid %s signature", hmacHeaderKey)
 		}
 
-		if ar, ok := req.(*pb.AccessRequest); ok {
+		if rr, ok := req.(replayable); ok {
 			// A nonce is mandatory, as on the HTTP path: without one the
 			// replay store has nothing to record and the signed request
 			// could be replayed inside the timestamp window.
-			if len(ar.Nonce) == 0 {
-				return nil, status.Errorf(codes.Unauthenticated, "nonce is required for access requests")
+			if len(rr.GetNonce()) == 0 {
+				return nil, status.Errorf(codes.Unauthenticated, "nonce is required for this request")
 			}
 			// Replay protection, when a store is wired.
 			if replayStore != nil {
-				if err := replayStore.Check(ar.ModuleId, hex.EncodeToString(ar.Nonce), ar.RequestedAt); err != nil {
+				if err := replayStore.Check(rr.GetModuleId(), hex.EncodeToString(rr.GetNonce()), rr.GetRequestedAt()); err != nil {
 					return nil, replayErrToStatus(err)
 				}
 			}
@@ -143,6 +147,14 @@ func HMACInterceptor(secret string, replayStore *replay.Store, monitor *service.
 
 		return handler(ctx, req)
 	}
+}
+
+// replayable is a request that carries replay protection: access and
+// provision requests.
+type replayable interface {
+	GetModuleId() string
+	GetNonce() []byte
+	GetRequestedAt() string
 }
 
 // replayErrToStatus converts a replay sentinel error into a gRPC status error.

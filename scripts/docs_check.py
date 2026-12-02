@@ -31,7 +31,7 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Links in them are still checked.
 # A plan leaves this set as its phases ship and its names become real.
 NOT_CURRENT = {"docs/iec62443_gap_analysis.md", "docs/grpc_implementation_plan.md",
-               "docs/log_archive_plan.md", "docs/member_lifecycle_plan.md"}
+               "docs/log_archive_plan.md"}
 
 
 def tracked_markdown():

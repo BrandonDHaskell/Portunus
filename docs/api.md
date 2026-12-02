@@ -146,11 +146,20 @@ A store failure during the lookup returns an error (HTTP 500 / gRPC `Internal`),
 
 ### POST /v1/provision_credential
 
-Used by PROVISIONING_CONSOLE firmware variant to enroll a new credential on the server (capture path).
+Used by the PEU (PROVISIONING_CONSOLE firmware) for the sponsor flow: an active member, the sponsor, scans their card, the member scans theirs, and the sponsor scans again to confirm. The module must be a commissioned PEU (`module_type` `provisioning_enrollment_unit`).
 
-The firmware sends `module_id` and **`credential_uid`** (proto field 5): the raw UID bytes of the new member's card. The module must be a commissioned PEU (`module_type` `provisioning_enrollment_unit`).
+The firmware sends `module_id`, **`sponsor_credential_uid`** (field 8) and **`credential_uid`** (field 5), the raw UID bytes of both cards (1 to 10 bytes each), and the replay fields **`nonce`** (field 9, 16 random bytes) and **`requested_at`** (field 10), checked as on access requests. The server hashes both UIDs with `HashCredentialID`, the same keyed HMAC-SHA256 the door lookup uses, and answers with one `status`:
 
-The server hashes the UID with `HashCredentialID` (the same keyed HMAC-SHA256 the door lookup uses) and creates a member in the `created` state. It opens nothing until an account grants it a door ([`POST /admin/v1/doors/{door_id}/authorizations`](#post-adminv1doorsdoor_idauthorizations) or the console), which moves it to `pending_permission_assignment`; its first successful scan makes it `active`. A capture never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS`.
+| `status` | When |
+|---|---|
+| `ENROLLED` | The member card is unknown: a new member is created in the `created` state, recording the sponsor and the PEU. It opens nothing until an account grants it a door; one never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS` |
+| `REACTIVATED` | The member is `inactive` from no recent scans, enabled, and its expiry (if any) has not passed: it returns to `pending_permission_assignment` with its doors |
+| `SPONSOR_NOT_ACTIVE` | The sponsor card is unknown, disabled, or not an `active` member |
+| `NOT_REACTIVATABLE` | The member is inactive after a hard expiry or with its expiry passed, or disabled: an account must reactivate it |
+| `DUPLICATE_PENDING`, `DUPLICATE_ACTIVE`, `DUPLICATE_INACTIVE` | The member card already belongs to a member that has not scanned yet, an active one, or an archived one |
+| `UNAUTHORIZED` | No sponsor was sent (firmware older than the sponsor flow), the sponsor and member cards are the same, or the module is not a PEU |
+
+Every outcome, refusals included, is audited (`member.sponsor_enroll` or `member.sponsor_reactivate`) with the sponsor as the actor. `PENDING_CREATED` (7) is retired: the unsponsored capture path that returned it is gone.
 
 Fields 1, 3, 4, 6 and 7 (`operator_uuid`, `credential_hash`, `role_id`, `operator_credential_uid`, `provision_mode`) are reserved; they belonged to the retired two-scan flow.
 
@@ -168,7 +177,7 @@ Current firmware uses this API, not the HTTP device endpoints. Enable it with `P
 
 The messages carry the same fields as the HTTP bodies above; both transports call the same service layer, so decisions and reasons are identical.
 
-- **Request signing:** when HMAC is enabled, each call carries `x-portunus-sig` metadata: hex `HMAC-SHA256(secret, projection)`, where the projection is `heartbeat|{module_id}|{sequence}`, `access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}` or `provision|{module_id}|{hex(credential_uid)}`. The golden vectors in `proto/testdata/hmac_vectors.txt` pin these formats on both sides.
+- **Request signing:** when HMAC is enabled, each call carries `x-portunus-sig` metadata: hex `HMAC-SHA256(secret, projection)`, where the projection is `heartbeat|{module_id}|{sequence}`, `access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}` or `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`. The golden vectors in `proto/testdata/hmac_vectors.txt` pin these formats on both sides.
 - **Response signing:** `RequestAccess` returns the decision signature in the `x-portunus-sig` trailer, over the same `access_resp|...` projection as HTTP.
 - **Errors:** a missing or bad signature, a missing nonce or a replayed request returns `Unauthenticated`; a malformed `module_id`, `credential_id` or `credential_uid` returns `InvalidArgument`; `ProvisionCredential` from an unregistered module returns `NotFound`; store failures return `Internal`.
 - **Reflection** is enabled only outside the `prod` profile.

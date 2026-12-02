@@ -32,6 +32,8 @@ type MemberInfo struct {
 	ArchivedByUUID      string `json:"archived_by_uuid,omitempty"`
 	RestoredAt          string `json:"restored_at,omitempty"`
 	RestoredByUUID      string `json:"restored_by_uuid,omitempty"`
+	SponsoredByUUID     string `json:"sponsored_by_uuid,omitempty"`     // the member who sponsored this one at a PEU
+	EnrolledAtModuleID  string `json:"enrolled_at_module_id,omitempty"` // the PEU it was sponsored at
 }
 
 type ListMembersResponse struct {

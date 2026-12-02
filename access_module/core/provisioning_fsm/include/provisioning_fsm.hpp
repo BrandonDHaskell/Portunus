@@ -1,31 +1,29 @@
 /**
  * @file provisioning_fsm.h
- * @brief PEU (Provisioning & Enrollment Unit) capture-only FSM.
+ * @brief PEU (Provisioning & Enrollment Unit) sponsor-flow FSM.
  *
- * State machine:
+ * A sponsor (an active member) brings in a new member, or brings back one
+ * who went inactive from no recent scans (docs/member_lifecycle_plan.md §4.6):
  *
- *  SLEEP ──(arm button)──► IDLE ──(arm button)──► ARMED
- *   ▲                       │  ◄──(idle timeout)──  │  ◄──(arm timeout)──┐
- *   │                       │                       │                    │
- *   └──(idle timeout)────── ┘                     card tap               │
- *                                                    │                   │
- *                                             CAPTURE_SEND               │
- *                                   (wait server; error after            │
- *                                    PROVISION_TIMEOUT_MS)               │
- *                                                    │                   │
- *                                                 RESULT ────────────────┘
- *                                                    │
- *                                             (result timer)
- *                                                    │
- *                                                  IDLE  (or ARMED if no arm button)
+ *  SLEEP ─(arm)─► IDLE ─(arm)─► ARMED ─(sponsor card)─► AWAIT_MEMBER
+ *    ▲             │   (waiting for the sponsor)                 │
+ *    └─(idle t/o)──┘                                      (member card;
+ *                                                  the sponsor's own is ignored)
+ *                                                                │
+ *                     CAPTURE_SEND ◄─(sponsor card again)── AWAIT_CONFIRM
+ *                          │                                     │
+ *                (server answer, or error            (any other card: cancelled)
+ *                 after PROVISION_TIMEOUT_MS)                    │
+ *                          ▼                                     ▼
+ *                       RESULT ──(result timer)──► IDLE (or ARMED with no arm button)
  *
- * Arm button press cycle:
- *   press 1 (from IDLE) → ARMED
- *   press 2             → IDLE (cancel)
+ * The arm button starts the flow from IDLE and cancels it from ARMED,
+ * AWAIT_MEMBER or AWAIT_CONFIRM. Each waiting step times out after
+ * CONFIG_PORTUNUS_ARM_TIMEOUT_MS and forgets the cards it read.
  *
  * When no IArm is wired (CONFIG_PORTUNUS_ENABLE_ARM_BUTTON=n):
- *   FSM boots directly into ARMED and returns there after every result.
- *   Sleep/Idle states are never entered.
+ *   FSM boots directly into ARMED and returns there after every result or
+ *   timeout. Sleep/Idle states are never entered; only timeouts cancel.
  */
 
 #pragma once
@@ -50,16 +48,18 @@
 typedef enum {
     PEU_STATE_SLEEP,         /**< Inactive: credential polling stopped, LED off */
     PEU_STATE_IDLE,          /**< Awake, waiting for arm button */
-    PEU_STATE_ARMED,         /**< Armed: waiting for card scan */
-    PEU_STATE_CAPTURE_SEND,  /**< Capture request sent, awaiting server response */
+    PEU_STATE_ARMED,         /**< Armed: waiting for the sponsor's card */
+    PEU_STATE_CAPTURE_SEND,  /**< Request sent, awaiting the server's answer */
     PEU_STATE_RESULT,        /**< Showing result feedback before returning to Idle */
+    PEU_STATE_AWAIT_MEMBER,  /**< Sponsor scanned: waiting for the member's card */
+    PEU_STATE_AWAIT_CONFIRM, /**< Member scanned: waiting for the sponsor to scan again */
 } peu_state_t;
 
 /**
  * @brief PEU Provisioning & Enrollment Unit FSM.
  *
- * Capture-only: a single card scan creates a pending_authorization record;
- * an admin approves it later via the console.
+ * Sponsor flow: the sponsor scans, the member scans, the sponsor scans again
+ * to confirm, and one request carrying both cards goes to the server.
  *
  * Requires a credential reader; feedback and arm-button are optional
  * (nullptr = absent = degrade gracefully, not crash).
@@ -125,6 +125,8 @@ private:
      * while ARMED): atomic (F15). */
     std::atomic<peu_state_t> m_state{PEU_STATE_IDLE};
     int64_t      m_deadline_ms = 0;   /**< Multipurpose timeout (idle/arm/capture/result); 0 = none */
+    credential_t m_sponsor{};         /**< Sponsor card read in ARMED; FSM task only */
+    credential_t m_member{};          /**< Member card read in AWAIT_MEMBER; FSM task only */
     /* Events lost to a full FSM queue (bus dispatcher) or a failed publish
      * from the poll task: atomic. Checked by the FSM task (D-T5). */
     std::atomic<uint32_t> m_dropped{0};
@@ -164,11 +166,15 @@ private:
     void enter_sleep();
     void enter_idle();
     void enter_armed();
+    void enter_await_member();
+    void enter_await_confirm();
+    void cancel_flow();             /**< → Idle if arm present, → Armed if not; forgets the cards */
     void enter_result(feedback_type_t fb);
     void enter_idle_after_result(); /**< → Idle if arm present, → Armed if not */
 
     /* ── Request helpers ──────────────────────────────────────────────────── */
-    bool publish_capture_request(const event_credential_read_t *cred);
+    bool publish_sponsor_request();
+    static bool same_card(const credential_t &a, const credential_t &b);
 
     /* ── Event bus bridge ─────────────────────────────────────────────────── */
     static void on_event_bus_event(const portunus_event_t *event, void *ctx);

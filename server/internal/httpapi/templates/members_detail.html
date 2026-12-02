@@ -62,6 +62,9 @@
   {{if .ArchivedAt}}
   <p class="hint">Archived {{.ArchivedAt}}{{if .ArchivedByUUID}} by {{.ArchivedByUUID}}{{else}} by the system{{end}}.</p>
   {{end}}
+  {{if .SponsoredByUUID}}
+  <p class="hint" id="member-sponsor">Enrolled at <a class="font-mono" href="/admin/ui/modules/{{.EnrolledAtModuleID}}">{{.EnrolledAtModuleID}}</a>, sponsored by <a class="font-mono" href="/admin/ui/members/{{.SponsoredByUUID}}">{{.SponsoredByUUID}}</a>.</p>
+  {{end}}
   {{if .RestoredAt}}
   <p class="hint">Last restored {{.RestoredAt}}{{if .RestoredByUUID}} by {{.RestoredByUUID}}{{end}}.</p>
   {{end}}

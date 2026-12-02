@@ -92,17 +92,22 @@ void test_access_projection(void) {
     TEST_ASSERT_EQUAL_CHAR('\0', small[0]);
 }
 
-/* PROTO-03: lowercase hex of the raw UID bytes. */
+/* PROTO-03: lowercase hex of both raw UIDs, sponsor first, then the nonce
+ * and timestamp. */
 void test_provision_projection(void) {
-    const uint8_t uid4[]  = {0x04, 0xA3, 0x2B, 0x1C};
-    const uint8_t uid10[] = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99};
-    char buf[128];
-    TEST_ASSERT_TRUE(proto_provision_projection(buf, sizeof buf, MODULE, uid4, sizeof uid4));
-    TEST_ASSERT_EQUAL_STRING("provision|door-001|04a32b1c", buf);
-    TEST_ASSERT_TRUE(proto_provision_projection(buf, sizeof buf, MODULE, uid10, sizeof uid10));
-    TEST_ASSERT_EQUAL_STRING("provision|door-001|04112233445566778899", buf);
-    TEST_ASSERT_TRUE(proto_provision_projection(buf, sizeof buf, MODULE, nullptr, 0));
-    TEST_ASSERT_EQUAL_STRING("provision|door-001|", buf);
+    const uint8_t sponsor[] = {0x04, 0xA1, 0xB2, 0xC3};
+    const uint8_t uid4[]    = {0x04, 0xA3, 0x2B, 0x1C};
+    const uint8_t uid10[]   = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99};
+    char buf[192];
+    TEST_ASSERT_TRUE(proto_provision_projection(buf, sizeof buf, MODULE, sponsor, sizeof sponsor,
+                                                uid4, sizeof uid4, NONCE, "2026-01-02T03:04:05Z"));
+    TEST_ASSERT_EQUAL_STRING((std::string("provision|door-001|04a1b2c3|04a32b1c|") + NONCE +
+                              "|2026-01-02T03:04:05Z").c_str(), buf);
+    TEST_ASSERT_TRUE(proto_provision_projection(buf, sizeof buf, MODULE, uid10, sizeof uid10,
+                                                uid4, sizeof uid4, NONCE, ""));
+    TEST_ASSERT_EQUAL_STRING((std::string("provision|door-001|04112233445566778899|04a32b1c|") + NONCE + "|").c_str(), buf);
+    TEST_ASSERT_TRUE(proto_provision_projection(buf, sizeof buf, MODULE, nullptr, 0, nullptr, 0, NONCE, ""));
+    TEST_ASSERT_EQUAL_STRING((std::string("provision|door-001|||") + NONCE + "|").c_str(), buf);
 }
 
 /* Every builder refuses NULL arguments and truncation, leaving "". */
@@ -111,7 +116,9 @@ void test_projections_refuse_null_and_truncation(void) {
     TEST_ASSERT_FALSE(proto_heartbeat_projection(buf, sizeof buf, nullptr, 1));
     TEST_ASSERT_EQUAL_CHAR('\0', buf[0]);
     TEST_ASSERT_FALSE(proto_access_projection(buf, sizeof buf, MODULE, CRED, NONCE, nullptr));
-    TEST_ASSERT_FALSE(proto_provision_projection(buf, sizeof buf, nullptr, nullptr, 0));
+    TEST_ASSERT_FALSE(proto_provision_projection(buf, sizeof buf, nullptr, nullptr, 0, nullptr, 0, NONCE, ""));
+    TEST_ASSERT_FALSE(proto_provision_projection(buf, sizeof buf, MODULE, nullptr, 0, nullptr, 0, nullptr, ""));
+    TEST_ASSERT_FALSE(proto_provision_projection(buf, sizeof buf, MODULE, nullptr, 0, nullptr, 0, NONCE, nullptr));
     TEST_ASSERT_FALSE(access_response_projection(buf, sizeof buf, MODULE, nullptr, NONCE, true));
     TEST_ASSERT_FALSE(access_response_projection(nullptr, 0, MODULE, CRED, NONCE, true));
 
@@ -182,8 +189,10 @@ void test_shared_golden_vectors(void) {
                                          v.fields[2].c_str(), v.fields[3].c_str());
             ++seen[1];
         } else if (v.kind == "provision") {
-            const std::vector<uint8_t> uid = unhex(v.fields[1]);
-            ok = proto_provision_projection(buf, sizeof buf, v.fields[0].c_str(), uid.data(), uid.size());
+            const std::vector<uint8_t> sponsor = unhex(v.fields[1]);
+            const std::vector<uint8_t> uid     = unhex(v.fields[2]);
+            ok = proto_provision_projection(buf, sizeof buf, v.fields[0].c_str(), sponsor.data(), sponsor.size(),
+                                            uid.data(), uid.size(), v.fields[3].c_str(), v.fields[4].c_str());
             ++seen[2];
         } else if (v.kind == "access_resp") {
             ok = access_response_projection(buf, PROTO_RESPONSE_PROJECTION_CAP, v.fields[0].c_str(),
@@ -286,7 +295,11 @@ void test_provision_status_mapping(void) {
     TEST_ASSERT_EQUAL(PROVISION_RESULT_DUPLICATE_INACTIVE, proto_provision_reason(3));
     TEST_ASSERT_EQUAL(PROVISION_RESULT_DUPLICATE_PENDING,  proto_provision_reason(4));
     TEST_ASSERT_EQUAL(PROVISION_RESULT_UNAUTHORIZED,       proto_provision_reason(5));
-    for (const int s : {0, 1, 6, 8, -1, 99}) {
+    TEST_ASSERT_EQUAL(PROVISION_RESULT_ENROLLED,           proto_provision_reason(8));
+    TEST_ASSERT_EQUAL(PROVISION_RESULT_REACTIVATED,        proto_provision_reason(9));
+    TEST_ASSERT_EQUAL(PROVISION_RESULT_SPONSOR_NOT_ACTIVE, proto_provision_reason(10));
+    TEST_ASSERT_EQUAL(PROVISION_RESULT_NOT_REACTIVATABLE,  proto_provision_reason(11));
+    for (const int s : {0, 1, 6, 12, -1, 99}) {
         TEST_ASSERT_EQUAL(PROVISION_RESULT_COMM_ERROR, proto_provision_reason(s));
     }
 }

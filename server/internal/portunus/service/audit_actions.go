@@ -6,20 +6,22 @@ package service
 // viewer, which must have readable text for each.
 const (
 	// Members
-	ActionMemberCreate           = "member.create"
-	ActionMemberCredentialAttach = "member.credential_attach"
-	ActionMemberApprove          = "member.approve"
-	ActionMemberPolicyUpdate     = "member.policy_update"
-	ActionMemberLabel            = "member.label"
-	ActionMemberDisable          = "member.disable"
-	ActionMemberEnable           = "member.enable"
-	ActionMemberArchive          = "member.archive"
-	ActionMemberCapture          = "member.capture"        // a PEU captured a new card
-	ActionMemberExpire           = "member.expire"         // system: hard deadline or inactivity
-	ActionMemberState            = "member.state"          // a lifecycle state change with no action of its own
-	ActionMemberReactivate       = "member.reactivate"     // an inactive member back, by an account
-	ActionMemberRestore          = "member.restore"        // an archived member back, by an account
-	ActionArchiveStalePending    = "archive_stale_pending" // system: unapproved captures past their TTL
+	ActionMemberCreate            = "member.create"
+	ActionMemberCredentialAttach  = "member.credential_attach"
+	ActionMemberApprove           = "member.approve"
+	ActionMemberPolicyUpdate      = "member.policy_update"
+	ActionMemberLabel             = "member.label"
+	ActionMemberDisable           = "member.disable"
+	ActionMemberEnable            = "member.enable"
+	ActionMemberArchive           = "member.archive"
+	ActionMemberCapture           = "member.capture"            // a PEU captured a new card
+	ActionMemberExpire            = "member.expire"             // system: hard deadline or inactivity
+	ActionMemberState             = "member.state"              // a lifecycle state change with no action of its own
+	ActionMemberReactivate        = "member.reactivate"         // an inactive member back, by an account
+	ActionMemberRestore           = "member.restore"            // an archived member back, by an account
+	ActionMemberSponsorEnroll     = "member.sponsor_enroll"     // a member enrolled a new card at a PEU
+	ActionMemberSponsorReactivate = "member.sponsor_reactivate" // a member brought back an inactive one at a PEU
+	ActionArchiveStalePending     = "archive_stale_pending"     // system: unapproved captures past their TTL
 
 	// Modules and doors
 	ActionModuleCommission    = "module.commission"
@@ -59,7 +61,8 @@ func AuditActions() []string {
 		ActionMemberCreate, ActionMemberCredentialAttach, ActionMemberApprove,
 		ActionMemberPolicyUpdate, ActionMemberLabel, ActionMemberDisable,
 		ActionMemberEnable, ActionMemberArchive, ActionMemberCapture,
-		ActionMemberExpire, ActionMemberState, ActionMemberReactivate, ActionMemberRestore, ActionArchiveStalePending,
+		ActionMemberExpire, ActionMemberState, ActionMemberReactivate, ActionMemberRestore,
+		ActionMemberSponsorEnroll, ActionMemberSponsorReactivate, ActionArchiveStalePending,
 		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke, ActionModuleReplace,
 		ActionDoorRegister, ActionDoorRetire,
 		ActionDoorAuthGranted, ActionDoorAuthRevoked,

@@ -114,18 +114,25 @@ typedef enum {
     PROVISION_RESULT_DUPLICATE_PENDING  = 3,
     PROVISION_RESULT_UNAUTHORIZED       = 4,
     PROVISION_RESULT_COMM_ERROR         = 6,  /**< Transport / encode / decode failure */
-    PROVISION_RESULT_PENDING_CREATED    = 7,  /**< Capture path: pending_authorization created */
+    PROVISION_RESULT_PENDING_CREATED    = 7,  /**< Retired unsponsored capture; old servers only */
+    PROVISION_RESULT_ENROLLED           = 8,  /**< Sponsored: new member created, waiting for a door */
+    PROVISION_RESULT_REACTIVATED        = 9,  /**< Sponsored: a lapsed member is back with its doors */
+    PROVISION_RESULT_SPONSOR_NOT_ACTIVE = 10, /**< The sponsor card is not an active member */
+    PROVISION_RESULT_NOT_REACTIVATABLE  = 11, /**< Only an account can bring this member back */
 } provision_result_reason_t;
 
 /**
  * @brief Payload for EVENT_PROVISION_REQUEST.
  *
- * Published by ProvisioningFSM after a card scan (capture path).
- * server_comm encodes this into a ProvisionCredentialRequest and sends it.
+ * Published by ProvisioningFSM once the sponsor has confirmed: the sponsor's
+ * card, then the member's. server_comm encodes this into a
+ * ProvisionCredentialRequest (adding the nonce and timestamp) and sends it.
  */
 typedef struct {
-    uint8_t credential_uid[10];     /**< Raw RFID UID bytes from the new member card (1–10 bytes) */
+    uint8_t credential_uid[10];     /**< Raw RFID UID bytes from the member card (1–10 bytes) */
     uint8_t credential_uid_len;     /**< Number of valid bytes in credential_uid */
+    uint8_t sponsor_uid[10];        /**< Raw RFID UID bytes from the sponsor card (1–10 bytes) */
+    uint8_t sponsor_uid_len;        /**< Number of valid bytes in sponsor_uid */
 } event_provision_request_t;
 
 /**

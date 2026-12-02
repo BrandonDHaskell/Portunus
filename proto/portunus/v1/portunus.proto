@@ -205,6 +205,18 @@ message ProvisionCredentialRequest {
   // Raw RFID UID bytes read from the new-member card (1–10 bytes).
   // The server computes HMAC-SHA256(secret, credential_uid) before storing.
   bytes  credential_uid         = 5;
+
+  // Raw RFID UID bytes of the sponsor: an active member who scanned first
+  // and confirmed by scanning again (1-10 bytes). Required: a request
+  // without a sponsor is refused (UNAUTHORIZED). Hashed like credential_uid.
+  bytes  sponsor_credential_uid = 8;
+
+  // Replay protection, as on AccessRequest: 16 random bytes, single use, and
+  // the time the request was made (RFC 3339, same format as server_time),
+  // which must fall inside the server's window. Both are in the signed
+  // projection.
+  bytes  nonce                  = 9;
+  string requested_at           = 10;
 }
 
 // Returned by the server after processing a provisioning request.
@@ -234,8 +246,20 @@ enum ProvisionStatus {
   PROVISION_STATUS_DUPLICATE_PENDING  = 4;
   // Request denied (PEU gate, module type check).
   PROVISION_STATUS_UNAUTHORIZED = 5;
-  // Capture path: new pending_authorization record created, awaiting admin approval.
+  // Retired: the unsponsored capture path created a member awaiting
+  // approval. Old firmware may still decode it; the server no longer sends it.
   PROVISION_STATUS_PENDING_CREATED = 7;
+  // Sponsored enrollment: a new member was created, waiting for a door.
+  PROVISION_STATUS_ENROLLED = 8;
+  // Sponsored reactivation: a member inactive from no recent scans is back,
+  // with its doors.
+  PROVISION_STATUS_REACTIVATED = 9;
+  // The sponsor card is unknown, disabled, or not an active member.
+  PROVISION_STATUS_SPONSOR_NOT_ACTIVE = 10;
+  // The member card belongs to a member a sponsor cannot bring back: inactive
+  // after a hard expiry or with its expiry passed, archived, or disabled. An
+  // account must reactivate or restore it.
+  PROVISION_STATUS_NOT_REACTIVATABLE = 11;
 }
 
 // ──────────────────────────────────────────────────────────────────────────

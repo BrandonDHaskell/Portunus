@@ -25,12 +25,12 @@ The standard door-control module. Provides:
 
 ### PROVISIONING_CONSOLE
 
-A single-scan credential capture unit, the PEU (provisioning/enrollment unit). No door-strike hardware required. Provides:
+The PEU (provisioning/enrollment unit), where an existing member sponsors a new one, or brings back one who went inactive. No door-strike hardware required. Provides:
 
 - MFRC522 RFID credential reading over SPI
-- an optional arm button that wakes the console and arms it for one capture
+- an optional arm button that wakes the console, starts the sponsor flow, and cancels it
 - WiFi station connectivity
-- a `ProvisioningFSM` that captures one card per arming and sends its raw UID bytes to the server (`ProvisionCredential` over gRPC); the server hashes the UID with the same `HashCredentialID` the door lookup uses and creates a member waiting for a door, which an account grants in the console
+- a `ProvisioningFSM` that reads the sponsor's card, the member's card and the sponsor's card again, then sends both raw UIDs to the server (`ProvisionCredential` over gRPC, with a nonce and timestamp); the server hashes them with the same `HashCredentialID` the door lookup uses, and enrolls the member (waiting for a door, which an account grants) or brings back a lapsed one
 - HMAC-SHA256 request signing
 
 ---
@@ -350,7 +350,7 @@ The top-level variant choice selects which firmware role this module performs. S
 | Option | Value | Notes |
 |---|---|---|
 | `PORTUNUS_MODULE_TYPE_ACCESS_POINT` | choice | Default — standard door-control module using `SystemFSM` |
-| `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` | choice | Single-scan capture console (PEU) using `ProvisioningFSM` |
+| `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` | choice | The PEU, running the sponsor flow in `ProvisioningFSM` |
 
 When `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` is selected, a **PEU Settings** submenu becomes visible:
 
@@ -594,13 +594,28 @@ On a healthy build with WiFi enabled, the common startup sequence is:
 
 ### PROVISIONING_CONSOLE runtime behavior
 
-States: `SLEEP`, `IDLE`, `ARMED`, `CAPTURE_SEND`, `RESULT` (see `core/provisioning_fsm/include/provisioning_fsm.hpp`).
+States: `SLEEP`, `IDLE`, `ARMED` (waiting for the sponsor), `AWAIT_MEMBER`, `AWAIT_CONFIRM`, `CAPTURE_SEND`, `RESULT` (see `core/provisioning_fsm/include/provisioning_fsm.hpp`).
 
-- the arm button wakes the console from `SLEEP` to `IDLE`, and a press in `IDLE` arms it (`ARMED`); a second press cancels
-- a card tap in `ARMED` publishes `EVENT_PROVISION_REQUEST` with the raw UID bytes and moves to `CAPTURE_SEND`
-- `server_comm` sends a `ProvisionCredential` gRPC call and publishes `EVENT_PROVISION_SUCCESS` or `EVENT_PROVISION_FAILED`
+- the arm button wakes the console from `SLEEP` to `IDLE`, and a press in `IDLE` starts the flow (`ARMED`); a press in any waiting step cancels it
+- the sponsor scans (`AWAIT_MEMBER`), the member scans (`AWAIT_CONFIRM`; the sponsor's own card is ignored here), and the sponsor scans again to confirm, which publishes `EVENT_PROVISION_REQUEST` with both raw UIDs and moves to `CAPTURE_SEND`. Any other card at the confirm step cancels, with the cancelled pattern
+- each waiting step times out after `PORTUNUS_ARM_TIMEOUT_MS` and forgets the cards it read
+- `server_comm` syncs the clock if needed (the request must carry `requested_at`), sends a `ProvisionCredential` gRPC call and publishes `EVENT_PROVISION_SUCCESS` (enrolled or reactivated) or `EVENT_PROVISION_FAILED`
 - the FSM shows the result (`RESULT`), then returns to `IDLE`; with no answer within `PORTUNUS_PROVISION_TIMEOUT_MS` it shows the error pattern instead
-- without an arm button (`PORTUNUS_ENABLE_ARM_BUTTON=n`) the console boots straight into `ARMED` and returns there after every result
+- without an arm button (`PORTUNUS_ENABLE_ARM_BUTTON=n`) the console boots straight into `ARMED`, returns there after every result or timeout, and only timeouts cancel
+
+Feedback, by `feedback_type_t` (the LED driver's patterns; a builder's own `IFeedback` may show them any way):
+
+| Step | Feedback |
+|---|---|
+| Waiting for the sponsor | `PEU_ARMED_CAPTURE` |
+| Waiting for the member | `PEU_AWAIT_MEMBER` |
+| Waiting for the sponsor to confirm | `PEU_AWAIT_CONFIRM` |
+| Sending | `CARD_READ` |
+| Enrolled or reactivated | `PEU_RESULT_SUCCESS` |
+| Card already in use | `PEU_RESULT_DUPLICATE` |
+| Sponsor not active, member needs an account, or refused | `PEU_RESULT_UNAUTHORIZED` |
+| Cancelled at the confirm step | `PEU_RESULT_CANCELLED` |
+| No answer or a transport error | `PEU_RESULT_ERROR` |
 
 ---
 
@@ -661,7 +676,7 @@ What a module must implement:
 
 1. **Its ID.** Take a 48-bit identifier unique to the hardware (the factory MAC by default) as twelve lowercase hex digits, and report `{prefix}-` plus the first twelve hex digits of `SHA-256("{prefix}|{mac_hex}")`, where the prefix is `ac` or `pm`. Check your derivation against `proto/testdata/module_id_vectors.txt`.
 2. **The wire contract** in `proto/portunus/v1/portunus.proto`, over gRPC with TLS, pinning the server's CA (see [TLS certificate setup](#tls-certificate-setup)).
-3. **Request signing.** Sign each request's projection with HMAC-SHA256 under the shared secret, and verify the server's signature on access decisions before acting on them. `proto/testdata/hmac_vectors.txt` holds every projection with its expected signature.
+3. **Request signing.** Sign each request's projection with HMAC-SHA256 under the shared secret (access and provision requests also carry a fresh 16-byte nonce and `requested_at`, which the server checks for replays), and verify the server's signature on access decisions before acting on them. `proto/testdata/hmac_vectors.txt` holds every projection with its expected signature.
 4. **Fail closed.** No verified grant means no unlock: a timeout, a bad signature or a lost connection is a deny.
 
 The firmware in `access_module/` is the reference implementation: hardware sits behind the `I*` interfaces in `components/portunus_interfaces`, so a different reader, lock or feedback device is a new driver, not a new FSM.

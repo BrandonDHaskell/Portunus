@@ -141,10 +141,7 @@ func (s *Server) RequestAccess(ctx context.Context, req *pb.AccessRequest) (*pb.
 // ─── Provision ──────────────────────────────────────────────────────────────
 
 func (s *Server) ProvisionCredential(ctx context.Context, req *pb.ProvisionCredentialRequest) (*pb.ProvisionCredentialResponse, error) {
-	domainReq := types.ProvisionCredentialRequest{
-		ModuleID:      req.GetModuleId(),
-		CredentialUID: req.GetCredentialUid(),
-	}
+	domainReq := pbconvert.ProvisionRequestFromProto(req)
 
 	resp, err := s.provisionService.Provision(ctx, domainReq)
 	if err != nil {

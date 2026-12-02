@@ -65,19 +65,35 @@ const (
 	ProvisionStatus_PROVISION_STATUS_DUPLICATE_PENDING ProvisionStatus = 4
 	// Request denied (PEU gate, module type check).
 	ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED ProvisionStatus = 5
-	// Capture path: new pending_authorization record created, awaiting admin approval.
+	// Retired: the unsponsored capture path created a member awaiting
+	// approval. Old firmware may still decode it; the server no longer sends it.
 	ProvisionStatus_PROVISION_STATUS_PENDING_CREATED ProvisionStatus = 7
+	// Sponsored enrollment: a new member was created, waiting for a door.
+	ProvisionStatus_PROVISION_STATUS_ENROLLED ProvisionStatus = 8
+	// Sponsored reactivation: a member inactive from no recent scans is back,
+	// with its doors.
+	ProvisionStatus_PROVISION_STATUS_REACTIVATED ProvisionStatus = 9
+	// The sponsor card is unknown, disabled, or not an active member.
+	ProvisionStatus_PROVISION_STATUS_SPONSOR_NOT_ACTIVE ProvisionStatus = 10
+	// The member card belongs to a member a sponsor cannot bring back: inactive
+	// after a hard expiry or with its expiry passed, archived, or disabled. An
+	// account must reactivate or restore it.
+	ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE ProvisionStatus = 11
 )
 
 // Enum value maps for ProvisionStatus.
 var (
 	ProvisionStatus_name = map[int32]string{
-		0: "PROVISION_STATUS_UNSPECIFIED",
-		2: "PROVISION_STATUS_DUPLICATE_ACTIVE",
-		3: "PROVISION_STATUS_DUPLICATE_INACTIVE",
-		4: "PROVISION_STATUS_DUPLICATE_PENDING",
-		5: "PROVISION_STATUS_UNAUTHORIZED",
-		7: "PROVISION_STATUS_PENDING_CREATED",
+		0:  "PROVISION_STATUS_UNSPECIFIED",
+		2:  "PROVISION_STATUS_DUPLICATE_ACTIVE",
+		3:  "PROVISION_STATUS_DUPLICATE_INACTIVE",
+		4:  "PROVISION_STATUS_DUPLICATE_PENDING",
+		5:  "PROVISION_STATUS_UNAUTHORIZED",
+		7:  "PROVISION_STATUS_PENDING_CREATED",
+		8:  "PROVISION_STATUS_ENROLLED",
+		9:  "PROVISION_STATUS_REACTIVATED",
+		10: "PROVISION_STATUS_SPONSOR_NOT_ACTIVE",
+		11: "PROVISION_STATUS_NOT_REACTIVATABLE",
 	}
 	ProvisionStatus_value = map[string]int32{
 		"PROVISION_STATUS_UNSPECIFIED":        0,
@@ -86,6 +102,10 @@ var (
 		"PROVISION_STATUS_DUPLICATE_PENDING":  4,
 		"PROVISION_STATUS_UNAUTHORIZED":       5,
 		"PROVISION_STATUS_PENDING_CREATED":    7,
+		"PROVISION_STATUS_ENROLLED":           8,
+		"PROVISION_STATUS_REACTIVATED":        9,
+		"PROVISION_STATUS_SPONSOR_NOT_ACTIVE": 10,
+		"PROVISION_STATUS_NOT_REACTIVATABLE":  11,
 	}
 )
 
@@ -548,6 +568,16 @@ type ProvisionCredentialRequest struct {
 	// Raw RFID UID bytes read from the new-member card (1–10 bytes).
 	// The server computes HMAC-SHA256(secret, credential_uid) before storing.
 	CredentialUid []byte `protobuf:"bytes,5,opt,name=credential_uid,json=credentialUid,proto3" json:"credential_uid,omitempty"`
+	// Raw RFID UID bytes of the sponsor: an active member who scanned first
+	// and confirmed by scanning again (1-10 bytes). Required: a request
+	// without a sponsor is refused (UNAUTHORIZED). Hashed like credential_uid.
+	SponsorCredentialUid []byte `protobuf:"bytes,8,opt,name=sponsor_credential_uid,json=sponsorCredentialUid,proto3" json:"sponsor_credential_uid,omitempty"`
+	// Replay protection, as on AccessRequest: 16 random bytes, single use, and
+	// the time the request was made (RFC 3339, same format as server_time),
+	// which must fall inside the server's window. Both are in the signed
+	// projection.
+	Nonce         []byte `protobuf:"bytes,9,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	RequestedAt   string `protobuf:"bytes,10,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -594,6 +624,27 @@ func (x *ProvisionCredentialRequest) GetCredentialUid() []byte {
 		return x.CredentialUid
 	}
 	return nil
+}
+
+func (x *ProvisionCredentialRequest) GetSponsorCredentialUid() []byte {
+	if x != nil {
+		return x.SponsorCredentialUid
+	}
+	return nil
+}
+
+func (x *ProvisionCredentialRequest) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *ProvisionCredentialRequest) GetRequestedAt() string {
+	if x != nil {
+		return x.RequestedAt
+	}
+	return ""
 }
 
 // Returned by the server after processing a provisioning request.
@@ -707,22 +758,31 @@ const file_portunus_v1_portunus_proto_rawDesc = "" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x1b\n" +
 	"\tmodule_id\x18\x05 \x01(\tR\bmoduleId\x12\x1f\n" +
 	"\vserver_time\x18\x06 \x01(\tR\n" +
-	"serverTime\"\xd0\x01\n" +
+	"serverTime\"\xbf\x02\n" +
 	"\x1aProvisionCredentialRequest\x12\x1b\n" +
 	"\tmodule_id\x18\x02 \x01(\tR\bmoduleId\x12%\n" +
-	"\x0ecredential_uid\x18\x05 \x01(\fR\rcredentialUidJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\roperator_uuidR\x0fcredential_hashR\arole_idR\x17operator_credential_uidR\x0eprovision_mode\"\x8c\x01\n" +
+	"\x0ecredential_uid\x18\x05 \x01(\fR\rcredentialUid\x124\n" +
+	"\x16sponsor_credential_uid\x18\b \x01(\fR\x14sponsorCredentialUid\x12\x14\n" +
+	"\x05nonce\x18\t \x01(\fR\x05nonce\x12!\n" +
+	"\frequested_at\x18\n" +
+	" \x01(\tR\vrequestedAtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\roperator_uuidR\x0fcredential_hashR\arole_idR\x17operator_credential_uidR\x0eprovision_mode\"\x8c\x01\n" +
 	"\x1bProvisionCredentialResponse\x12\x1f\n" +
 	"\vmember_uuid\x18\x01 \x01(\tR\n" +
 	"memberUuid\x124\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1c.portunus.v1.ProvisionStatusR\x06status\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail*\xb9\x02\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail*\xcb\x03\n" +
 	"\x0fProvisionStatus\x12 \n" +
 	"\x1cPROVISION_STATUS_UNSPECIFIED\x10\x00\x12%\n" +
 	"!PROVISION_STATUS_DUPLICATE_ACTIVE\x10\x02\x12'\n" +
 	"#PROVISION_STATUS_DUPLICATE_INACTIVE\x10\x03\x12&\n" +
 	"\"PROVISION_STATUS_DUPLICATE_PENDING\x10\x04\x12!\n" +
 	"\x1dPROVISION_STATUS_UNAUTHORIZED\x10\x05\x12$\n" +
-	" PROVISION_STATUS_PENDING_CREATED\x10\a\"\x04\b\x01\x10\x01\"\x04\b\x06\x10\x06*\x18PROVISION_STATUS_SUCCESS*\x1dPROVISION_STATUS_INVALID_ROLE2\x95\x02\n" +
+	" PROVISION_STATUS_PENDING_CREATED\x10\a\x12\x1d\n" +
+	"\x19PROVISION_STATUS_ENROLLED\x10\b\x12 \n" +
+	"\x1cPROVISION_STATUS_REACTIVATED\x10\t\x12'\n" +
+	"#PROVISION_STATUS_SPONSOR_NOT_ACTIVE\x10\n" +
+	"\x12&\n" +
+	"\"PROVISION_STATUS_NOT_REACTIVATABLE\x10\v\"\x04\b\x01\x10\x01\"\x04\b\x06\x10\x06*\x18PROVISION_STATUS_SUCCESS*\x1dPROVISION_STATUS_INVALID_ROLE2\x95\x02\n" +
 	"\x0fPortunusService\x12N\n" +
 	"\rSendHeartbeat\x12\x1d.portunus.v1.HeartbeatRequest\x1a\x1e.portunus.v1.HeartbeatResponse\x12H\n" +
 	"\rRequestAccess\x12\x1a.portunus.v1.AccessRequest\x1a\x1b.portunus.v1.AccessResponse\x12h\n" +

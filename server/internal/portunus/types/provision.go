@@ -6,7 +6,14 @@ package types
 // an admin approves it via the console.
 type ProvisionCredentialRequest struct {
 	ModuleID      string `json:"module_id"`
-	CredentialUID []byte `json:"credential_uid"` // raw UID (1–10 bytes)
+	CredentialUID []byte `json:"credential_uid"` // raw UID of the member's card (1–10 bytes)
+	// SponsorUID is the raw UID of the sponsor's card (1-10 bytes): an active
+	// member who scanned first and confirmed. Required.
+	SponsorUID []byte `json:"sponsor_credential_uid"`
+	// Nonce and RequestedAt are replay protection, checked by the transport
+	// before the service sees the request (as on AccessRequest).
+	Nonce       []byte `json:"nonce,omitempty"`
+	RequestedAt string `json:"requested_at,omitempty"`
 }
 
 // ProvisionStatus represents the outcome of a device-initiated provisioning request.
@@ -18,6 +25,10 @@ const (
 	ProvisionStatusDuplicateInactive ProvisionStatus = "duplicate_inactive"
 	ProvisionStatusDuplicatePending  ProvisionStatus = "duplicate_pending"
 	ProvisionStatusUnauthorized      ProvisionStatus = "unauthorized"
+	ProvisionStatusEnrolled          ProvisionStatus = "enrolled"
+	ProvisionStatusReactivated       ProvisionStatus = "reactivated"
+	ProvisionStatusSponsorNotActive  ProvisionStatus = "sponsor_not_active"
+	ProvisionStatusNotReactivatable  ProvisionStatus = "not_reactivatable"
 )
 
 // ProvisionCredentialResponse is the domain response for device-initiated provisioning.

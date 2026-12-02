@@ -41,6 +41,9 @@ static constexpr uint32_t CAP_ON = 1, CAP_STRIDE = 3, CAP_PULSES = 3, CAP_CYCLE 
 /* PEU_ARMED_ENROLL: 500 ms on / 500 ms off. */
 static constexpr uint32_t ENROLL_HALF = 10;
 
+/* PEU_AWAIT_CONFIRM: 250 ms on / 250 ms off. */
+static constexpr uint32_t CONFIRM_HALF = 5;
+
 /* PEU_RESULT_PENDING: 3x slow blinks, 200 ms on / 600 ms off. */
 static constexpr uint32_t PENDING_ON = 4, PENDING_CYCLE = 16, PENDING_COUNT = 3;
 
@@ -51,6 +54,7 @@ led_pattern_kind_t led_pattern_kind(feedback_type_t type)
     switch (type) {
     case ft::ACCESS_GRANTED:
     case ft::ACCESS_DENIED:
+    case ft::PEU_RESULT_CANCELLED:
     case ft::PROVISIONING_SUCCESS:
     case ft::PROVISIONING_DUPLICATE:
     case ft::PROVISIONING_UNAUTHORIZED:
@@ -67,6 +71,8 @@ led_pattern_kind_t led_pattern_kind(feedback_type_t type)
     case ft::PEU_IDLE:
     case ft::PEU_ARMED_CAPTURE:
     case ft::PEU_ARMED_ENROLL:
+    case ft::PEU_AWAIT_MEMBER:
+    case ft::PEU_AWAIT_CONFIRM:
     case ft::PEU_RESULT_ERROR:
         return led_pattern_kind_t::CONTINUOUS;
     case ft::CARD_READ:
@@ -81,7 +87,8 @@ uint32_t led_pattern_length(feedback_type_t type)
 {
     switch (type) {
     case ft::ACCESS_GRANTED:            return GRANTED_ON;
-    case ft::ACCESS_DENIED:             return DENIED_CYCLE * DENIED_COUNT;
+    case ft::ACCESS_DENIED:
+    case ft::PEU_RESULT_CANCELLED:      return DENIED_CYCLE * DENIED_COUNT;
     case ft::PROVISIONING_SUCCESS:
     case ft::PEU_RESULT_SUCCESS:        return SUCCESS_CYCLE * SUCCESS_COUNT;
     case ft::PROVISIONING_DUPLICATE:
@@ -97,7 +104,9 @@ uint32_t led_pattern_length(feedback_type_t type)
     case ft::PROVISIONING_AWAITING:     return PROV_AWAIT_HALF * 2;
     case ft::PEU_IDLE:                  return PEU_IDLE_CYCLE;
     case ft::PEU_ARMED_CAPTURE:         return CAP_CYCLE;
-    case ft::PEU_ARMED_ENROLL:          return ENROLL_HALF * 2;
+    case ft::PEU_ARMED_ENROLL:
+    case ft::PEU_AWAIT_MEMBER:          return ENROLL_HALF * 2;
+    case ft::PEU_AWAIT_CONFIRM:         return CONFIRM_HALF * 2;
     default:                            return 0;
     }
 }
@@ -115,7 +124,8 @@ bool led_pattern_level(feedback_type_t type, uint32_t tick)
     switch (type) {
     case ft::CARD_READ:                 return true;
     case ft::ACCESS_GRANTED:            return tick < GRANTED_ON;
-    case ft::ACCESS_DENIED:             return tick < len && pos % DENIED_CYCLE < DENIED_ON;
+    case ft::ACCESS_DENIED:
+    case ft::PEU_RESULT_CANCELLED:      return tick < len && pos % DENIED_CYCLE < DENIED_ON;
     case ft::PROVISIONING_SUCCESS:
     case ft::PEU_RESULT_SUCCESS:        return tick < len && pos % SUCCESS_CYCLE < SUCCESS_ON;
     case ft::PROVISIONING_DUPLICATE:
@@ -134,7 +144,9 @@ bool led_pattern_level(feedback_type_t type, uint32_t tick)
     case ft::PEU_IDLE:                  return double_pulse(pos);
     case ft::PROVISIONING_AWAITING:     return pos < PROV_AWAIT_HALF;
     case ft::PEU_ARMED_CAPTURE:         return pos < CAP_STRIDE * CAP_PULSES && pos % CAP_STRIDE < CAP_ON;
-    case ft::PEU_ARMED_ENROLL:          return pos < ENROLL_HALF;
+    case ft::PEU_ARMED_ENROLL:
+    case ft::PEU_AWAIT_MEMBER:          return pos < ENROLL_HALF;
+    case ft::PEU_AWAIT_CONFIRM:         return pos < CONFIRM_HALF;
     default:                            return false;
     }
 }
