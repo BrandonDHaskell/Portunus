@@ -60,10 +60,11 @@ ACCESS_POINT runtime flow:
 - Server communication over gRPC (HTTP/2 + TLS via nghttp2) with HMAC request signing, nonce and timestamp replay protection, and signed access decisions
 - The server also accepts the same protobuf messages over HTTP/1.1 for other clients
 - Go server with heartbeat ingestion, access decision engine, member management, and admin REST API
-- Admin web UI at `/admin/ui/` for managing members, credentials, modules, and authorizations
+- Admin web UI at `/admin/ui/`: a dashboard of what needs attention, access and audit logs with filters, and the lifecycle flows for members, doors, modules (including hardware replacement), console accounts and roles
+- Host-side recovery of a locked-out console account (`portunus-server admin reset-password`)
 - Session-cookie-based admin authentication (login, logout, change-password) with forced first-login reset
 - Members with per-door authorization grants decide who opens which door; role-based permissions (RBAC) control what each admin console account may do
-- SQLite persistence with embedded migrations applied at startup, serialized writes, and heartbeat pruning
+- SQLite persistence with embedded migrations applied at startup (the server refuses a schema it does not know), serialized writes, and heartbeat pruning; records are kept, not deleted
 - Credential registration with keyed HMAC-SHA256 hashing (raw UIDs never stored)
 - Module commissioning, revocation, and door management via admin API
 - Kconfig for build-time settings (module variant, pins, timing, security); per-device settings (WiFi, server address, HMAC secret) in NVS; the module ID comes from the chip's factory MAC

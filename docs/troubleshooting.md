@@ -301,7 +301,7 @@ The reed switch is reporting that the door is already closed. Check:
 ### Admin UI is unreachable at `/admin/ui/`
 
 1. Confirm the server is running and listening on the expected address/port.
-2. In dev mode the address is `http://localhost:8080/admin/ui/`.
+2. In the `local` profile the address is `http://localhost:8080/admin/ui/` without a certificate, or `https://localhost:8080/admin/ui/` with one (as in [Getting started](getting_started.md)).
 3. In production with TLS the address is `https://<server-ip>:8443/admin/ui/`. Your browser will warn about the self-signed certificate — use `--cacert certs/ca.pem` with curl, or import `certs/ca.pem` into your browser's trust store.
 
 ---

@@ -252,8 +252,11 @@ The server follows a conventional Go layered architecture: transport → service
         │ AuthService         │    session-based admin authentication
         │ AdminUserService    │    admin user accounts and role assignment
         │ RoleService         │    role and permission management
-        │ MemberAccessService │    member lifecycle (provision, disable, archive)
+        │ MemberAccessService │    member lifecycle (provision, label, disable, archive)
         │ DoorAuthorizationService │ per-member per-door authorization grants
+        │ DashboardService    │    read-only: what needs attention now
+        │ AccessLogService    │    read-only: door decisions, filtered and paged
+        │ AuditLogService     │    read-only: console and system actions
         │ DeviceRegistry      │    IsKnown() / NoteSeen() for module identity
         │ DeviceAuthMonitor   │    per-module count of failed request signatures
         │ HeartbeatPruner     │    background goroutine, retention-based cleanup
@@ -267,8 +270,8 @@ The server follows a conventional Go layered architecture: transport → service
         │                     │
         │ HeartbeatStore      │    UpsertHeartbeat, PruneOlderThan
         │ DeviceStore         │    IsKnown, MarkSeen
-        │ AccessEventStore    │    RecordEvent (access decision audit)
-        │ AuditStore          │    admin action audit log
+        │ AccessEventStore    │    RecordEvent, ListEvents (door decisions)
+        │ AuditStore          │    RecordAuditEntry, ListAudit (admin actions)
         │ ModuleAdminStore    │    CommissionModule, RevokeModule, door register/retire
         │ AdminUserStore      │    admin user account records
         │ SessionStore        │    active session persistence
@@ -289,9 +292,17 @@ The server follows a conventional Go layered architecture: transport → service
 
 The server exposes two concurrent transport interfaces, both delegating to the same service layer:
 
-**HTTP (httpapi/)**: Handles device endpoints (`POST /v1/heartbeat`, `POST /v1/access_request`, `POST /v1/provision_credential`) and admin endpoints (`/admin/v1/*`). An admin web UI is served at `/admin/ui/`. Device endpoints accept both JSON and protobuf (`application/x-protobuf`) request bodies. Admin API endpoints are JSON-only. The middleware chain applies logging → session resolution → HMAC signature verification and, for access requests, the nonce and timestamp replay check (device paths only) → routing.
+**HTTP (httpapi/)**: Handles device endpoints (`POST /v1/heartbeat`, `POST /v1/access_request`, `POST /v1/provision_credential`) and admin endpoints (`/admin/v1/*`). An admin web UI is served at `/admin/ui/` (described below). Device endpoints accept both JSON and protobuf (`application/x-protobuf`) request bodies. Admin API endpoints are JSON-only. The middleware chain applies logging → session resolution → HMAC signature verification and, for access requests, the nonce and timestamp replay check (device paths only) → routing.
 
 **gRPC (grpcapi/)**: Implements `PortunusService` with `SendHeartbeat`, `RequestAccess` and `ProvisionCredential`. This is the transport current firmware uses. Runs on a separate port and co-exists with the HTTP server, with the same TLS cert. Uses interceptors for logging, HMAC verification and replay checks. Enabled by setting `PORTUNUS_GRPC_ADDR`.
+
+**Admin web UI (httpapi/ui*.go)**: Server-rendered HTML with htmx, using the same session cookie and RBAC checks as the admin REST API, and calling the same services. Its pages:
+
+- **Dashboard** (`/admin/ui/`): what needs attention now: module health (stale after `PORTUNUS_MODULE_STALE_AFTER_SECONDS` without contact, or failing request signatures), pending enrollments, denials in the last 24 hours with the latest listed, and a warning when door decisions are not being recorded.
+- **Access log** (`/admin/ui/access-events`) and **audit log** (`/admin/ui/audit`): filtered, keyset-paged lists of door decisions and of console and system actions. Each member, door and module page has an Activity panel from the access log; each member, door, module, console account and role page has a History panel from the audit log.
+- **Members, doors, modules, console accounts and roles**: list pages with filters, plus the lifecycle flows: approve a pending member, label, disable and archive a member; register and retire a door; commission, replace and revoke a module; create, disable, expire and reset the password of a console account, and link it to a member; create, edit, archive and restore a role.
+
+A locked-out console can be recovered on the host with `portunus-server admin reset-password` (see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account)).
 
 Both transports share one replay store, so a nonce cannot be replayed across them, and both sign access decisions through `internal/devicesig`.
 
@@ -305,13 +316,15 @@ Both transports convert protobuf/JSON requests into domain types (`types.Heartbe
 
 **ProvisionService**: Handles `ProvisionCredential` from provisioning consoles: checks the module is a commissioned provisioning console, hashes the raw UID with `HashCredentialID`, and creates a `pending_authorization` member for an admin to approve.
 
-**AdminService**: Module and door lifecycle: commission a discovered module (its type and door are then fixed), edit its display name and location, revoke it (permanent); register and retire doors (permanent, IDs never reused). Nothing is deleted. Every change is written to the admin audit log. Credentials are not managed here: they belong to members (`MemberAccessService`).
+**AdminService**: Module and door lifecycle: commission a discovered module (its type and door are then fixed), edit its display name and location, replace its hardware (a discovered module takes over its door, type and name, and the old one is revoked, in one transaction), revoke it (permanent); register and retire doors (permanent, IDs never reused). Nothing is deleted. Every change is written to the admin audit log. Credentials are not managed here: they belong to members (`MemberAccessService`).
 
 **AuthService / AdminUserService / RoleService**: Session-based admin authentication. `AuthService` handles login, logout, and session validation via a session cookie. `AdminUserService` manages admin user accounts and their role assignments. `RoleService` manages roles and the permission sets attached to them.
 
 **MemberAccessService**: Member lifecycle management. Handles creating members (optional expiry and inactivity limit; members have no role), attaching a credential (the raw UID is hashed with `HashCredentialID`; it is never stored), approving pending members, disabling, and archiving. Interacts with the `ExpiryWorker` for time-based expiry.
 
 **DoorAuthorizationService**: Manages per-member per-door authorization grants. An authorization records which member may open which physical door, who granted it, and an optional expiry. Revocation records `revoked_at` and the revoking admin's UUID. Because grants name doors, replacing the module on a door changes nobody's access.
+
+**DashboardService / AccessLogService / AuditLogService**: Read-only services behind the dashboard, the two log pages and the Activity and History panels. They never write; who may read is checked by the caller (`access_log.list`, `audit_log.list`).
 
 **DeviceRegistry**: Thin wrapper around `DeviceStore` that defines the "known" predicate: a module is known if it is commissioned, enabled, and not revoked. Unknown modules still get their heartbeats and access attempts recorded (for observability), but access is always denied.
 
@@ -404,7 +417,7 @@ The admin console tables (accounts, roles, permissions, sessions and the admin `
 
 The database uses WAL (Write-Ahead Logging) journal mode for concurrent read/write access, `synchronous=NORMAL` for a performance/safety balance, and a 5-second busy timeout. Foreign keys are enforced. Indexes cover the primary query patterns: module lookups by last_seen, heartbeat queries by module+time, access event queries by module+time and credential+time, and retention-based pruning by timestamp.
 
-Schema migrations are embedded in the server binary and applied automatically on startup inside transactions. Each migration is tracked in a `schema_migrations` table. Migrations are forward-only (there are no down migrations), and some drop or rebuild tables (for example 0016, 0018 and 0023), so an older server binary is not guaranteed to run against a newer schema: back up the database before upgrading.
+Schema migrations are embedded in the server binary and applied automatically on startup inside transactions. Each migration is tracked in a `schema_migrations` table. Migrations are forward-only (there are no down migrations), and some drop or rebuild tables (for example 0016, 0018 and 0023). At startup the server checks the schema: it applies migrations it knows that are pending, and refuses to start if the database has migrations it does not know (a downgrade or the wrong file). Back up the database before upgrading.
 
 ---
 
