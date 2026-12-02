@@ -53,6 +53,8 @@ type ModuleDetails struct {
 // ModuleAdminStore extends DeviceStore with admin operations. Modules and
 // doors are never deleted, so an ID can never come back.
 type ModuleAdminStore interface {
+	ModulePager
+
 	// CommissionModule commissions a discovered module (one that has
 	// reported in but was never commissioned or revoked) with its fixed type
 	// and door. doorID is empty for a PEU. Returns ErrNotFound,

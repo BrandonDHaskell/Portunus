@@ -28,6 +28,8 @@ type AdminUserRecord struct {
 
 // AdminUserStore manages server operator accounts.
 type AdminUserStore interface {
+	AdminUserPager
+
 	// CreateAdminUser inserts a new admin user with the given role.
 	// Returns ErrUsernameAlreadyExists if the username is taken.
 	CreateAdminUser(ctx context.Context, uuid, username, passwordHash, roleID string) error

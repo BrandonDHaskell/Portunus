@@ -4,6 +4,32 @@
   <h1>Admin Users</h1>
   <a class="btn btn-primary" href="/admin/ui/users/new">+ New User</a>
 </div>
+<form class="form-row card" method="GET" action="/admin/ui/users" id="list-filters"
+      hx-get="/admin/ui/users" hx-target="#list-results" hx-select="#list-results" hx-swap="outerHTML" hx-push-url="true">
+  <div class="form-group m-0 grow">
+    <label for="f-q">Search</label>
+    <input id="f-q" name="q" type="search" value="{{.List.Filter.Get "q"}}" placeholder="Username">
+  </div>
+  <div class="form-group m-0">
+    <label for="f-role">Role</label>
+    <select id="f-role" name="role">
+      <option value="">Any</option>
+      {{range .Roles}}<option value="{{.RoleID}}" {{if eq ($.List.Filter.Get "role") .RoleID}}selected{{end}}>{{.Name}}</option>{{end}}
+    </select>
+  </div>
+  <div class="form-group m-0">
+    <label for="f-enabled">Status</label>
+    <select id="f-enabled" name="enabled">
+      <option value="" {{if eq ($.List.Filter.Get "enabled") ""}}selected{{end}}>Any</option>
+      <option value="yes" {{if eq ($.List.Filter.Get "enabled") "yes"}}selected{{end}}>Enabled</option>
+      <option value="no" {{if eq ($.List.Filter.Get "enabled") "no"}}selected{{end}}>Disabled</option>
+    </select>
+  </div>
+  <button class="btn btn-primary" type="submit">Filter</button>
+  <a class="btn btn-secondary" href="/admin/ui/users">Clear</a>
+</form>
+<div id="list-results">
+{{template "listError" .List}}
 <table>
   <thead>
     <tr>
@@ -50,4 +76,6 @@
   {{end}}
   </tbody>
 </table>
+{{template "listPager" .List}}
+</div>
 {{end}}

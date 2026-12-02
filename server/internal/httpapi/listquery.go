@@ -4,11 +4,12 @@ import (
 	"errors"
 	"fmt"
 	"net/url"
-	"regexp"
 	"slices"
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 // List pages show newest first and page with a keyset cursor, not an offset:
@@ -31,8 +32,23 @@ type pageCursor struct {
 	Tie string
 }
 
-// tieRe bounds what a cursor can carry into a query and back into a URL.
-var tieRe = regexp.MustCompile(`^[A-Za-z0-9-]{1,64}$`)
+// maxTieLen bounds a cursor's tiebreak. The tiebreak is a row's ID (a UUID,
+// a module ID, a door ID), and door IDs have no character rules, so any
+// printable text is allowed: it only ever reaches SQL as a bound argument
+// and a URL through url.Values encoding.
+const maxTieLen = 128
+
+func validTie(tie string) bool {
+	if tie == "" || len(tie) > maxTieLen || !utf8.ValidString(tie) {
+		return false
+	}
+	for _, r := range tie {
+		if unicode.IsControl(r) {
+			return false
+		}
+	}
+	return true
+}
 
 // String encodes the cursor for a ?before= value: "123" or "1733000000000.uuid".
 func (c pageCursor) String() string {
@@ -49,7 +65,7 @@ func parsePageCursor(s string) (pageCursor, error) {
 	if err != nil || key < 0 {
 		return pageCursor{}, errors.New("invalid page cursor")
 	}
-	if hasTie && !tieRe.MatchString(tie) {
+	if hasTie && !validTie(tie) {
 		return pageCursor{}, errors.New("invalid page cursor")
 	}
 	return pageCursor{Key: key, Tie: tie}, nil

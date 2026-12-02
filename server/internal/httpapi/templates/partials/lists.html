@@ -1,0 +1,9 @@
+{{/* Shared by the paged list pages. Takes a *UIList. */}}
+{{define "listError"}}{{with .}}{{if .Error}}<div class="flash error" role="alert">Invalid filter: {{.Error}}</div>{{end}}{{end}}{{end}}
+
+{{define "listPager"}}{{with .}}{{if or .NewestURL .OlderURL}}
+<div class="actions mt-2">
+  {{if .NewestURL}}<a class="btn btn-secondary btn-sm" href="{{.NewestURL}}">← Newest</a>{{end}}
+  {{if .OlderURL}}<a class="btn btn-secondary btn-sm" href="{{.OlderURL}}" id="list-older">Older →</a>{{end}}
+</div>
+{{end}}{{end}}{{end}}

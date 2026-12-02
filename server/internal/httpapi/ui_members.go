@@ -15,22 +15,6 @@ import (
 
 // ── List ─────────────────────────────────────────────────────────────────────
 
-// handleUIMembersList serves GET /admin/ui/members.
-func (s *Server) handleUIMembersList(w http.ResponseWriter, r *http.Request) {
-	d := newUIPageData(r, "members")
-
-	recs, err := s.memberAccessService.ListMembers(r.Context())
-	if err != nil {
-		s.logger.Printf("ui list members: %v", err)
-		d.Flash = "Failed to load members."
-		d.FlashType = "error"
-	} else {
-		d.Members = memberRecsToInfos(recs)
-	}
-
-	render.render(w, "members_list", d)
-}
-
 // handleUIMembersPending serves GET /admin/ui/members/pending.
 func (s *Server) handleUIMembersPending(w http.ResponseWriter, r *http.Request) {
 	d := newUIPageData(r, "members")

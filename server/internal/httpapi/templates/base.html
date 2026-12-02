@@ -15,7 +15,7 @@
   <a href="/admin/ui/users" {{if eq .ActivePage "users"}}class="active"{{end}}>Users</a>
   <a href="/admin/ui/roles" {{if eq .ActivePage "roles"}}class="active"{{end}}>Roles</a>
   <a href="/admin/ui/members" {{if eq .ActivePage "members"}}class="active"{{end}}>Members</a>
-  <a href="/admin/ui/members/pending" {{if eq .ActivePage "pending"}}class="active"{{end}}>Pending</a>
+  <a href="/admin/ui/members/pending" {{if eq .ActivePage "pending"}}class="active"{{end}}>Pending{{if .PendingBadge}} <span class="badge badge-yellow" id="nav-pending" title="Captures waiting for approval">{{.PendingBadge}}</span>{{end}}</a>
   <a href="/admin/ui/modules" {{if eq .ActivePage "modules"}}class="active"{{end}}>Modules</a>
   <a href="/admin/ui/doors" {{if eq .ActivePage "doors"}}class="active"{{end}}>Doors</a>
   {{if .Session.HasPermission "access_log.list"}}<a href="/admin/ui/access-events" {{if eq .ActivePage "access-log"}}class="active"{{end}}>Access log</a>{{end}}

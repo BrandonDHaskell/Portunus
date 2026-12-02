@@ -138,6 +138,7 @@ tr:hover td { background: var(--row-hover); }
 input[type="text"],
 input[type="password"],
 input[type="date"],
+input[type="search"],
 select,
 textarea {
   width: 100%;

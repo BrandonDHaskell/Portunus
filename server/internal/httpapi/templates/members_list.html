@@ -7,6 +7,36 @@
     <a class="btn btn-primary" href="/admin/ui/members/new">+ Provision Member</a>
   </div>
 </div>
+<form class="form-row card" method="GET" action="/admin/ui/members" id="list-filters"
+      hx-get="/admin/ui/members" hx-target="#list-results" hx-select="#list-results" hx-swap="outerHTML" hx-push-url="true">
+  <div class="form-group m-0 grow">
+    <label for="f-q">Search</label>
+    <input id="f-q" name="q" type="search" value="{{.List.Filter.Get "q"}}" placeholder="Label or UUID">
+  </div>
+  <div class="form-group m-0">
+    <label for="f-status">Status</label>
+    <select id="f-status" name="status">
+      <option value="" {{if eq ($.List.Filter.Get "status") ""}}selected{{end}}>Any</option>
+      <option value="active" {{if eq ($.List.Filter.Get "status") "active"}}selected{{end}}>Active</option>
+      <option value="suspended" {{if eq ($.List.Filter.Get "status") "suspended"}}selected{{end}}>Suspended</option>
+      <option value="expired" {{if eq ($.List.Filter.Get "status") "expired"}}selected{{end}}>Expired</option>
+      <option value="archived" {{if eq ($.List.Filter.Get "status") "archived"}}selected{{end}}>Archived</option>
+    </select>
+  </div>
+  <div class="form-group m-0">
+    <label for="f-provisioning">Provisioning</label>
+    <select id="f-provisioning" name="provisioning">
+      <option value="" {{if eq ($.List.Filter.Get "provisioning") ""}}selected{{end}}>Any</option>
+      <option value="pending_authorization" {{if eq ($.List.Filter.Get "provisioning") "pending_authorization"}}selected{{end}}>Pending</option>
+      <option value="active" {{if eq ($.List.Filter.Get "provisioning") "active"}}selected{{end}}>Active</option>
+      <option value="incomplete" {{if eq ($.List.Filter.Get "provisioning") "incomplete"}}selected{{end}}>Incomplete</option>
+    </select>
+  </div>
+  <button class="btn btn-primary" type="submit">Filter</button>
+  <a class="btn btn-secondary" href="/admin/ui/members">Clear</a>
+</form>
+<div id="list-results">
+{{template "listError" .List}}
 <table>
   <thead>
     <tr>
@@ -57,4 +87,6 @@
   {{end}}
   </tbody>
 </table>
+{{template "listPager" .List}}
+</div>
 {{end}}

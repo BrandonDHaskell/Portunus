@@ -10,22 +10,6 @@ import (
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 )
 
-// handleUIUsersList serves GET /admin/ui/users.
-func (s *Server) handleUIUsersList(w http.ResponseWriter, r *http.Request) {
-	d := newUIPageData(r, "users")
-
-	users, err := s.adminUserService.ListUsers(r.Context())
-	if err != nil {
-		s.logger.Printf("ui list users: %v", err)
-		d.Flash = "Failed to load users."
-		d.FlashType = "error"
-	} else {
-		d.Users = users
-	}
-
-	render.render(w, "users_list", d)
-}
-
 // handleUIUsersNew serves GET /admin/ui/users/new.
 func (s *Server) handleUIUsersNew(w http.ResponseWriter, r *http.Request) {
 	d := newUIPageData(r, "users")

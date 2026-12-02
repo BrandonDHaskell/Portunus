@@ -76,8 +76,11 @@ type UIPageData struct {
 	DeviceAuthFailure *service.DeviceAuthFailure
 	Doors             []types.DoorInfo
 	Door              *types.DoorInfo
-	// ShowAll includes revoked modules / retired doors in list pages.
-	ShowAll bool
+	// PendingBadge is the pending-enrollment count shown on the Members nav
+	// link; 0 hides it (or the session may not list members).
+	PendingBadge int
+	// List is a filtered, paged list page's state.
+	List *UIList
 }
 
 // HasPerm returns true if the given permission is in Role.Permissions.
@@ -150,9 +153,10 @@ func (uiRenderer) render(w http.ResponseWriter, page string, data *UIPageData) {
 // newUIPageData builds a UIPageData pre-filled with session and optional flash.
 func newUIPageData(r *http.Request, activePage string) *UIPageData {
 	d := &UIPageData{
-		Session:    sessionFromContext(r.Context()),
-		ActivePage: activePage,
-		Form:       map[string]string{},
+		Session:      sessionFromContext(r.Context()),
+		ActivePage:   activePage,
+		Form:         map[string]string{},
+		PendingBadge: pendingBadgeFrom(r.Context()),
 	}
 	// Read flash from query params (?flash=msg&ft=success).
 	if f := r.URL.Query().Get("flash"); f != "" {

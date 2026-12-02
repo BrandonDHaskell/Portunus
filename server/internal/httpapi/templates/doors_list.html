@@ -3,11 +3,29 @@
 <div class="page-header">
   <h1>Doors</h1>
   <div class="actions">
-    {{if .ShowAll}}<a class="btn btn-secondary" href="/admin/ui/doors">Hide retired</a>{{else}}<a class="btn btn-secondary" href="/admin/ui/doors?all=1">Show retired</a>{{end}}
     <a class="btn btn-primary" href="/admin/ui/doors/new">+ Register Door</a>
   </div>
 </div>
 <p class="text-muted">Members are granted access to doors. Retiring a door is permanent and its ID is never reused.</p>
+<form class="form-row card" method="GET" action="/admin/ui/doors" id="list-filters"
+      hx-get="/admin/ui/doors" hx-target="#list-results" hx-select="#list-results" hx-swap="outerHTML" hx-push-url="true">
+  <div class="form-group m-0 grow">
+    <label for="f-q">Search</label>
+    <input id="f-q" name="q" type="search" value="{{.List.Filter.Get "q"}}" placeholder="ID, name or location">
+  </div>
+  <div class="form-group m-0">
+    <label for="f-state">State</label>
+    <select id="f-state" name="state">
+      <option value="" {{if eq ($.List.Filter.Get "state") ""}}selected{{end}}>In service</option>
+      <option value="all" {{if eq ($.List.Filter.Get "state") "all"}}selected{{end}}>All, retired too</option>
+      <option value="retired" {{if eq ($.List.Filter.Get "state") "retired"}}selected{{end}}>Retired</option>
+    </select>
+  </div>
+  <button class="btn btn-primary" type="submit">Filter</button>
+  <a class="btn btn-secondary" href="/admin/ui/doors">Clear</a>
+</form>
+<div id="list-results">
+{{template "listError" .List}}
 <table>
   <thead>
     <tr>
@@ -36,4 +54,6 @@
   {{end}}
   </tbody>
 </table>
+{{template "listPager" .List}}
+</div>
 {{end}}

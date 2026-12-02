@@ -12,31 +12,7 @@ import (
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 )
 
-// showAll reports whether a list page should include revoked modules or
-// retired doors (?all=1). They are permanent, so they are hidden, not gone.
-func showAll(r *http.Request) bool { return r.URL.Query().Get("all") == "1" }
-
 // ── Module list ───────────────────────────────────────────────────────────────
-
-func (s *Server) handleUIModulesList(w http.ResponseWriter, r *http.Request) {
-	d := newUIPageData(r, "modules")
-	d.ShowAll = showAll(r)
-
-	mods, err := s.adminService.ListModules(r.Context())
-	if err != nil {
-		s.logger.Printf("ui list modules: %v", err)
-		d.Flash = "Failed to load modules."
-		d.FlashType = "error"
-	} else {
-		for _, m := range mods {
-			if d.ShowAll || m.Status != types.ModuleStatusRevoked {
-				d.Modules = append(d.Modules, m)
-			}
-		}
-	}
-
-	render.render(w, "modules_list", d)
-}
 
 // ── Module detail ─────────────────────────────────────────────────────────────
 
@@ -187,26 +163,6 @@ func (s *Server) handleUIModulesRevoke(w http.ResponseWriter, r *http.Request) {
 }
 
 // ── Doors list ────────────────────────────────────────────────────────────────
-
-func (s *Server) handleUIDoorsList(w http.ResponseWriter, r *http.Request) {
-	d := newUIPageData(r, "doors")
-	d.ShowAll = showAll(r)
-
-	doors, err := s.adminService.ListDoors(r.Context())
-	if err != nil {
-		s.logger.Printf("ui list doors: %v", err)
-		d.Flash = "Failed to load doors."
-		d.FlashType = "error"
-	} else {
-		for _, door := range doors {
-			if d.ShowAll || !door.Retired {
-				d.Doors = append(d.Doors, door)
-			}
-		}
-	}
-
-	render.render(w, "doors_list", d)
-}
 
 // ── Door detail ───────────────────────────────────────────────────────────────
 
