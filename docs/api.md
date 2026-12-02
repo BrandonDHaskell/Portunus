@@ -671,6 +671,58 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
 
 ---
 
+### Audit log
+
+Changes made through the console and the system's automatic actions, newest first. Read-only: there is no route to edit or delete entries. Requires `audit_log.list` (seeded for `admin`, `operator` and `viewer`). The admin UI shows the same data at `/admin/ui/audit`, and a History panel on each member, door, module, console account and role page.
+
+#### GET /admin/v1/audit
+
+All query parameters are optional and combine with AND:
+
+| Parameter | Meaning |
+|---|---|
+| `actor` | Admin user UUID |
+| `action` | One action, such as `door_auth.granted` (the list is `service.AuditActions()`; `docs/security.md` groups them by area) |
+| `resource_type`, `resource` | The entry's resource: `member` (also matches the expiry worker's `member_access` entries), `door`, `door_authorization` (resource is the door), `module`, `admin_user` or `role`, and its ID |
+| `subject`, `subject_id` | A History panel's selection: `member`, `door`, `module`, `admin_user` or `role`, and its ID. Wider than the resource: a member's History includes door grants naming it, and a door's includes grants on it |
+| `result` | `success` or `failure` |
+| `since`, `until` | As for the access log: a date, a minute or RFC 3339, UTC; `until` exclusive, a date in `until` includes that day |
+| `before` | Page cursor: the `next_before` of the previous page (`<occurred_at_ms>.<id>`) |
+| `limit` | 1 to 200, default 50 |
+
+A malformed parameter returns `400 invalid_query` with a message naming it.
+
+**Response (200):**
+
+```json
+{
+  "ok": true,
+  "entries": [
+    {
+      "id": "0d6b3f5e-6a51-4f4e-9b5e-3e0c1f2a9b10",
+      "occurred_at": "2026-12-02T10:15:03.412Z",
+      "actor_uuid": "a1b2c3d4-...",
+      "actor_type": "admin",
+      "actor_username": "olivia",
+      "action": "door_auth.granted",
+      "resource_type": "door_authorization",
+      "resource_id": "front",
+      "resource_name": "Front Door",
+      "member_uuid": "550e8400-e29b-41d4-a716-446655440000",
+      "member_label": "Ada Lovelace",
+      "result": "success",
+      "details": "{\"member_uuid\":\"550e8400-...\",\"door_id\":\"front\"}",
+      "ip_address": "10.0.0.12:51544"
+    }
+  ],
+  "next_before": "1764670503412.0d6b3f5e-6a51-4f4e-9b5e-3e0c1f2a9b10"
+}
+```
+
+`details` is the recorded text: JSON for most actions, plain text for some older console-account entries. `member_uuid` and `member_label` are set on door grant entries, whose resource is the door. `actor_type` is `system` for automatic actions (expiry, stale capture cleanup), with no actor UUID.
+
+---
+
 ### System health
 
 #### GET /admin/v1/health

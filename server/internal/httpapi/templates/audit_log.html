@@ -1,0 +1,74 @@
+{{define "title"}}Audit log — Portunus Admin{{end}}
+{{define "content"}}
+{{with .AuditLog}}
+<div class="page-header"><h1>Audit log</h1></div>
+
+<div class="card">
+  <form class="form-row" method="GET" action="/admin/ui/audit" id="audit-filters"
+        hx-get="/admin/ui/audit" hx-target="#audit-results" hx-select="#audit-results" hx-swap="outerHTML" hx-push-url="true">
+    {{with .Filter.Get "subject"}}<input type="hidden" name="subject" value="{{.}}">{{end}}
+    {{with .Filter.Get "subject_id"}}<input type="hidden" name="subject_id" value="{{.}}">{{end}}
+    <div class="form-group m-0">
+      <label for="f-actor">Who</label>
+      <select id="f-actor" name="actor">
+        <option value="">Anyone</option>
+        {{range .Actors}}<option value="{{.Value}}" {{if eq ($.AuditLog.Filter.Get "actor") .Value}}selected{{end}}>{{.Text}}</option>{{end}}
+      </select>
+    </div>
+    <div class="form-group m-0">
+      <label for="f-action">What</label>
+      <select id="f-action" name="action">
+        <option value="">Any action</option>
+        {{range .Actions}}<option value="{{.Value}}" {{if eq ($.AuditLog.Filter.Get "action") .Value}}selected{{end}}>{{.Text}}</option>{{end}}
+      </select>
+    </div>
+    <div class="form-group m-0">
+      <label for="f-rtype">On</label>
+      <select id="f-rtype" name="resource_type">
+        <option value="">Anything</option>
+        {{range .ResourceTypes}}<option value="{{.Value}}" {{if eq ($.AuditLog.Filter.Get "resource_type") .Value}}selected{{end}}>{{.Text}}</option>{{end}}
+      </select>
+    </div>
+    <div class="form-group m-0">
+      <label for="f-resource">ID</label>
+      <input id="f-resource" name="resource" type="text" class="font-mono" value="{{.Filter.Get "resource"}}" placeholder="Any">
+    </div>
+    <div class="form-group m-0">
+      <label for="f-result">Result</label>
+      <select id="f-result" name="result">
+        <option value="">Any</option>
+        <option value="success" {{if eq (.Filter.Get "result") "success"}}selected{{end}}>Done</option>
+        <option value="failure" {{if eq (.Filter.Get "result") "failure"}}selected{{end}}>Refused</option>
+      </select>
+    </div>
+    <div class="form-group m-0">
+      <label for="f-since">From</label>
+      <input id="f-since" name="since" type="date" value="{{dateValue (.Filter.Get "since")}}">
+    </div>
+    <div class="form-group m-0">
+      <label for="f-until">To (inclusive)</label>
+      <input id="f-until" name="until" type="date" value="{{dateValue (.Filter.Get "until")}}">
+    </div>
+    <button class="btn btn-primary" type="submit">Filter</button>
+    <a class="btn btn-secondary" href="/admin/ui/audit">Clear</a>
+  </form>
+  <p class="text-muted text-sm mt-1 mb-0">Times are UTC. Changes to the console, newest first. The log is read-only.</p>
+</div>
+
+<div id="audit-results">
+  {{if .Error}}<div class="flash error" role="alert">Invalid filter: {{.Error}}</div>
+  {{else}}
+  {{if .SubjectText}}<p class="text-muted">History of {{.SubjectText}}, including door access granted or revoked on it. <a href="/admin/ui/audit">Show everything</a></p>{{end}}
+  <div class="card">
+    {{template "auditTable" .Table}}
+    {{if or .NewestURL .OlderURL}}
+    <div class="actions mt-2">
+      {{if .NewestURL}}<a class="btn btn-secondary btn-sm" href="{{.NewestURL}}">← Newest</a>{{end}}
+      {{if .OlderURL}}<a class="btn btn-secondary btn-sm" href="{{.OlderURL}}" id="audit-older">Older →</a>{{end}}
+    </div>
+    {{end}}
+  </div>
+  {{end}}
+</div>
+{{end}}
+{{end}}

@@ -70,6 +70,7 @@ func (s *Server) handleUIModulesDetail(w http.ResponseWriter, r *http.Request) {
 
 	// A discovered module's refused requests are in the log too.
 	d.Activity = s.recentActivity(r.Context(), r, "module", mod.ModuleID)
+	d.History = s.history(r.Context(), r, "module", mod.ModuleID)
 	render.render(w, "modules_detail", d)
 }
 
@@ -258,6 +259,7 @@ func (s *Server) handleUIDoorsDetail(w http.ResponseWriter, r *http.Request) {
 	}
 
 	d.Activity = s.recentActivity(r.Context(), r, "door", doorID)
+	d.History = s.history(r.Context(), r, "door", doorID)
 	render.render(w, "doors_detail", d)
 }
 

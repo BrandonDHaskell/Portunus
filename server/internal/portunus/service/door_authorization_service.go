@@ -74,13 +74,13 @@ func (s *DoorAuthorizationService) GrantAuthorization(
 		// unscoped — proceed
 	case hasHeld:
 		// scoped — actor's linked member must hold the door
-		id, err := s.checkHeldScope(ctx, actor, doorID, "granted")
+		id, err := s.checkHeldScope(ctx, actor, doorID, ActionDoorAuthGranted)
 		if err != nil {
 			return err
 		}
 		qualifyingID = id
 	default:
-		s.recordAudit(ctx, actor.AdminUUID, "door_auth.granted", "door_authorization",
+		s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthGranted, "door_authorization",
 			doorID, "failure",
 			fmt.Sprintf(`{"reason":"no_grant_permission","member_uuid":%q}`, memberUUID))
 		return ErrGrantOutOfScope
@@ -93,7 +93,7 @@ func (s *DoorAuthorizationService) GrantAuthorization(
 		}
 		return fmt.Errorf("grant authorization: load door: %w", err)
 	} else if retired {
-		s.recordAudit(ctx, actor.AdminUUID, "door_auth.granted", "door_authorization",
+		s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthGranted, "door_authorization",
 			doorID, "failure",
 			fmt.Sprintf(`{"reason":"door_retired","member_uuid":%q}`, memberUUID))
 		return ErrDoorRetired
@@ -109,7 +109,7 @@ func (s *DoorAuthorizationService) GrantAuthorization(
 		return fmt.Errorf("grant authorization: load member: %w", err)
 	}
 	if target.ProvisioningStatus != store.ProvisioningStatusActive {
-		s.recordAudit(ctx, actor.AdminUUID, "door_auth.granted", "door_authorization",
+		s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthGranted, "door_authorization",
 			doorID, "failure",
 			fmt.Sprintf(`{"reason":"member_not_approved","member_uuid":%q}`, memberUUID))
 		return ErrMemberNotApproved
@@ -127,7 +127,7 @@ func (s *DoorAuthorizationService) GrantAuthorization(
 		details = fmt.Sprintf(`{"member_uuid":%q,"door_id":%q,"qualifying_authorization_id":%d}`,
 			memberUUID, doorID, qualifyingID)
 	}
-	s.recordAudit(ctx, actor.AdminUUID, "door_auth.granted", "door_authorization",
+	s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthGranted, "door_authorization",
 		doorID, "success", details)
 	return nil
 }
@@ -148,12 +148,12 @@ func (s *DoorAuthorizationService) RevokeAuthorization(ctx context.Context, acto
 
 	if !hasAny {
 		if !hasHeld {
-			s.recordAudit(ctx, actor.AdminUUID, "door_auth.revoked", "door_authorization",
+			s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthRevoked, "door_authorization",
 				doorID, "failure",
 				fmt.Sprintf(`{"reason":"no_revoke_permission","member_uuid":%q}`, memberUUID))
 			return ErrGrantOutOfScope
 		}
-		if _, err := s.checkHeldScope(ctx, actor, doorID, "revoked"); err != nil {
+		if _, err := s.checkHeldScope(ctx, actor, doorID, ActionDoorAuthRevoked); err != nil {
 			return err
 		}
 	}
@@ -164,7 +164,7 @@ func (s *DoorAuthorizationService) RevokeAuthorization(ctx context.Context, acto
 		}
 		return fmt.Errorf("revoke authorization: %w", err)
 	}
-	s.recordAudit(ctx, actor.AdminUUID, "door_auth.revoked", "door_authorization",
+	s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthRevoked, "door_authorization",
 		doorID, "success",
 		fmt.Sprintf(`{"member_uuid":%q,"door_id":%q}`, memberUUID, doorID))
 	return nil
@@ -197,9 +197,8 @@ func (s *DoorAuthorizationService) ListByDoor(ctx context.Context, doorID string
 func (s *DoorAuthorizationService) checkHeldScope(
 	ctx context.Context,
 	actor GrantActor,
-	doorID, action string,
+	doorID, auditAction string,
 ) (int64, error) {
-	auditAction := "door_auth." + action
 
 	if actor.MemberUUID == "" {
 		s.recordAudit(ctx, actor.AdminUUID, auditAction, "door_authorization",

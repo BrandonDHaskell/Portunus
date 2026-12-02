@@ -309,14 +309,18 @@ Records every state-changing action performed through the admin API or by system
 | `ip_address` | TEXT | nullable | Client IP address when available |
 | `result` | TEXT | NOT NULL, default `success`, CHECK in `success`, `failure` | Whether the action succeeded or was rejected (e.g. denied by RBAC) |
 
-Four indexes support queries by time, actor, action name, and resource:
+`details` is JSON for most actions; older console-account entries (`admin_user.*`) hold plain text such as `username:role`. Readers must not assume JSON.
+
+The audit log viewer pages newest first on `(occurred_at_ms, id)`. New entries get UUIDv7 ids, which sort by creation time and strictly increase within the server process, so entries written in the same millisecond keep their write order; entries from before that change hold random v4 ids, whose ties are stable but arbitrary. Four indexes, replacing the single-column ones from `0021` in migration `0035`, end in those two columns, so a page filtered by actor, action or resource (or not filtered) is read from its index already in order:
 
 | Index | Columns |
 |---|---|
-| `idx_audit_log_occurred` | `occurred_at_ms` |
-| `idx_audit_log_actor` | `actor_uuid` |
-| `idx_audit_log_action` | `action` |
-| `idx_audit_log_resource` | `resource_type, resource_id` |
+| `idx_audit_log_time` | `occurred_at_ms, id` |
+| `idx_audit_log_actor_time` | `actor_uuid, occurred_at_ms, id` |
+| `idx_audit_log_action_time` | `action, occurred_at_ms, id` |
+| `idx_audit_log_resource_time` | `resource_type, resource_id, occurred_at_ms, id` |
+
+Members appear under two resource types: `member` (admin actions, PEU captures) and `member_access` (the expiry worker). A door grant (`door_auth.*`) is recorded with `resource_type = 'door_authorization'` and the door as `resource_id`; the member is in `details.member_uuid`.
 
 ---
 
@@ -554,6 +558,7 @@ If a migration fails, the transaction is rolled back and server startup fails.
 | `0032` | `0032_seed_access_log_permission.sql` | Seeds `access_log.list` for `admin` and `operator` (bringing them to 30 and 13); `viewer` does not get it, since the access log records where people went |
 | `0033` | `0033_member_label.sql` | Adds the optional `member_access.label` (1 to 100 characters, checked), so members can be named in lists and logs |
 | `0034` | `0034_access_events_member.sql` | Adds `access_events.member_uuid` and indexes on `door_id`, `member_uuid` and `module_id`. Backfills `member_uuid` best effort through members' current credentials, only for events newer than the member's creation: events from a reissued card's old card stay NULL, and a card reassigned to a member who already existed can be misattributed, since there is no credential history. Rows recorded after `0034` are exact |
+| `0035` | `0035_audit_log_filter_indexes.sql` | Replaces the single-column `audit_log` indexes from `0021` with `(column, occurred_at_ms, id)` indexes, so the audit log viewer's filtered pages are read in order without sorting |
 
 ### Current compatibility note
 

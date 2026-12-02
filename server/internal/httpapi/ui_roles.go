@@ -78,6 +78,7 @@ func (s *Server) handleUIRolesEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Role = role
 	d.PermGroups = permGroups()
+	d.History = s.history(r.Context(), r, "role", roleID)
 
 	render.render(w, "roles_edit", d)
 }

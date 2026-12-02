@@ -133,6 +133,9 @@ func (f uiFixture) pages() []string {
 		"/admin/ui/access-events",
 		"/admin/ui/access-events?result=denied&member=" + f.member,
 		"/admin/ui/access-events?until=2001-01-01",
+		"/admin/ui/audit",
+		"/admin/ui/audit?subject=member&subject_id=" + f.member,
+		"/admin/ui/audit?result=failure&until=2001-01-01",
 	}
 }
 
