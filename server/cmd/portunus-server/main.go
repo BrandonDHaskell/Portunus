@@ -139,7 +139,7 @@ func main() {
 	}
 
 	// Admin user and role management services.
-	adminUserSvc := service.NewAdminUserService(adminUserStore, roleStore, auditStore)
+	adminUserSvc := service.NewAdminUserService(adminUserStore, roleStore, sessionStore, auditStore)
 	roleSvc := service.NewRoleService(roleStore, auditStore)
 
 	// Session sweeper: cleans up expired session rows hourly (F-11).

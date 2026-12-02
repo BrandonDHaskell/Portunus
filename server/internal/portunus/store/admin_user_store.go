@@ -47,6 +47,11 @@ type AdminUserStore interface {
 	// UpdatePasswordHash replaces the password_hash and clears must_change_pw.
 	UpdatePasswordHash(ctx context.Context, uuid, passwordHash string) error
 
+	// ResetPassword sets a temporary password hash and must_change_pw in one
+	// write, so a reset account can never be left with a usable password it
+	// is not forced to change. Returns ErrNotFound for an unknown account.
+	ResetPassword(ctx context.Context, uuid, passwordHash string) error
+
 	// UpdateLastLogin sets last_login_at_ms to the provided time.
 	UpdateLastLogin(ctx context.Context, uuid string, t time.Time) error
 
