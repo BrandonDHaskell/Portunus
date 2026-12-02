@@ -385,7 +385,7 @@ The door and type are fixed from then on; see [Register an access module](setup_
 
 With the system running:
 
-- **Enroll members and cards**: use the admin UI at `/admin/ui/`, a provisioning console module, or `POST /admin/v1/members/{member_uuid}/credential`
+- **Enroll members and cards**: use the admin UI at `/admin/ui/`, a PEU, or `POST /admin/v1/members/{member_uuid}/credential`
 - **Authorize members**: grant specific members access to specific doors on the door's page in the admin UI or via `POST /admin/v1/doors/{door_id}/authorizations`
 - **Watch the system**: the admin UI's dashboard shows module health, pending enrollments and recent denials, and warns when door decisions are not being recorded; the access log and audit log pages show every door decision and console action
 - **Deploy to a Raspberry Pi**: see [Running as a systemd service](setup_server.md#running-as-a-systemd-service) and [CI/CD pipeline](ci_cd_pipeline.md)

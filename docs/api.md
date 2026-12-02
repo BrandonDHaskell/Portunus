@@ -131,7 +131,7 @@ Credential tap event: the module sends the credential UID and receives a grant/d
 2. If `PORTUNUS_ALLOW_ALL=true` → grant with `allow_all`.
 3. Member access + door authorization path (production, when member stores are configured):
    - Parse the colon-separated UID; if malformed → deny with `invalid_credential_format`.
-   - Find the door the module opens. A provisioning console → deny with `module_not_access_point`; an access control unit with no door → `module_unassigned`; a retired door → `door_retired`.
+   - Find the door the module opens. A PEU → deny with `module_not_access_point`; an access control unit with no door → `module_unassigned`; a retired door → `door_retired`.
    - Hash the raw UID bytes (`HashCredentialID`), look up the member in `member_access`.
    - If not found → deny with `credential_not_found`.
    - If member status is not `active` → deny with `member_<status>` (`member_suspended`, `member_expired`, `member_archived`).
@@ -149,7 +149,7 @@ A store failure during the lookup returns an error (HTTP 500 / gRPC `Internal`),
 
 Used by PROVISIONING_CONSOLE firmware variant to enroll a new credential on the server (capture path).
 
-The firmware sends `module_id` and **`credential_uid`** (proto field 5): the raw UID bytes of the new member's card. The module must be a commissioned provisioning console (`module_type` `provisioning_enrollment_unit`).
+The firmware sends `module_id` and **`credential_uid`** (proto field 5): the raw UID bytes of the new member's card. The module must be a commissioned PEU (`module_type` `provisioning_enrollment_unit`).
 
 The server hashes the UID with `HashCredentialID` (the same keyed HMAC-SHA256 the door lookup uses) and creates a `member_access` row with `provisioning_status = 'pending_authorization'`. An admin approves it with [`POST /admin/v1/members/{member_uuid}/approve`](#post-adminv1membersmember_uuidapprove) or in the console.
 
@@ -196,7 +196,7 @@ No admin route deletes a record. Routes that "remove" something revoke, retire, 
 
 #### POST /admin/v1/login
 
-Authenticate as an admin user. Returns a session cookie.
+Authenticate as an account. Returns a session cookie.
 
 **Request:**
 
@@ -285,7 +285,7 @@ List all modules, revoked ones included.
 }
 ```
 
-`status` is `discovered` (seen in a heartbeat or request but never commissioned), `active` or `revoked`; revoked modules also carry `revoked_at`. A provisioning console has no `door_id` and carries a `location` instead.
+`status` is `discovered` (seen in a heartbeat or request but never commissioned), `active` or `revoked`; revoked modules also carry `revoked_at`. A PEU has no `door_id` and carries a `location` instead.
 
 #### GET /admin/v1/modules/{module_id}
 
@@ -309,7 +309,7 @@ Commission a discovered module. Requires `module.register`.
 }
 ```
 
-`module_type` is `access_control_unit` (the default, a door reader) or `provisioning_enrollment_unit` (a provisioning console; `ProvisionCredential` accepts only those). An access control unit needs `door_id`, a door in service. A provisioning console has no door and needs `location` instead (for example `"Front desk, building A"`). Unknown fields are rejected.
+`module_type` is `access_control_unit` (the default, a door reader) or `provisioning_enrollment_unit` (a PEU; `ProvisionCredential` accepts only those). An access control unit needs `door_id`, a door in service. A PEU has no door and needs `location` instead (for example `"Front desk, building A"`). Unknown fields are rejected.
 
 **Response (200):** `{"ok": true, "module": {...}}`.
 
@@ -325,7 +325,7 @@ Change a module's human-facing `display_name` and `location`. Requires `module.e
 { "display_name": "Front entrance", "location": "" }
 ```
 
-**Response (200):** `{"ok": true, "module": {...}}`. **Response (400):** `bad_json` or `module_location_required` (a commissioned provisioning console must keep a location). **Response (404):** module not found. **Response (409):** `module_revoked`.
+**Response (200):** `{"ok": true, "module": {...}}`. **Response (400):** `bad_json` or `module_location_required` (a commissioned PEU must keep a location). **Response (404):** module not found. **Response (409):** `module_revoked`.
 
 #### POST /admin/v1/modules/{module_id}/revoke
 
@@ -341,7 +341,7 @@ Permanently revoke a module (sets `enabled=0`, records `revoked_at`). The module
 
 #### POST /admin/v1/modules/{module_id}/replace
 
-Replace a commissioned module's hardware. The new module, a discovered one with a chip-derived ID that has never been commissioned, is commissioned with this module's door (or location, for a provisioning console), type and display name, and this module is revoked permanently, in one transaction: if either step fails, neither happens. Grants belong to doors, so nobody's access changes. Nothing is rebound: the old module keeps its door, revoked, as history. Requires both `module.register` and `module.revoke`.
+Replace a commissioned module's hardware. The new module, a discovered one with a chip-derived ID that has never been commissioned, is commissioned with this module's door (or location, for a PEU), type and display name, and this module is revoked permanently, in one transaction: if either step fails, neither happens. Grants belong to doors, so nobody's access changes. Nothing is rebound: the old module keeps its door, revoked, as history. Requires both `module.register` and `module.revoke`.
 
 **Request:**
 
@@ -420,7 +420,7 @@ Permanently retire a door. Requires `door.retire`. Every active grant on the doo
 
 ### Members
 
-Members represent physical people enrolled in the access system. A member has a lifecycle status, optionally a credential (RFID UID hash), and per-door authorizations; members have no role (roles apply only to admin console accounts).
+Members represent physical people enrolled in the access system. A member has a lifecycle status, optionally a credential (RFID UID hash), and per-door authorizations; members have no role (roles apply only to accounts).
 
 Member records are created in two ways:
 - **Admin-provisioned:** `POST /admin/v1/members` creates the member directly.
@@ -511,7 +511,7 @@ Create a new member. The member starts with `provisioning_status: pending_author
 
 #### POST /admin/v1/members/{member_uuid}/credential
 
-Attach a credential to a member by supplying the raw RFID UID. The server hashes it with HMAC-SHA256 before storing, producing the same hash as the provisioning-console enrollment path.
+Attach a credential to a member by supplying the raw RFID UID. The server hashes it with HMAC-SHA256 before storing, producing the same hash as the PEU enrollment path.
 
 **Request:**
 
@@ -533,7 +533,7 @@ Attach a credential to a member by supplying the raw RFID UID. The server hashes
 
 #### POST /admin/v1/members/{member_uuid}/approve
 
-Approve a pending member (created by the admin API or captured by a provisioning console). Approval applies the expiry and inactivity policy and sets `activated_at`; only then can the member be granted door access and open doors.
+Approve a pending member (created by the admin API or captured by a PEU). Approval applies the expiry and inactivity policy and sets `activated_at`; only then can the member be granted door access and open doors.
 
 **Request:**
 
@@ -703,7 +703,7 @@ All query parameters are optional and combine with AND:
 
 | Parameter | Meaning |
 |---|---|
-| `actor` | Admin user UUID |
+| `actor` | Account UUID |
 | `action` | One action, such as `door_auth.granted` (the list is `service.AuditActions()`; `docs/security.md` groups them by area) |
 | `resource_type`, `resource` | The entry's resource: `member` (also matches the older `member_access` entries), `door`, `door_authorization` (resource is the door), `module`, `admin_user` or `role`, and its ID |
 | `subject`, `subject_id` | A History panel's selection: `member`, `door`, `module`, `admin_user` or `role`, and its ID. Wider than the resource: a member's History includes door grants naming it, and a door's includes grants on it |
@@ -765,9 +765,9 @@ Requires a session. Reports whether access-event audit writes are failing and wh
 
 ---
 
-### Admin User Badge Link
+### Account Member Link
 
-An admin user may be linked to a member identity via `member_uuid` in `admin_users`. This link is used to resolve grant scope for `door_auth.grant_held`; it does not involve RFID badge registration on the admin account itself.
+An account may be linked to a member identity via `member_uuid` in `admin_users`. This link is used to resolve grant scope for `door_auth.grant_held`; it does not involve RFID badge registration on the account itself.
 
 ---
 

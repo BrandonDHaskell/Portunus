@@ -31,7 +31,7 @@ Named after the Roman god of keys and doors.
 Two firmware variants are supported, selected at compile time:
 
 - **ACCESS_POINT**: standard door control. Reads a credential, asks the server, actuates the door strike.
-- **PROVISIONING_CONSOLE**: enrollment console. Reads one card and sends its raw UID to the server, which hashes it and creates a `pending_authorization` member; an admin approves it in the console with explicit expiry and inactivity limits.
+- **PROVISIONING_CONSOLE**: the PEU (provisioning/enrollment unit). Reads one card and sends its raw UID to the server, which hashes it and creates a `pending_authorization` member; an admin approves it in the console with explicit expiry and inactivity limits.
 
 ACCESS_POINT runtime flow:
 
@@ -60,10 +60,10 @@ ACCESS_POINT runtime flow:
 - Server communication over gRPC (HTTP/2 + TLS via nghttp2) with HMAC request signing, nonce and timestamp replay protection, and signed access decisions
 - The server also accepts the same protobuf messages over HTTP/1.1 for other clients
 - Go server with heartbeat ingestion, access decision engine, member management, and admin REST API
-- Admin web UI at `/admin/ui/`: a dashboard of what needs attention, access and audit logs with filters, and the lifecycle flows for members, doors, modules (including hardware replacement), console accounts and roles
-- Host-side recovery of a locked-out console account (`portunus-server admin reset-password`)
+- Admin web UI at `/admin/ui/`: a dashboard of what needs attention, access and audit logs with filters, and the lifecycle flows for members, doors, modules (including hardware replacement), accounts and roles
+- Host-side recovery of a locked-out account (`portunus-server admin reset-password`)
 - Session-cookie-based admin authentication (login, logout, change-password) with forced first-login reset
-- Members with per-door authorization grants decide who opens which door; role-based permissions (RBAC) control what each admin console account may do
+- Members with per-door authorization grants decide who opens which door; role-based permissions (RBAC) control what each account may do
 - SQLite persistence with embedded migrations applied at startup (the server refuses a schema it does not know), serialized writes, and heartbeat pruning; records are kept, not deleted
 - Credential registration with keyed HMAC-SHA256 hashing (raw UIDs never stored)
 - Module commissioning, revocation, and door management via admin API
@@ -164,7 +164,7 @@ Portunus/
 │   ├── drivers/
 │   │   ├── reader_mfrc522/    MFRC522 SPI driver → ICredentialReader
 │   │   ├── access_point_gpio/ Door strike + reed switch → IAccessPoint
-│   │   ├── arm_button_gpio/   Provisioning console arm button
+│   │   ├── arm_button_gpio/   PEU arm button
 │   │   └── feedback_led/      LED patterns → IFeedback
 │   ├── services/
 │   │   ├── event_bus/         FreeRTOS queue-backed pub/sub
