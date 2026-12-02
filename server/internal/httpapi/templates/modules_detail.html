@@ -25,7 +25,7 @@
       <div class="row-center">
         <input type="text" class="font-mono grow" value="{{.ModuleID}}" readonly>
         <button class="btn btn-secondary btn-sm"
-          onclick="navigator.clipboard.writeText('{{.ModuleID}}').then(()=>this.textContent='Copied!').catch(()=>{})"
+          type="button" data-copy="{{.ModuleID}}"
           title="Copy Module ID to clipboard">Copy</button>
       </div>
     </div>
@@ -137,7 +137,7 @@
       <input id="display_name" name="display_name" type="text" value="{{.DisplayName}}">
     </div>
     <button class="btn btn-primary" type="submit"
-      onclick="return confirm('Commission this module? Its type and door cannot be changed afterwards.')">Commission</button>
+      data-confirm="Commission this module? Its type and door cannot be changed afterwards.">Commission</button>
   </form>
 </div>
 {{end}}
@@ -168,7 +168,7 @@
   </p>
   <form method="POST" action="/admin/ui/modules/{{.ModuleID}}/revoke">
     <button class="btn btn-danger" type="submit"
-      onclick="return confirm('Revoke this module permanently? This cannot be undone.')">Revoke permanently</button>
+      data-confirm="Revoke this module permanently? This cannot be undone.">Revoke permanently</button>
   </form>
 </div>
 {{end}}

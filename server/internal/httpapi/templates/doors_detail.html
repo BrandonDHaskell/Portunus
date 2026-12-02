@@ -88,7 +88,7 @@
           {{if not .RevokedAt}}
           <form method="POST" action="/admin/ui/doors/{{$.Door.DoorID}}/authorizations/{{.MemberUUID}}/revoke">
             <button class="btn btn-danger btn-sm" type="submit"
-              onclick="return confirm('Revoke door access for this member?')">Revoke</button>
+              data-confirm="Revoke door access for this member?">Revoke</button>
           </form>
           {{end}}
         </td>
@@ -135,7 +135,7 @@
   </p>
   <form method="POST" action="/admin/ui/doors/{{.DoorID}}/retire">
     <button class="btn btn-danger" type="submit"
-      onclick="return confirm('Retire this door permanently? All access to it is revoked. This cannot be undone.')">Retire permanently</button>
+      data-confirm="Retire this door permanently? All access to it is revoked. This cannot be undone.">Retire permanently</button>
   </form>
 </div>
 {{end}}{{end}}

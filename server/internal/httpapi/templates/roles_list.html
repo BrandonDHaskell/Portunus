@@ -33,7 +33,7 @@
           {{if not .IsSystem}}
           <form method="POST" action="/admin/ui/roles/{{.RoleID}}/delete">
             <button class="btn btn-danger btn-sm" type="submit"
-              onclick="return confirm('Delete role {{.RoleID}}? This cannot be undone.')">Delete</button>
+              data-confirm="Delete role {{.RoleID}}? This cannot be undone.">Delete</button>
           </form>
           {{end}}
         </div>

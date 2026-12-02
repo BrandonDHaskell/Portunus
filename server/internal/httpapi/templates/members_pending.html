@@ -22,7 +22,7 @@
         <div class="row-center">
           <span class="font-mono text-xs">{{.UUID}}</span>
           <button class="btn btn-secondary btn-sm"
-            onclick="navigator.clipboard.writeText('{{.UUID}}').then(()=>this.textContent='Copied!').catch(()=>{})"
+            type="button" data-copy="{{.UUID}}"
             title="Copy UUID to clipboard">Copy</button>
         </div>
       </td>

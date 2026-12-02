@@ -19,7 +19,7 @@
     <div class="row-center">
       <input type="text" class="font-mono grow" value="{{.UUID}}" readonly>
       <button class="btn btn-secondary btn-sm"
-        onclick="navigator.clipboard.writeText('{{.UUID}}').then(()=>this.textContent='Copied!').catch(()=>{})"
+        type="button" data-copy="{{.UUID}}"
         title="Copy UUID to clipboard">Copy UUID</button>
     </div>
     <p class="hint">Share this UUID with the external membership system to link the physical credential to a person.</p>
@@ -106,7 +106,7 @@
         </select>
       </div>
       <button class="btn btn-primary" type="submit"
-        onclick="return confirm('Approve and activate this member?')">Approve &amp; Activate</button>
+        data-confirm="Approve and activate this member?">Approve &amp; Activate</button>
     </form>
     {{end}}
 
@@ -126,7 +126,7 @@
     {{if .Enabled}}
     <form method="POST" action="/admin/ui/members/{{.UUID}}/disable">
       <button class="btn btn-danger" type="submit"
-        onclick="return confirm('Disable this member?')">Disable</button>
+        data-confirm="Disable this member?">Disable</button>
     </form>
     {{else}}
     <form method="POST" action="/admin/ui/members/{{.UUID}}/enable">
@@ -137,7 +137,7 @@
     <!-- Archive -->
     <form method="POST" action="/admin/ui/members/{{.UUID}}/archive">
       <button class="btn btn-danger" type="submit"
-        onclick="return confirm('Archive this member? This cannot be easily undone.')">Archive</button>
+        data-confirm="Archive this member? This cannot be easily undone.">Archive</button>
     </form>
   </div>
 </div>
@@ -182,7 +182,7 @@
           {{if not .RevokedAt}}
           <form method="POST" action="/admin/ui/members/{{$.Member.UUID}}/authorizations/{{.DoorID}}/revoke">
             <button class="btn btn-danger btn-sm" type="submit"
-              onclick="return confirm('Revoke access to {{.DoorID}}?')">Revoke</button>
+              data-confirm="Revoke access to {{.DoorID}}?">Revoke</button>
           </form>
           {{end}}
         </td>

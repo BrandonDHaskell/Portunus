@@ -4,7 +4,8 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{{block "title" .}}Portunus Admin{{end}}</title>
-<script>(function(){var t=localStorage.getItem('theme')||(window.matchMedia('(prefers-color-scheme: dark)').matches?'dark':'light');document.documentElement.setAttribute('data-theme',t);})();</script>
+<meta name="htmx-config" content='{"allowEval":false,"allowScriptTags":false,"includeIndicatorStyles":false}'>
+<script src="/admin/ui/static/theme-init.js"></script>
 <link rel="stylesheet" href="/admin/ui/static/style.css">
 </head>
 <body>
@@ -23,23 +24,13 @@
     </form>
   </span>
   {{end}}
-  <button class="theme-toggle" id="theme-toggle" onclick="toggleTheme()" title="Toggle light/dark theme">☾</button>
+  <button class="theme-toggle" id="theme-toggle" type="button" title="Toggle light/dark theme">☾</button>
 </nav>
 <main>
   {{if .Flash}}<div class="flash {{.FlashType}}">{{.Flash}}</div>{{end}}
   {{block "content" .}}{{end}}
 </main>
 <script src="/admin/ui/static/htmx.min.js"></script>
-<script>
-function toggleTheme(){
-  var h=document.documentElement;
-  var next=h.getAttribute('data-theme')==='dark'?'light':'dark';
-  h.setAttribute('data-theme',next);
-  localStorage.setItem('theme',next);
-  document.getElementById('theme-toggle').textContent=next==='dark'?'☀':'☾';
-}
-document.getElementById('theme-toggle').textContent=
-  document.documentElement.getAttribute('data-theme')==='dark'?'☀':'☾';
-</script>
+<script src="/admin/ui/static/ui.js"></script>
 </body>
 </html>{{end}}
