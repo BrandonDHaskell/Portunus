@@ -31,6 +31,11 @@ import (
 )
 
 func main() {
+	// Host commands run instead of the server, without its configuration.
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		os.Exit(runAdmin(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	cfg, err := config.FromEnv()
 	logger := log.New(os.Stdout, "portunus-server ", log.LstdFlags|log.LUTC)
 	if err != nil {
