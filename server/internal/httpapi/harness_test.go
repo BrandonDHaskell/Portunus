@@ -54,6 +54,7 @@ type harness struct {
 	Heartbeat  *service.HeartbeatService
 	Provision  *service.ProvisionService
 	DeviceAuth *service.DeviceAuthMonitor
+	Dashboard  *service.DashboardService
 }
 
 func newHarness(t testing.TB, opts harnessOptions) *harness {
@@ -96,6 +97,13 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	}
 
 	deviceAuth := service.NewDeviceAuthMonitor(logger)
+	dashboardSvc, err := service.NewDashboardService(service.DashboardDeps{
+		Modules: moduleAdminStore, Health: heartbeatStore, Events: accessEventStore,
+		Members: memberStore, AuthFailures: deviceAuth,
+	}, 120*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
 	heartbeatSvc := service.NewHeartbeatService(heartbeatStore, registry)
 	provisionSvc := service.NewProvisionService(registry, memberStore, accessEventStore, testCredentialHashSecret, auditStore)
 
@@ -111,6 +119,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		RoleService:          service.NewRoleService(roleStore),
 		MemberAccessService:  service.NewMemberAccessService(memberStore, auditStore),
 		DoorAuthService:      service.NewDoorAuthorizationService(doorAuthStore, memberStore, auditStore),
+		DashboardService:     dashboardSvc,
 		HMACSecret:           opts.HMACSecret,
 		ReplayStore:          replayStore,
 		DeviceAuthMonitor:    deviceAuth,
@@ -124,7 +133,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		t: t, TS: ts, Conn: conn, Access: accessSvc,
 		AdminUsers: adminUserStore, Roles: roleStore, Members: memberStore,
 		DoorAuths: doorAuthStore, Audit: auditStore, Auth: authSvc,
-		Heartbeat: heartbeatSvc, Provision: provisionSvc, DeviceAuth: deviceAuth,
+		Heartbeat: heartbeatSvc, Provision: provisionSvc, DeviceAuth: deviceAuth, Dashboard: dashboardSvc,
 	}
 	h.Admin = h.loginAs("admin")
 	return h

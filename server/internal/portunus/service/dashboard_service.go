@@ -143,10 +143,10 @@ func (s *DashboardService) PendingCount(ctx context.Context) (int, error) {
 	return len(recs), nil
 }
 
-// DenialsSince counts denied door decisions recorded at or after since.
-func (s *DashboardService) DenialsSince(ctx context.Context, since time.Time) (int, error) {
+// DenialsWithin counts denied door decisions recorded in the last d.
+func (s *DashboardService) DenialsWithin(ctx context.Context, d time.Duration) (int, error) {
 	denied := false
-	return s.events.CountEvents(ctx, store.AccessEventFilter{Granted: &denied, Since: since})
+	return s.events.CountEvents(ctx, store.AccessEventFilter{Granted: &denied, Since: s.now().Add(-d)})
 }
 
 // RecentDenials returns the latest denied door decisions, newest first.

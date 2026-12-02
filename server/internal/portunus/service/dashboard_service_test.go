@@ -181,8 +181,9 @@ func TestDashboard_DenialsAndPending(t *testing.T) {
 		}
 	}
 
-	if n, err := f.svc.DenialsSince(ctx, now.Add(-24*time.Hour)); err != nil || n != 2 {
-		t.Errorf("DenialsSince(24h) = %d, %v; want 2", n, err)
+	f.svc.SetClock(func() time.Time { return now })
+	if n, err := f.svc.DenialsWithin(ctx, 24*time.Hour); err != nil || n != 2 {
+		t.Errorf("DenialsWithin(24h) = %d, %v; want 2", n, err)
 	}
 	got, err := f.svc.RecentDenials(ctx, 2)
 	if err != nil {

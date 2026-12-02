@@ -30,8 +30,7 @@ type UIPageData struct {
 	FlashType  string // "success", "error", "warn"
 
 	// Page-specific fields — only the relevant ones are set per page.
-	UserCount  int
-	RoleCount  int
+	Dashboard  *UIDashboard
 	Users      []service.AdminUserInfo
 	Roles      []service.RoleInfo
 	User       *service.AdminUserInfo
@@ -94,6 +93,21 @@ var templateFuncs = template.FuncMap{
 	// reasonText turns an access decision reason code into a sentence:
 	// {{reasonText .Reason}}.
 	"reasonText": reasonText,
+	// flag reads an optional health flag: "yes", "no", or "" when the
+	// module did not report it. {{if .ReaderOK}} would be true for a
+	// non-nil pointer to false.
+	"flag": func(b *bool) string {
+		switch {
+		case b == nil:
+			return ""
+		case *b:
+			return "yes"
+		}
+		return "no"
+	},
+	"moduleStateLabel": moduleStateLabel,
+	"moduleStateBadge": moduleStateBadge,
+	"staleAfterText":   staleAfterText,
 }
 
 // uiRenderer renders a named page template against the base layout.
