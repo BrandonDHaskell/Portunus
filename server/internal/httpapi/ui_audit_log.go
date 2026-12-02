@@ -40,6 +40,10 @@ var auditActionTexts = map[string]string{
 	service.ActionDoorRetire:              "Retired door",
 	service.ActionDoorAuthGranted:         "Granted door access",
 	service.ActionDoorAuthRevoked:         "Revoked door access",
+	service.ActionRoleCreate:              "Created role",
+	service.ActionRoleUpdate:              "Renamed role or changed its description",
+	service.ActionRoleDelete:              "Deleted role",
+	service.ActionRolePermissionsSet:      "Changed role permissions",
 	service.ActionAdminUserCreated:        "Created console account",
 	service.ActionAdminUserRoleAssigned:   "Changed console account role",
 	service.ActionAdminUserEnabled:        "Enabled console account",
@@ -223,6 +227,15 @@ func detailValue(v any) string {
 		return "no"
 	case float64:
 		return fmt.Sprintf("%g", x)
+	case []any:
+		if len(x) == 0 {
+			return "none"
+		}
+		parts := make([]string, len(x))
+		for i, v := range x {
+			parts[i] = detailValue(v)
+		}
+		return strings.Join(parts, ", ")
 	}
 	b, _ := json.Marshal(v)
 	return string(b)

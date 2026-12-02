@@ -189,3 +189,25 @@ func TestAuditLog_FollowsPermission(t *testing.T) {
 		t.Errorf("REST without audit_log.list: status %d", resp.StatusCode)
 	}
 }
+
+// A role's History shows its changes, renames as old → new.
+func TestAuditLog_RoleHistory(t *testing.T) {
+	f := newUIFixture(t)
+	for _, step := range []struct {
+		path string
+		form url.Values
+	}{
+		{"/admin/ui/roles/crew", url.Values{"name": {"Crew leads"}, "description": {"test role"}}},
+		{"/admin/ui/roles/crew/permissions", url.Values{"permission": {"member.list"}}},
+	} {
+		r := f.postForm(step.path, step.form, f.Admin)
+		r.Body.Close()
+	}
+	_, body := f.getPage("/admin/ui/roles/crew", f.Admin)
+	h := section(t, body, "history")
+	for _, want := range []string{"Crew → Crew leads", "Changed role permissions", "member.list"} {
+		if !strings.Contains(h, want) {
+			t.Errorf("role History lacks %q: %s", want, h)
+		}
+	}
+}

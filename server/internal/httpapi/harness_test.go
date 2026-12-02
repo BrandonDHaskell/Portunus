@@ -124,7 +124,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		AdminService:         service.NewAdminService(moduleAdminStore, testCredentialHashSecret, auditStore),
 		AuthService:          authSvc,
 		AdminUserService:     service.NewAdminUserService(adminUserStore, roleStore, auditStore),
-		RoleService:          service.NewRoleService(roleStore),
+		RoleService:          service.NewRoleService(roleStore, auditStore),
 		MemberAccessService:  service.NewMemberAccessService(memberStore, auditStore),
 		DoorAuthService:      service.NewDoorAuthorizationService(doorAuthStore, memberStore, auditStore),
 		DashboardService:     dashboardSvc,

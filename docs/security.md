@@ -331,6 +331,7 @@ Administrative changes are recorded in `audit_log` by the service layer, so the 
 | Members | `member.create`, `member.credential_attach`, `member.approve`, `member.policy_update`, `member.label` (whether a label was set, never its text), `member.disable`, `member.enable`, `member.archive` (with whether the label was cleared), `member.expire` (system: hard deadline or inactivity), `member.capture` (PEU), `archive_stale_pending` (system) |
 | Modules and doors | `module.commission`, `module.update_details` (with the previous name and location), `module.revoke`, `door.register`, `door.retire` |
 | Door access | `door_auth.granted`, `door_auth.revoked` |
+| Roles | `role.create`, `role.update` (with the previous name and description), `role.permissions_set` (with the permissions added and removed), `role.delete` (with the role's name) |
 | Console accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.enabled`, `admin_user.disabled`, `admin_user.expiry_set`, `admin_user.member_linked`, `admin_user.password_change` (revokes all sessions), `admin_user.logout` |
 
 Audit writes are best-effort: a failed write never blocks the action, matching the availability-first policy for access events. Credential hashes are never written to `audit_log`, and neither are member labels: a label is personal data and the audit log is never pruned, so a name written there could not be removed by archiving the member with `clear_label`.

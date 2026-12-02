@@ -55,6 +55,12 @@ func TestAuditDetailFields(t *testing.T) {
 	if got := detailValue(nil); got != "—" {
 		t.Errorf("null = %q", got)
 	}
+	if got := detailValue([]any{"door.list", "member.list"}); got != "door.list, member.list" {
+		t.Errorf("list = %q", got)
+	}
+	if got := detailValue([]any{}); got != "none" {
+		t.Errorf("empty list = %q", got)
+	}
 	if got := detailValue(float64(3)); got != "3" {
 		t.Errorf("number = %q", got)
 	}
