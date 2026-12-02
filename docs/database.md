@@ -204,7 +204,7 @@ Maps roles to named permission constants. Added in migration `0005`.
 | `permission` | TEXT | NOT NULL | Named permission constant |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 
-Primary key is `(role_id, permission)`. The `admin` role holds 29 permissions, `operator` 12 and `viewer` 8 (seeded by migration `0010`; updated by migrations `0016`, `0019`, `0022`, `0023`, `0026`, `0027` and `0028`). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
+Primary key is `(role_id, permission)`. The `admin` role holds 30 permissions, `operator` 13 and `viewer` 8 (seeded by migration `0010`; updated by migrations `0016`, `0019`, `0022`, `0023`, `0026`, `0027`, `0028` and `0032`). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
 
 ---
 
@@ -413,8 +413,8 @@ Current foreign key behavior in the schema:
 | `idx_modules_last_seen` | `modules` | `last_seen_at_ms` | Find recently active or stale modules |
 | `idx_heartbeats_module_time` | `module_heartbeats` | `module_id, received_at_ms` | Per-module heartbeat history |
 | `idx_heartbeats_time` | `module_heartbeats` | `received_at_ms` | Heartbeat retention pruning |
-| `idx_access_module_time` | `access_events` | `module_id, received_at_ms` | Per-module audit history |
-| `idx_access_time` | `access_events` | `received_at_ms` | Time-range reporting |
+| `idx_access_module_time` | `access_events` | `module_id, received_at_ms` | **Historical**: dropped by the `0016` rebuild of `access_events` and not recreated |
+| `idx_access_time` | `access_events` | `received_at_ms` | **Historical**: dropped by the `0016` rebuild; replaced by `idx_access_events_received` (migration `0031`) |
 
 ### Migration `0004` — credential rename
 
@@ -424,6 +424,12 @@ Replaced the `cards` indexes dropped with that table. Migration `0016` later dro
 |---|---|---|---|
 | `idx_credentials_last_seen` | `credentials` | `last_seen_at_ms` | **Historical** — dropped when migration `0016` removed the `credentials` table |
 | `idx_access_credential_time` | `access_events` | `credential_hash, received_at_ms` | Per-credential audit history — active; recreated in migration `0016` |
+
+### Migration `0031` — access event time index
+
+| Index | Table | Columns | Current purpose |
+|---|---|---|---|
+| `idx_access_events_received` | `access_events` | `received_at_ms` | Time-range queries: the dashboard's denials in the last 24 hours and the access log |
 
 ### Migration `0005` — RBAC
 
@@ -531,6 +537,8 @@ If a migration fails, the transaction is rolled back and server startup fails.
 | `0028` | `0028_seed_member_edit_permission.sql` | Seeds `member.edit` for `admin` and `operator` (bringing them to 29 and 12), so member policy fields can be edited after activation. |
 | `0029` | `0029_heartbeat_health.sql` | Adds `door_closed`, `reader_ok`, `strike_ok` and `dropped_events` to `module_heartbeats` for the heartbeat health fields (proto fields 4 and 9 to 11). |
 | `0030` | `0030_door_access_model.sql` | Access is per door: replaces `module_authorizations` with `door_authorizations` (moving grants to each module's door), adds `doors.retired_at_ms`/`retired_by_uuid` and `modules.location`, moves provisioning consoles off doors, renames `module_auth.*` to `door_auth.*` and `door.delete` to `door.retire`, seeds `module.edit`, drops `module.delete`, and adds triggers that make modules and doors permanent. |
+| `0031` | `0031_access_events_time_index.sql` | Adds `idx_access_events_received` on `access_events(received_at_ms)`; the `0016` rebuild had left only the per-credential index, so time-range queries scanned the table |
+| `0032` | `0032_seed_access_log_permission.sql` | Seeds `access_log.list` for `admin` and `operator` (bringing them to 30 and 13); `viewer` does not get it, since the access log records where people went |
 
 ### Current compatibility note
 

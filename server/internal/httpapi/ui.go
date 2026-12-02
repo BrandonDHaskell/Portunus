@@ -135,15 +135,16 @@ func newUIPageData(r *http.Request, activePage string) *UIPageData {
 // permGroups builds the grouped permission list from the constants package.
 func permGroups() []PermGroup {
 	groups := []struct {
-		label  string
-		prefix string
+		label    string
+		prefixes []string
 	}{
-		{"Module Management", "module."},
-		{"Door Management", "door."},
-		{"Admin User Management", "admin_user."},
-		{"Role Management", "role."},
-		{"Member Management", "member."},
-		{"Door Access", "door_auth."},
+		{"Module Management", []string{"module."}},
+		{"Door Management", []string{"door."}},
+		{"Admin User Management", []string{"admin_user."}},
+		{"Role Management", []string{"role."}},
+		{"Member Management", []string{"member."}},
+		{"Door Access", []string{"door_auth."}},
+		{"Logs", []string{"audit_log.", "access_log."}},
 	}
 
 	all := permissions.All()
@@ -153,9 +154,12 @@ func permGroups() []PermGroup {
 	for _, g := range groups {
 		var perms []string
 		for _, p := range all {
-			if strings.HasPrefix(p, g.prefix) {
-				perms = append(perms, p)
-				claimed[p] = true
+			for _, prefix := range g.prefixes {
+				if strings.HasPrefix(p, prefix) {
+					perms = append(perms, p)
+					claimed[p] = true
+					break
+				}
 			}
 		}
 		if len(perms) > 0 {

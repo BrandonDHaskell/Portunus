@@ -49,6 +49,10 @@ const (
 
 	// Audit log
 	AuditLogList = "audit_log.list"
+
+	// Access log: door decisions, which record where people went. Seeded for
+	// admin and operator only (migration 0032).
+	AccessLogList = "access_log.list"
 )
 
 // All returns every defined permission. Used to seed the admin role and to
@@ -61,6 +65,6 @@ func All() []string {
 		RoleList, RoleCreate, RoleEdit, RoleDelete, RoleAssignPermission,
 		MemberEnroll, MemberList, MemberView, MemberEdit, MemberDisable, MemberArchive,
 		DoorAuthGrantHeld, DoorAuthGrantAny, DoorAuthRevokeHeld, DoorAuthRevokeAny, DoorAuthList,
-		AuditLogList,
+		AuditLogList, AccessLogList,
 	}
 }
