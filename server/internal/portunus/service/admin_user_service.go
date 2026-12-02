@@ -83,7 +83,7 @@ func (s *AdminUserService) CreateUser(ctx context.Context, callerUUID string, ca
 	}
 	for _, p := range rolePerms {
 		if _, ok := callerPerms[p]; !ok {
-			s.recordAudit(ctx, callerUUID, "admin_user.created", "", "failure", username+":"+roleID)
+			s.recordAudit(ctx, callerUUID, ActionAdminUserCreated, "", "failure", username+":"+roleID)
 			return nil, ErrPermissionSubsetViolation
 		}
 	}
@@ -102,7 +102,7 @@ func (s *AdminUserService) CreateUser(ctx context.Context, callerUUID string, ca
 		return nil, err
 	}
 
-	s.recordAudit(ctx, callerUUID, "admin_user.created", uuid, "success", username+":"+roleID)
+	s.recordAudit(ctx, callerUUID, ActionAdminUserCreated, uuid, "success", username+":"+roleID)
 	return &AdminUserInfo{
 		UUID:         uuid,
 		Username:     username,
@@ -166,9 +166,9 @@ func (s *AdminUserService) SetEnabled(ctx context.Context, uuid, callerUUID stri
 		}
 		return fmt.Errorf("set enabled: %w", err)
 	}
-	action := "admin_user.enabled"
+	action := ActionAdminUserEnabled
 	if !enabled {
-		action = "admin_user.disabled"
+		action = ActionAdminUserDisabled
 	}
 	s.recordAudit(ctx, callerUUID, action, uuid, "success", "")
 	return nil
@@ -223,7 +223,7 @@ func (s *AdminUserService) AssignRole(ctx context.Context, callerUUID string, ca
 		}
 		return fmt.Errorf("assign role: %w", err)
 	}
-	s.recordAudit(ctx, callerUUID, "admin_user.role_assigned", uuid, "success", roleID)
+	s.recordAudit(ctx, callerUUID, ActionAdminUserRoleAssigned, uuid, "success", roleID)
 	return nil
 }
 
@@ -256,7 +256,7 @@ func (s *AdminUserService) SetExpiry(ctx context.Context, callerUUID string, cal
 	if expiresAt != nil {
 		details = expiresAt.Format(time.RFC3339)
 	}
-	s.recordAudit(ctx, callerUUID, "admin_user.expiry_set", uuid, "success", details)
+	s.recordAudit(ctx, callerUUID, ActionAdminUserExpirySet, uuid, "success", details)
 	return nil
 }
 
@@ -268,7 +268,7 @@ func (s *AdminUserService) SetExpiry(ctx context.Context, callerUUID string, cal
 // change the link of an account that outranks them.
 func (s *AdminUserService) SetMemberLink(ctx context.Context, callerUUID string, callerPerms map[string]struct{}, uuid string, memberUUID *string) error {
 	if uuid == callerUUID {
-		s.recordAudit(ctx, callerUUID, "admin_user.member_linked", uuid, "failure", "self_link")
+		s.recordAudit(ctx, callerUUID, ActionAdminUserMemberLinked, uuid, "failure", "self_link")
 		return ErrCannotSelfLink
 	}
 	if _, err := s.loadTargetWithinCaller(ctx, uuid, callerPerms); err != nil {
@@ -287,7 +287,7 @@ func (s *AdminUserService) SetMemberLink(ctx context.Context, callerUUID string,
 	if memberUUID != nil {
 		details = *memberUUID
 	}
-	s.recordAudit(ctx, callerUUID, "admin_user.member_linked", uuid, "success", details)
+	s.recordAudit(ctx, callerUUID, ActionAdminUserMemberLinked, uuid, "success", details)
 	return nil
 }
 

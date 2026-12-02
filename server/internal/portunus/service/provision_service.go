@@ -127,7 +127,7 @@ func (s *ProvisionService) capture(
 
 	s.recordAudit(ctx, store.AuditEntry{
 		ActorType:    store.ActorTypeSystem,
-		Action:       "member.capture",
+		Action:       ActionMemberCapture,
 		ResourceType: "member",
 		ResourceID:   memberUUID,
 		Details:      fmt.Sprintf(`{"module_id":%q}`, moduleID),

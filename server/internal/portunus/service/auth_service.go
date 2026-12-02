@@ -215,7 +215,7 @@ func (s *AuthService) Logout(ctx context.Context, sessionID string) error {
 	}
 	writeAudit(ctx, s.auditStore, store.AuditEntry{
 		ActorUUID:    owner,
-		Action:       "admin_user.logout",
+		Action:       ActionAdminUserLogout,
 		ResourceType: "admin_user",
 		ResourceID:   owner,
 		Result:       result,
@@ -322,7 +322,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, adminUUID, currentPass
 	}
 	writeAudit(ctx, s.auditStore, store.AuditEntry{
 		ActorUUID:    adminUUID,
-		Action:       "admin_user.password_change",
+		Action:       ActionAdminUserPasswordChange,
 		ResourceType: "admin_user",
 		ResourceID:   adminUUID,
 		Result:       result,

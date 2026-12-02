@@ -119,7 +119,7 @@ func (s *AdminService) audit(ctx context.Context, actorUUID, action, resourceTyp
 // hardware means revoking this module and commissioning the new one.
 func (s *AdminService) CommissionModule(ctx context.Context, moduleID string, req types.CommissionModuleRequest, actorUUID string) (*types.ModuleInfo, error) {
 	info, err := s.commissionModule(ctx, moduleID, req)
-	s.audit(ctx, actorUUID, "module.commission", "module", moduleID, err, map[string]any{
+	s.audit(ctx, actorUUID, ActionModuleCommission, "module", moduleID, err, map[string]any{
 		"door_id":      strings.TrimSpace(req.DoorID),
 		"module_type":  strings.TrimSpace(req.ModuleType),
 		"display_name": strings.TrimSpace(req.DisplayName),
@@ -204,7 +204,7 @@ func (s *AdminService) UpdateModuleDetails(ctx context.Context, moduleID string,
 		auditDetails["previous_display_name"] = prev.DisplayName
 		auditDetails["previous_location"] = prev.Location
 	}
-	s.audit(ctx, actorUUID, "module.update_details", "module", moduleID, err, auditDetails)
+	s.audit(ctx, actorUUID, ActionModuleUpdateDetails, "module", moduleID, err, auditDetails)
 	return info, err
 }
 
@@ -266,7 +266,7 @@ func (s *AdminService) GetModule(ctx context.Context, moduleID string) (*types.M
 // doors, so revoking a module changes no member's access.
 func (s *AdminService) RevokeModule(ctx context.Context, moduleID, actorUUID string) error {
 	err := s.revokeModule(ctx, moduleID)
-	s.audit(ctx, actorUUID, "module.revoke", "module", moduleID, err, nil)
+	s.audit(ctx, actorUUID, ActionModuleRevoke, "module", moduleID, err, nil)
 	return err
 }
 
@@ -308,7 +308,7 @@ func HashCredentialID(rawUID []byte, secret []byte) []byte {
 // RegisterDoor creates a door.
 func (s *AdminService) RegisterDoor(ctx context.Context, req types.RegisterDoorRequest, actorUUID string) (*types.DoorInfo, error) {
 	info, err := s.registerDoor(ctx, req)
-	s.audit(ctx, actorUUID, "door.register", "door", req.DoorID, err, map[string]any{"name": strings.TrimSpace(req.Name)})
+	s.audit(ctx, actorUUID, ActionDoorRegister, "door", req.DoorID, err, map[string]any{"name": strings.TrimSpace(req.Name)})
 	return info, err
 }
 
@@ -372,7 +372,7 @@ func (s *AdminService) RetireDoor(ctx context.Context, doorID, actorUUID string)
 	if err == nil {
 		details = map[string]any{"revoked_grants": n}
 	}
-	s.audit(ctx, actorUUID, "door.retire", "door", doorID, err, details)
+	s.audit(ctx, actorUUID, ActionDoorRetire, "door", doorID, err, details)
 	return n, err
 }
 

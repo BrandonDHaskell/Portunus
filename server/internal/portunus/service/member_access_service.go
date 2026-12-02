@@ -100,7 +100,7 @@ func (s *MemberAccessService) ProvisionMember(
 		store.ProvisioningStatusPendingAuthorization,
 		expiresAt, inactivityLimitDays,
 	)
-	s.audit(ctx, createdByUUID, "member.create", memberUUID, err, policyDetails(expiresAt, inactivityLimitDays))
+	s.audit(ctx, createdByUUID, ActionMemberCreate, memberUUID, err, policyDetails(expiresAt, inactivityLimitDays))
 	if err != nil {
 		return nil, fmt.Errorf("create member: %w", err)
 	}
@@ -117,7 +117,7 @@ func (s *MemberAccessService) ProvisionMember(
 // written to the audit log.
 func (s *MemberAccessService) AttachCredential(ctx context.Context, memberUUID string, credentialHash []byte, actorUUID string) error {
 	err := s.attachCredential(ctx, memberUUID, credentialHash)
-	s.audit(ctx, actorUUID, "member.credential_attach", memberUUID, err, nil)
+	s.audit(ctx, actorUUID, ActionMemberCredentialAttach, memberUUID, err, nil)
 	return err
 }
 
@@ -175,14 +175,14 @@ func (s *MemberAccessService) checkCredentialUniqueness(ctx context.Context, cre
 // Disable sets enabled = false on the member.
 func (s *MemberAccessService) Disable(ctx context.Context, memberUUID, actorUUID string) error {
 	err := s.setEnabled(ctx, memberUUID, false)
-	s.audit(ctx, actorUUID, "member.disable", memberUUID, err, nil)
+	s.audit(ctx, actorUUID, ActionMemberDisable, memberUUID, err, nil)
 	return err
 }
 
 // Enable sets enabled = true on the member.
 func (s *MemberAccessService) Enable(ctx context.Context, memberUUID, actorUUID string) error {
 	err := s.setEnabled(ctx, memberUUID, true)
-	s.audit(ctx, actorUUID, "member.enable", memberUUID, err, nil)
+	s.audit(ctx, actorUUID, ActionMemberEnable, memberUUID, err, nil)
 	return err
 }
 
@@ -204,7 +204,7 @@ func (s *MemberAccessService) setEnabled(ctx context.Context, memberUUID string,
 // deleted, so this is how their personal data leaves the system.
 func (s *MemberAccessService) Archive(ctx context.Context, memberUUID, archivedByUUID string, clearLabel bool) error {
 	err := s.archive(ctx, memberUUID, archivedByUUID, clearLabel)
-	s.audit(ctx, archivedByUUID, "member.archive", memberUUID, err, map[string]any{"label_cleared": clearLabel})
+	s.audit(ctx, archivedByUUID, ActionMemberArchive, memberUUID, err, map[string]any{"label_cleared": clearLabel})
 	return err
 }
 
@@ -215,7 +215,7 @@ func (s *MemberAccessService) Archive(ctx context.Context, memberUUID, archivedB
 func (s *MemberAccessService) SetLabel(ctx context.Context, actorUUID, memberUUID, label string) error {
 	label = strings.TrimSpace(label)
 	err := s.setLabel(ctx, memberUUID, label)
-	s.audit(ctx, actorUUID, "member.label", memberUUID, err, map[string]any{"label_set": label != ""})
+	s.audit(ctx, actorUUID, ActionMemberLabel, memberUUID, err, map[string]any{"label_set": label != ""})
 	return err
 }
 
@@ -284,7 +284,7 @@ func (s *MemberAccessService) ListPendingAuthorizations(ctx context.Context) ([]
 // effect at the door: archived members are always denied.
 func (s *MemberAccessService) UpdateMemberPolicy(ctx context.Context, memberUUID string, expiresAt *time.Time, inactivityLimitDays *int, actorUUID string) error {
 	err := s.updateMemberPolicy(ctx, memberUUID, expiresAt, inactivityLimitDays)
-	s.audit(ctx, actorUUID, "member.policy_update", memberUUID, err, policyDetails(expiresAt, inactivityLimitDays))
+	s.audit(ctx, actorUUID, ActionMemberPolicyUpdate, memberUUID, err, policyDetails(expiresAt, inactivityLimitDays))
 	return err
 }
 
@@ -312,7 +312,7 @@ func (s *MemberAccessService) ApprovePending(
 	inactivityLimitDays *int,
 ) error {
 	err := s.approvePending(ctx, memberUUID, approvedByUUID, expiresAt, inactivityLimitDays)
-	s.audit(ctx, approvedByUUID, "member.approve", memberUUID, err, policyDetails(expiresAt, inactivityLimitDays))
+	s.audit(ctx, approvedByUUID, ActionMemberApprove, memberUUID, err, policyDetails(expiresAt, inactivityLimitDays))
 	return err
 }
 

@@ -121,7 +121,7 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 	if w.auditStore != nil {
 		entry := store.AuditEntry{
 			ActorType:    store.ActorTypeSystem,
-			Action:       "archive_stale_pending",
+			Action:       ActionArchiveStalePending,
 			ResourceType: "member_access",
 			Details:      fmt.Sprintf(`{"count":%d,"ttl_days":%d}`, archived, w.pendingTTLDays),
 			Result:       "success",
@@ -136,7 +136,7 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 // access shows up in the audit log, not only admin actions.
 func (w *ExpiryWorker) auditExpiry(ctx context.Context, count int, reason string) {
 	writeAudit(ctx, w.auditStore, store.AuditEntry{
-		Action:       "member.expire",
+		Action:       ActionMemberExpire,
 		ResourceType: "member_access",
 		Details:      auditDetails(map[string]any{"count": count, "reason": reason}),
 	})

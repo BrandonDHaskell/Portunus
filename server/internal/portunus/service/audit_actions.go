@@ -1,0 +1,57 @@
+package service
+
+// Audit actions: the action column of audit_log. Every audit entry the
+// services write names one of these constants; TestAuditActions_AreTheOnlyActions
+// holds the code to that, and AuditActions lists them all for the audit log
+// viewer, which must have readable text for each.
+const (
+	// Members
+	ActionMemberCreate           = "member.create"
+	ActionMemberCredentialAttach = "member.credential_attach"
+	ActionMemberApprove          = "member.approve"
+	ActionMemberPolicyUpdate     = "member.policy_update"
+	ActionMemberLabel            = "member.label"
+	ActionMemberDisable          = "member.disable"
+	ActionMemberEnable           = "member.enable"
+	ActionMemberArchive          = "member.archive"
+	ActionMemberCapture          = "member.capture"        // a PEU captured a new card
+	ActionMemberExpire           = "member.expire"         // system: hard deadline or inactivity
+	ActionArchiveStalePending    = "archive_stale_pending" // system: unapproved captures past their TTL
+
+	// Modules and doors
+	ActionModuleCommission    = "module.commission"
+	ActionModuleUpdateDetails = "module.update_details"
+	ActionModuleRevoke        = "module.revoke"
+	ActionDoorRegister        = "door.register"
+	ActionDoorRetire          = "door.retire"
+
+	// Door access
+	ActionDoorAuthGranted = "door_auth.granted"
+	ActionDoorAuthRevoked = "door_auth.revoked"
+
+	// Console accounts
+	ActionAdminUserCreated        = "admin_user.created"
+	ActionAdminUserRoleAssigned   = "admin_user.role_assigned"
+	ActionAdminUserEnabled        = "admin_user.enabled"
+	ActionAdminUserDisabled       = "admin_user.disabled"
+	ActionAdminUserExpirySet      = "admin_user.expiry_set"
+	ActionAdminUserMemberLinked   = "admin_user.member_linked"
+	ActionAdminUserPasswordChange = "admin_user.password_change"
+	ActionAdminUserLogout         = "admin_user.logout"
+)
+
+// AuditActions returns every action the services can record.
+func AuditActions() []string {
+	return []string{
+		ActionMemberCreate, ActionMemberCredentialAttach, ActionMemberApprove,
+		ActionMemberPolicyUpdate, ActionMemberLabel, ActionMemberDisable,
+		ActionMemberEnable, ActionMemberArchive, ActionMemberCapture,
+		ActionMemberExpire, ActionArchiveStalePending,
+		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke,
+		ActionDoorRegister, ActionDoorRetire,
+		ActionDoorAuthGranted, ActionDoorAuthRevoked,
+		ActionAdminUserCreated, ActionAdminUserRoleAssigned, ActionAdminUserEnabled,
+		ActionAdminUserDisabled, ActionAdminUserExpirySet, ActionAdminUserMemberLinked,
+		ActionAdminUserPasswordChange, ActionAdminUserLogout,
+	}
+}
