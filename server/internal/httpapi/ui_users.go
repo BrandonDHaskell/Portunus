@@ -114,6 +114,7 @@ func (s *Server) handleUIUsersEdit(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
+	d.History = s.history(r.Context(), r, "admin_user", uuid)
 	render.render(w, "users_edit", d)
 }
 

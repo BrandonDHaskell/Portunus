@@ -52,6 +52,11 @@ type UIPageData struct {
 	Activity *UIActivity
 	// AccessLog is the access log page.
 	AccessLog *UIAccessLog
+	// History is a detail page's audit entries; nil when the session may
+	// not read the audit log.
+	History *UIHistory
+	// AuditLog is the audit log page.
+	AuditLog *UIAuditLog
 
 	// Module and door management pages.
 	Modules []types.ModuleInfo

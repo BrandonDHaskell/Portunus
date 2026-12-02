@@ -84,6 +84,7 @@ func (s *Server) handleUIMembersDetail(w http.ResponseWriter, r *http.Request) {
 	// card so a reissued card keeps its history; only for sessions that may
 	// read the access log.
 	d.Activity = s.recentActivity(r.Context(), r, "member", memberUUID)
+	d.History = s.history(r.Context(), r, "member", memberUUID)
 
 	render.render(w, "members_detail", d)
 }

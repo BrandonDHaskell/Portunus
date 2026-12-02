@@ -32,6 +32,7 @@ type Dependencies struct {
 	DoorAuthService     *service.DoorAuthorizationService
 	DashboardService    *service.DashboardService
 	AccessLogService    *service.AccessLogService
+	AuditLogService     *service.AuditLogService
 	// HMACSecret is the pre-shared key for X-Portunus-Sig verification.
 	// Leave empty to disable HMAC enforcement (not recommended for production).
 	HMACSecret string
@@ -62,6 +63,7 @@ type Server struct {
 	adminUserService     *service.AdminUserService
 	dashboardService     *service.DashboardService
 	accessLogService     *service.AccessLogService
+	auditLogService      *service.AuditLogService
 	roleService          *service.RoleService
 	memberAccessService  *service.MemberAccessService
 	doorAuthService      *service.DoorAuthorizationService
@@ -87,6 +89,7 @@ func NewServer(d Dependencies) *Server {
 		adminUserService:     d.AdminUserService,
 		dashboardService:     d.DashboardService,
 		accessLogService:     d.AccessLogService,
+		auditLogService:      d.AuditLogService,
 		roleService:          d.RoleService,
 		memberAccessService:  d.MemberAccessService,
 		doorAuthService:      d.DoorAuthService,
@@ -182,6 +185,12 @@ func NewServer(d Dependencies) *Server {
 			requirePermission(permissions.AccessLogList, s.handleAdminListAccessEvents))
 	}
 
+	// ── Audit log (session + audit_log.list) ──────────────────────────────
+	if d.AuditLogService != nil && d.AuthService != nil {
+		mux.HandleFunc("GET /admin/v1/audit",
+			requirePermission(permissions.AuditLogList, s.handleAdminListAudit))
+	}
+
 	// ── Admin UI (HTML) ────────────────────────────────────────────────────
 	if d.AuthService != nil {
 		// Auth routes (no permission required — handled per-route).
@@ -209,6 +218,9 @@ func NewServer(d Dependencies) *Server {
 	}
 	if d.AccessLogService != nil && d.AuthService != nil {
 		s.uiAccessLogRoutes(mux)
+	}
+	if d.AuditLogService != nil && d.AuthService != nil {
+		s.uiAuditLogRoutes(mux)
 	}
 
 	// Build middleware chain: logging → HMAC (if set) → HSTS (if TLS) → UI CSP → session → mux

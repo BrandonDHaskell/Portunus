@@ -123,6 +123,27 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 	if got := f.auditFor("admin_user.logout", admin); len(got) == 0 {
 		t.Error("logout not audited")
 	}
+
+	// Every action just recorded reads as text on the audit log page, with
+	// its code kept in the tooltip.
+	entries, err := f.Audit.ListAuditEntries(context.Background(), 1000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, page := f.getPage("/admin/ui/audit?limit=200", f.Admin)
+	seen := map[string]bool{}
+	for _, e := range entries {
+		if seen[e.Action] {
+			continue
+		}
+		seen[e.Action] = true
+		if !strings.Contains(page, `title="`+e.Action+`">`) || strings.Contains(page, `title="`+e.Action+`">`+e.Action+`<`) {
+			t.Errorf("audit page does not show %s as readable text", e.Action)
+		}
+	}
+	if len(seen) < 15 {
+		t.Errorf("only %d distinct actions recorded; the coverage steps changed?", len(seen))
+	}
 }
 
 // auditFor returns audit entries for one action and resource, newest first.

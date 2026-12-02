@@ -1,0 +1,47 @@
+{{/* Shared by the audit log page and the History panels. Takes a
+     UIAuditTable. */}}
+{{define "auditTable"}}
+<table>
+  <thead><tr>
+    <th>When</th><th>Who</th><th>What</th>
+    {{if not .HideResource}}<th>On</th>{{end}}
+    <th>Result</th><th>Details</th>
+  </tr></thead>
+  <tbody>
+  {{range .Rows}}
+  <tr>
+    <td class="text-sm nowrap">{{relTime .OccurredAt}}</td>
+    <td class="text-sm">{{if .ActorURL}}<a href="{{.ActorURL}}">{{.ActorText}}</a>{{else}}<span class="text-muted">{{.ActorText}}</span>{{end}}</td>
+    <td class="text-sm" title="{{.Action}}">{{.ActionText}}</td>
+    {{if not $.HideResource}}<td class="text-sm">{{if .ResourceURL}}<a href="{{.ResourceURL}}">{{.ResourceText}}</a>{{else if .ResourceText}}{{.ResourceText}}{{else}}<span class="text-muted">—</span>{{end}}</td>{{end}}
+    <td>{{if eq .Result "success"}}<span class="badge badge-green">Done</span>{{else}}<span class="badge badge-red">Refused</span>{{end}}</td>
+    <td class="text-sm">
+      {{range .Fields}}<div><span class="text-muted">{{.Key}}:</span>
+        {{if .Changed}}{{.Old}} → {{.Value}}
+        {{else if .MemberUUID}}<a href="/admin/ui/members/{{.MemberUUID}}">{{if .MemberLabel}}{{.MemberLabel}}{{else}}<span class="font-mono text-xs">{{.MemberUUID}}</span>{{end}}</a>
+        {{else}}{{.Value}}{{end}}</div>{{end}}
+      {{if .PlainDetails}}<div>{{.PlainDetails}}</div>{{end}}
+      {{if or .Details .IP}}<details class="text-xs"><summary class="text-muted">raw</summary>
+        {{if .Details}}<code>{{.Details}}</code>{{end}}{{if .IP}}<div class="text-muted">from {{.IP}}</div>{{end}}
+      </details>{{end}}
+    </td>
+  </tr>
+  {{else}}
+  <tr><td colspan="6" class="empty-row text-muted">No matching audit entries.</td></tr>
+  {{end}}
+  </tbody>
+</table>
+{{end}}
+
+{{/* A detail page's "History" card. Takes a *UIHistory; nil (the viewer
+     may not read the audit log) renders nothing. */}}
+{{define "historyPanel"}}{{with .}}
+<div class="card" id="history">
+  <div class="section-header">
+    <h2 class="section-title">History</h2>
+    <a class="text-sm" href="{{.LogURL}}">Full audit log →</a>
+  </div>
+  {{if .Unavailable}}<p class="text-muted">History could not be loaded; see the server log.</p>
+  {{else}}{{template "auditTable" .Table}}{{end}}
+</div>
+{{end}}{{end}}
