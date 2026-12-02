@@ -42,7 +42,7 @@ This plan replaces the member status model with five lifecycle states, adds spon
 | State | Meaning | Can open doors? |
 |---|---|---|
 | `created` | Recorded with a credential hash (by a PEU, or by an account), and has no active door grant | No: deny `member_created` |
-| `pending_permission_assignment` | Has at least one active door grant and has never scanned successfully since it got them (or since it was reactivated or restored) | Yes, at doors it holds |
+| `pending_permission_assignment` | Has at least one active door grant and has not scanned successfully since it got them, or since it was reactivated or restored. A member reactivated with no grants left also waits here for an account to assign doors | Yes, at doors it holds |
 | `active` | Has scanned successfully and is within every expiry limit | Yes, at doors it holds |
 | `inactive` | A hard expiry date or the inactivity limit passed. Its grants are kept | No: deny `member_inactive` |
 | `archived` | Inactive longer than the archive threshold, or archived by an account. Its grants were revoked | No: deny `member_archived` |
@@ -114,9 +114,11 @@ New reasons (`member_created`, `member_inactive`) fit the 32-character Nanopb li
 The `ExpiryWorker` sweeps change to:
 
 - **Hard expiry:** `active` or `pending_permission_assignment` with `expires_at_ms` passed → `inactive` (`hard_expiry`).
-- **Inactivity:** `active` or `pending_permission_assignment` with no successful scan within `inactivity_limit_days`, counted from the latest of `last_access_at_ms` and `state_changed_at_ms` → `inactive` (`inactivity`).
-- **Archive:** `inactive` for longer than `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` → `archived`, revoking grants with `revoked_reason = 'member_archived'`. `0` turns it off.
-- **Stale `created`:** today's `PORTUNUS_PENDING_TTL_DAYS` sweep, applied to `created`.
+- **Inactivity:** `active` or `pending_permission_assignment` with `inactivity_limit_days` set and no successful scan within it, counted from the latest of `last_access_at_ms` and `state_changed_at_ms` → `inactive` (`inactivity`).
+- **Archive:** `inactive` for longer than `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` (default `7`) → `archived`, revoking grants with `revoked_reason = 'member_archived'`. `0` turns it off.
+- **Stale `created`:** today's `PORTUNUS_PENDING_TTL_DAYS` sweep (default `7`), applied to `created`.
+
+There is no default inactivity limit. A member has one only if an account sets `inactivity_limit_days` for them, usually when assigning their first door; without one, only a hard expiry date makes them inactive.
 
 Each transition writes one audit entry per member, as `member.expire` does today.
 
@@ -127,7 +129,7 @@ On the device:
 1. **Arm:** a press of the arm button, or the PEU waits armed if it has none.
 2. **Sponsor scans.**
 3. **Member scans:** the new member, or the inactive member coming back. If it's the same card as the sponsor's, the PEU refuses and returns to step 2.
-4. **Confirm:** the sponsor scans their card again, or presses the arm button. A timeout cancels and nothing is sent. Confirming by re-scanning works on a PEU with only a reader, which keeps the hardware flexible.
+4. **Confirm:** the sponsor scans their card again. Pressing the arm button cancels, as does a timeout, and nothing is sent. Confirming by re-scanning works on a PEU with only a reader, which keeps the hardware flexible.
 5. **Send** one request with both UIDs; show the result through `IFeedback`, whatever implements it (an LED, a speaker).
 
 The FSM keeps its existing timeouts per stage. Each stage gets a feedback pattern, so a builder's PEU can show where it is.
@@ -145,7 +147,7 @@ The FSM keeps its existing timeouts per stage. Each stage gets a feedback patter
 |---|---|---|
 | Not `active`, disabled, or unknown | any | `SPONSOR_NOT_ACTIVE` |
 | `active` | Unknown | New member in `created`, with `sponsored_by_uuid` and `enrolled_at_module_id`: `ENROLLED` |
-| `active` | `inactive` from inactivity, enabled | Back to `pending_permission_assignment` with its grants: `REACTIVATED` |
+| `active` | `inactive` from inactivity, enabled | Back to `pending_permission_assignment` with its grants, or with none if they all expired while it was away: `REACTIVATED` |
 | `active` | `inactive` from hard expiry, `archived`, or disabled | `NOT_REACTIVATABLE` |
 | `active` | `created`, `pending_permission_assignment` or `active` | The matching `DUPLICATE_*` status |
 
@@ -198,12 +200,14 @@ Once Phase 3 ships, a request without a sponsor is refused (`UNAUTHORIZED`). PEU
   - replayed and unsigned requests are refused;
   - the firmware side mirrors `provisioning_fsm.cpp` in a test that starts from raw UID bytes, as the credential-hashing skill requires.
 
-## 6. Open questions
+## 6. Settled questions
 
-1. **Default inactivity limit.** Today an approver picks `inactivity_limit_days` per member. Should there be a server default (for example `PORTUNUS_MEMBER_INACTIVITY_DAYS`), with the per-member value as an override set when the first door is assigned?
-2. **Archive threshold.** `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` starts as an environment setting. It can move to the console Settings page once the [log archiving plan](log_archive_plan.md)'s Phase 1 adds that page. What default: `0` (never archive automatically) or a number of days?
-3. **Stale `created` members.** `PORTUNUS_PENDING_TTL_DAYS` (default 7) archives a sponsored guest who gets no door within a week. Is a week right for the makerspace?
-4. **Sponsored reactivation of a member with no doors left** (all grants expired while inactive): return to `created`, or refuse as `NOT_REACTIVATABLE`? This plan returns it to `created`.
+1. **Inactivity limit:** no server default. It is set per member, by an account.
+2. **Archive threshold:** `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` defaults to 7 days. It starts as an environment setting and can move to the console Settings page once the [log archiving plan](log_archive_plan.md)'s Phase 1 adds that page.
+3. **Stale `created` members:** `PORTUNUS_PENDING_TTL_DAYS` keeps its 7-day default.
+4. **A returning member with no doors left** goes to `pending_permission_assignment` and waits there for an account to assign doors.
+5. **Confirmation at the PEU** is the sponsor scanning again; the arm button cancels.
+6. **Existing data:** the first deployment starts with a fresh database once this plan and the module ID plan ship. The §4.3 migration still maps every existing row, because migrations run on every database, test ones included.
 
 ## 7. Deferred
 

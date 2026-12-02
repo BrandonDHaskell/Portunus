@@ -60,6 +60,6 @@ One PR covering firmware, server and docs, because the server and firmware must 
 - a legacy commissioned `pm-{mac}` ACU keeps getting decisions;
 - `task firmware:module-id` matches the firmware's own output.
 
-## 6. Open questions
+## 6. Settled questions
 
-1. **What happens to epiphany's ACU after the change?** Once reflashed, it reports a new `ac-` ID and is replaced onto its door with the replace flow (M4). Is that acceptable, or should the old `pm-{mac}` rows be renamed by a migration? Renaming breaks the rule that module IDs never change, and every log row refers to the old ID, so this plan doesn't.
+1. **Existing modules:** the first deployment starts with a fresh database once this plan and the [member lifecycle plan](member_lifecycle_plan.md) ship, so no deployed module needs moving. M4 still holds for any other database: no rows are renamed, and the replace flow moves a module to its new ID.
