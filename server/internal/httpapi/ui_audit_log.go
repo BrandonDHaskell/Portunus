@@ -132,6 +132,8 @@ func auditRows(entries []types.AuditLogEntry) []UIAuditRow {
 		switch {
 		case e.ActorType == "system":
 			r.ActorText = "System"
+		case e.ActorType == "cli":
+			r.ActorText = "Host command"
 		case e.ActorUsername != "":
 			r.ActorText, r.ActorURL = e.ActorUsername, "/admin/ui/users/"+url.PathEscape(e.ActorUUID)
 		case e.ActorUUID != "":
