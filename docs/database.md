@@ -354,7 +354,7 @@ Append-only audit log of access decisions.
 
 #### Current decision reasons seen in code
 
-The reason string is produced by `AccessService.Decide()` and `AccessService.decideMemberAccess()`:
+The reason string is produced by `AccessService.Decide()` and `AccessService.decideMemberAccess()`, which take every reason from the constants in `service/decision_reasons.go` (`service.DecisionReasons()` lists them all):
 
 | Reason | Condition |
 |---|---|
@@ -375,6 +375,7 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 | `credential_allowed` | Access granted: member active and approved, authorized on the module's door |
 | `member_lookup_error`, `module_lookup_error` | Database error during the member or module lookup; the request fails with an error instead of a decision |
 | `service_misconfigured` | `AccessService` not fully wired; `Validate()` was not called before serving traffic |
+| `denied` | Defensive default: no current path records it, but a path added later without its own reason still records a deny |
 
 ---
 

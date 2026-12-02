@@ -159,17 +159,22 @@ def check_schema():
 
 
 def check_reasons():
-    code = read("server/internal/portunus/service/access_service.go")
-    reasons = set(re.findall(r'recordEvent\([^,]+, [^,]+, [^,]+, "([a-z_]+)"', code))
-    reasons |= set(re.findall(r'return (?:true|false), "([a-z_]+)"', code))
-    reasons |= set(re.findall(r'Reason:\s+"([a-z_]+)"', code))
-    if '"member_" + string(member.Status)' in code:
+    # Decide takes every reason from decision_reasons.go (the Go test
+    # TestDecisionReasons_AreTheOnlyReasons enforces that), so its constants
+    # plus member_<status> for each non-active status are the full set.
+    code = read("server/internal/portunus/service/decision_reasons.go")
+    reasons = set(re.findall(r'^\s+Reason\w+\s*=\s*"([a-z_]+)"', code, re.M))
+    if "func MemberStatusReason" in code:
         statuses = re.findall(r'MemberStatus\w+\s+MemberStatus = "([a-z]+)"',
                               read("server/internal/portunus/store/member_access_store.go"))
         reasons |= {f"member_{s}" for s in statuses if s != "active"}
+    errors = []
+    if len(reasons) < 10:
+        errors.append(f"decision_reasons.go: found only {len(reasons)} reasons; "
+                      "update check_reasons for its new layout")
     doc = read("docs/database.md")
-    return [f"docs/database.md: access reason {r} is not in the decision reasons table"
-            for r in sorted(reasons) if not r.endswith("_") and f"`{r}`" not in doc]
+    return errors + [f"docs/database.md: access reason {r} is not in the decision reasons table"
+                     for r in sorted(reasons) if f"`{r}`" not in doc]
 
 
 def main():
