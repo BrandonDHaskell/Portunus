@@ -1,15 +1,16 @@
 package httpapi_test
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"fmt"
-	"io"
 	"log"
 	"net/http"
 	"net/http/httptest"
 	"net/url"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -54,7 +55,10 @@ type harness struct {
 	Heartbeat  *service.HeartbeatService
 	Provision  *service.ProvisionService
 	DeviceAuth *service.DeviceAuthMonitor
-	Dashboard  *service.DashboardService
+	// Logs holds everything the server logged, for tests that check what
+	// must never be logged.
+	Logs      *lockedBuffer
+	Dashboard *service.DashboardService
 }
 
 func newHarness(t testing.TB, opts harnessOptions) *harness {
@@ -64,7 +68,8 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	conn := openAdminDB(t)
 	writer := db.NewWorker(conn)
 	t.Cleanup(func() { writer.Close() })
-	logger := log.New(io.Discard, "", 0)
+	logs := &lockedBuffer{}
+	logger := log.New(logs, "", 0)
 
 	deviceStore := sqlitestore.NewDeviceStore(conn, writer)
 	heartbeatStore := sqlitestore.NewHeartbeatStore(conn, writer)
@@ -140,7 +145,8 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	t.Cleanup(ts.Close)
 
 	h := &harness{
-		t: t, TS: ts, Conn: conn, Access: accessSvc,
+		Logs: logs,
+		t:    t, TS: ts, Conn: conn, Access: accessSvc,
 		AdminUsers: adminUserStore, Roles: roleStore, Members: memberStore,
 		DoorAuths: doorAuthStore, Audit: auditStore, Auth: authSvc,
 		Heartbeat: heartbeatSvc, Provision: provisionSvc, DeviceAuth: deviceAuth, Dashboard: dashboardSvc,
@@ -310,4 +316,22 @@ func (h *harness) enroll(memberUUID, uid string) {
 	if err := h.Members.AttachCredential(context.Background(), memberUUID, service.HashCredentialID(raw, testCredentialHashSecret)); err != nil {
 		h.t.Fatalf("AttachCredential: %v", err)
 	}
+}
+
+// lockedBuffer is a bytes.Buffer safe for the server's concurrent writes.
+type lockedBuffer struct {
+	mu  sync.Mutex
+	buf bytes.Buffer
+}
+
+func (b *lockedBuffer) Write(p []byte) (int, error) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.Write(p)
+}
+
+func (b *lockedBuffer) String() string {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.buf.String()
 }

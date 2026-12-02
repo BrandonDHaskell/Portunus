@@ -304,6 +304,45 @@ func (s *Server) handleUIUsersEnable(w http.ResponseWriter, r *http.Request) {
 	flashRedirect(w, r, "/admin/ui/users", "Account enabled.", "success")
 }
 
+// handleUIUsersResetPassword handles POST /admin/ui/users/{uuid}/reset-password.
+// The temporary password is rendered on this response only: never put in a
+// redirect URL or flash (which land in browser history and server logs),
+// never logged, and the page is marked no-store.
+func (s *Server) handleUIUsersResetPassword(w http.ResponseWriter, r *http.Request) {
+	uuid := r.PathValue("uuid")
+	sess := sessionFromContext(r.Context())
+	back := "/admin/ui/users/" + uuid
+
+	password, err := s.adminUserService.ResetPassword(r.Context(), sess.AdminUUID, sess.Permissions, uuid)
+	switch {
+	case errors.Is(err, service.ErrAdminUserNotFound):
+		http.NotFound(w, r)
+		return
+	case errors.Is(err, service.ErrResetOwnPassword):
+		flashRedirect(w, r, back, "Use Change Password for your own account.", "error")
+		return
+	case errors.Is(err, service.ErrTargetOutranksCaller):
+		flashRedirect(w, r, back, "You cannot reset an account that holds permissions you do not.", "error")
+		return
+	case err != nil:
+		s.logger.Printf("ui reset password for %s: %v", uuid, err)
+		flashRedirect(w, r, back, "Failed to reset the password.", "error")
+		return
+	}
+	user, err := s.adminUserService.GetUser(r.Context(), uuid)
+	if err != nil {
+		s.logger.Printf("ui reset password: reload %s: %v", uuid, err)
+	}
+	s.logger.Printf("admin ui: reset password for user %s by %s", uuid, sess.AdminUUID)
+
+	d := newUIPageData(r, "users")
+	d.User = user
+	d.TempPassword = password
+	w.Header().Set("Cache-Control", "no-store")
+	w.Header().Set("Pragma", "no-cache")
+	render.render(w, "users_reset_password", d)
+}
+
 // uiUserRoutes registers all /admin/ui/users/* routes on the given mux.
 func (s *Server) uiUserRoutes(mux *http.ServeMux) {
 	perm := requireUIPermission
@@ -325,4 +364,6 @@ func (s *Server) uiUserRoutes(mux *http.ServeMux) {
 		perm(permissions.AdminUserEdit, s.handleUIUsersSetExpiry))
 	mux.HandleFunc("POST /admin/ui/users/{uuid}/member",
 		perm(permissions.AdminUserEdit, s.handleUIUsersSetMemberLink))
+	mux.HandleFunc("POST /admin/ui/users/{uuid}/reset-password",
+		perm(permissions.AdminUserEdit, s.handleUIUsersResetPassword))
 }
