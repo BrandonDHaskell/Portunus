@@ -328,7 +328,7 @@ Administrative changes are recorded in `audit_log` by the service layer, so the 
 
 | Area | Actions |
 |------|---------|
-| Members | `member.create`, `member.credential_attach`, `member.approve`, `member.policy_update`, `member.label` (whether a label was set, never its text), `member.disable`, `member.enable`, `member.archive` (with whether the label was cleared), `member.expire` (system, one entry per member: hard deadline or inactivity), `member.capture` (PEU), `archive_stale_pending` (system) |
+| Members | `member.create`, `member.credential_attach`, `member.approve`, `member.policy_update`, `member.label` (whether a label was set, never its text), `member.disable`, `member.enable`, `member.archive` (with whether the label was cleared and how many door grants it revoked, each also recorded as `door_auth.revoked` against its door), `member.expire` (system, one entry per member: hard deadline or inactivity), `member.capture` (PEU), `archive_stale_pending` (system) |
 | Modules and doors | `module.commission`, `module.update_details` (with the previous name and location), `module.revoke`, `module.replace` (hardware swap, naming both modules; recorded with the new module's `module.commission` and the old one's `module.revoke`), `door.register`, `door.retire` |
 | Door access | `door_auth.granted`, `door_auth.revoked` |
 | Roles | `role.create`, `role.update` (with the previous name and description), `role.permissions_set` (with the permissions added and removed), `role.delete` (with the role's name) |
