@@ -703,7 +703,7 @@ All query parameters are optional and combine with AND:
 |---|---|
 | `actor` | Admin user UUID |
 | `action` | One action, such as `door_auth.granted` (the list is `service.AuditActions()`; `docs/security.md` groups them by area) |
-| `resource_type`, `resource` | The entry's resource: `member` (also matches the expiry worker's `member_access` entries), `door`, `door_authorization` (resource is the door), `module`, `admin_user` or `role`, and its ID |
+| `resource_type`, `resource` | The entry's resource: `member` (also matches the older `member_access` entries), `door`, `door_authorization` (resource is the door), `module`, `admin_user` or `role`, and its ID |
 | `subject`, `subject_id` | A History panel's selection: `member`, `door`, `module`, `admin_user` or `role`, and its ID. Wider than the resource: a member's History includes door grants naming it, and a door's includes grants on it |
 | `result` | `success` or `failure` |
 | `since`, `until` | As for the access log: a date, a minute or RFC 3339, UTC; `until` exclusive, a date in `until` includes that day |

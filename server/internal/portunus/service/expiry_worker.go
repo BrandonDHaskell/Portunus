@@ -89,20 +89,20 @@ func (w *ExpiryWorker) loop(ctx context.Context) {
 func (w *ExpiryWorker) sweep(ctx context.Context) {
 	now := time.Now().UTC()
 
-	n, err := w.store.ExpireByHardDeadline(ctx, now)
+	expired, err := w.store.ExpireByHardDeadline(ctx, now)
 	if err != nil {
 		w.logger.Printf("expiry worker: hard-deadline sweep error: %v", err)
-	} else if n > 0 {
-		w.logger.Printf("expiry worker: expired %d member(s) by hard deadline", n)
-		w.auditExpiry(ctx, n, "hard_deadline")
+	} else if len(expired) > 0 {
+		w.logger.Printf("expiry worker: expired %d member(s) by hard deadline", len(expired))
+		w.auditExpiry(ctx, expired, "hard_deadline")
 	}
 
-	n, err = w.store.ExpireByInactivity(ctx, now)
+	expired, err = w.store.ExpireByInactivity(ctx, now)
 	if err != nil {
 		w.logger.Printf("expiry worker: inactivity sweep error: %v", err)
-	} else if n > 0 {
-		w.logger.Printf("expiry worker: expired %d member(s) by inactivity", n)
-		w.auditExpiry(ctx, n, "inactivity")
+	} else if len(expired) > 0 {
+		w.logger.Printf("expiry worker: expired %d member(s) by inactivity", len(expired))
+		w.auditExpiry(ctx, expired, "inactivity")
 	}
 
 	if w.pendingTTLDays == 0 {
@@ -132,12 +132,16 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 	}
 }
 
-// auditExpiry records members deactivated automatically, so every loss of
-// access shows up in the audit log, not only admin actions.
-func (w *ExpiryWorker) auditExpiry(ctx context.Context, count int, reason string) {
-	writeAudit(ctx, w.auditStore, store.AuditEntry{
-		Action:       ActionMemberExpire,
-		ResourceType: "member_access",
-		Details:      auditDetails(map[string]any{"count": count, "reason": reason}),
-	})
+// auditExpiry records each member deactivated automatically, so every loss
+// of access shows up in the audit log, and in that member's History, not
+// only admin actions.
+func (w *ExpiryWorker) auditExpiry(ctx context.Context, members []string, reason string) {
+	for _, m := range members {
+		writeAudit(ctx, w.auditStore, store.AuditEntry{
+			Action:       ActionMemberExpire,
+			ResourceType: "member",
+			ResourceID:   m,
+			Details:      auditDetails(map[string]any{"reason": reason}),
+		})
+	}
 }

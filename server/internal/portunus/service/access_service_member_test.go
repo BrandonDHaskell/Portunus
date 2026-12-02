@@ -420,7 +420,8 @@ func TestExpiryWorker_HardDeadlineSweep(t *testing.T) {
 		t.Fatalf("CreateMember exp-003: %v", err)
 	}
 
-	n, err := maStore.ExpireByHardDeadline(ctx, time.Now().UTC())
+	expired, err := maStore.ExpireByHardDeadline(ctx, time.Now().UTC())
+	n := len(expired)
 	if err != nil {
 		t.Fatalf("ExpireByHardDeadline: %v", err)
 	}
@@ -463,7 +464,8 @@ func TestExpiryWorker_InactivitySweep(t *testing.T) {
 		t.Fatalf("UpdateLastAccess: %v", err)
 	}
 
-	n, err := maStore.ExpireByInactivity(ctx, time.Now().UTC())
+	expired, err := maStore.ExpireByInactivity(ctx, time.Now().UTC())
+	n := len(expired)
 	if err != nil {
 		t.Fatalf("ExpireByInactivity: %v", err)
 	}

@@ -117,11 +117,13 @@ type expiryStub struct {
 	archived                    int64
 }
 
-func (*expiryStub) ExpireByHardDeadline(context.Context, time.Time) (int, error) { return 0, errBoom }
+func (*expiryStub) ExpireByHardDeadline(context.Context, time.Time) ([]string, error) {
+	return nil, errBoom
+}
 
-func (s *expiryStub) ExpireByInactivity(context.Context, time.Time) (int, error) {
+func (s *expiryStub) ExpireByInactivity(context.Context, time.Time) ([]string, error) {
 	s.inactivityCalls.Add(1)
-	return 0, nil
+	return nil, nil
 }
 
 func (s *expiryStub) ArchiveStalePending(context.Context, time.Time, int) (int64, error) {

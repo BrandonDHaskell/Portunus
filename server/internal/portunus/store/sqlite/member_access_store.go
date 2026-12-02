@@ -229,50 +229,56 @@ func (s *MemberAccessStore) SetMemberLabel(ctx context.Context, uuid, label stri
 	})
 }
 
-func (s *MemberAccessStore) ExpireByHardDeadline(ctx context.Context, cutoff time.Time) (int, error) {
-	cutoffMs := cutoff.UTC().UnixMilli()
-	var count int
-	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `
+func (s *MemberAccessStore) ExpireByHardDeadline(ctx context.Context, cutoff time.Time) ([]string, error) {
+	return s.expire(ctx, "ExpireByHardDeadline", `
 UPDATE member_access
    SET status = 'expired'
  WHERE status = 'active'
    AND expires_at_ms IS NOT NULL
-   AND expires_at_ms <= ?;
-`, cutoffMs)
-		if err != nil {
-			return fmt.Errorf("ExpireByHardDeadline: %w", err)
-		}
-		n, _ := res.RowsAffected()
-		count = int(n)
-		return nil
-	})
-	return count, err
+   AND expires_at_ms <= ?
+RETURNING uuid;
+`, cutoff.UTC().UnixMilli())
 }
 
-func (s *MemberAccessStore) ExpireByInactivity(ctx context.Context, now time.Time) (int, error) {
-	nowMs := now.UTC().UnixMilli()
-	var count int
-	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		// Falls back through activated_at_ms then created_at_ms so pending
-		// dwell time does not consume the inactivity window.
-		res, err := tx.ExecContext(ctx, `
+func (s *MemberAccessStore) ExpireByInactivity(ctx context.Context, now time.Time) ([]string, error) {
+	// Falls back through activated_at_ms then created_at_ms so pending
+	// dwell time does not consume the inactivity window.
+	return s.expire(ctx, "ExpireByInactivity", `
 UPDATE member_access
    SET status = 'expired'
  WHERE status = 'active'
    AND inactivity_limit_days IS NOT NULL
    AND (
      COALESCE(last_access_at_ms, activated_at_ms, created_at_ms) + (inactivity_limit_days * 86400000)
-   ) <= ?;
-`, nowMs)
+   ) <= ?
+RETURNING uuid;
+`, now.UTC().UnixMilli())
+}
+
+// expire runs one expiry UPDATE ... RETURNING uuid and returns the members
+// it expired, sorted, so each can be audited.
+func (s *MemberAccessStore) expire(ctx context.Context, op, query string, arg int64) ([]string, error) {
+	var expired []string
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		rows, err := tx.QueryContext(ctx, query, arg)
 		if err != nil {
-			return fmt.Errorf("ExpireByInactivity: %w", err)
+			return fmt.Errorf("%s: %w", op, err)
 		}
-		n, _ := res.RowsAffected()
-		count = int(n)
-		return nil
+		defer rows.Close()
+		for rows.Next() {
+			var id string
+			if err := rows.Scan(&id); err != nil {
+				return fmt.Errorf("%s: %w", op, err)
+			}
+			expired = append(expired, id)
+		}
+		return rows.Err()
 	})
-	return count, err
+	if err != nil {
+		return nil, err
+	}
+	slices.Sort(expired)
+	return expired, nil
 }
 
 func (s *MemberAccessStore) ApprovePending(ctx context.Context, uuid, approvedByUUID string,

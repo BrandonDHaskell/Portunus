@@ -109,14 +109,14 @@ type MemberAccessStore interface {
 	// ExpireByHardDeadline sets status = 'expired' for all active records
 	// where expires_at_ms is non-null and <= cutoff. Returns the number of rows
 	// transitioned.
-	ExpireByHardDeadline(ctx context.Context, cutoff time.Time) (int, error)
+	ExpireByHardDeadline(ctx context.Context, cutoff time.Time) (expired []string, err error)
 
 	// ExpireByInactivity sets status = 'expired' for active records where
 	// inactivity_limit_days is non-null and
 	// COALESCE(last_access_at_ms, activated_at_ms, created_at_ms) +
 	// inactivity_limit_days*86400000 <= now. Returns the number of rows
 	// transitioned.
-	ExpireByInactivity(ctx context.Context, now time.Time) (int, error)
+	ExpireByInactivity(ctx context.Context, now time.Time) (expired []string, err error)
 
 	// ApprovePending promotes a pending_authorization member to active: sets
 	// status and provisioning_status to active, records activated_at_ms and the
