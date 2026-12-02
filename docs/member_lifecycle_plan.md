@@ -1,6 +1,6 @@
 # Portunus: Member Lifecycle and PEU Sponsor Plan
 
-> **Status: Phase 1 implemented** (states, the access decision and the expiry worker; see [Database: Member lifecycle states](database.md#member-lifecycle-states)). Phases 2 (reactivate and restore) and 3 (PEU sponsoring) are not started.
+> **Status: Phases 1 and 2 implemented** (states, the access decision, the expiry worker, reactivate and restore; see [Database: Member lifecycle states](database.md#member-lifecycle-states)). Phase 3 (PEU sponsoring) is not started.
 
 ## 1. Why
 

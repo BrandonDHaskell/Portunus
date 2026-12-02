@@ -528,7 +528,7 @@ Attach a credential to a member by supplying the raw RFID UID. The server hashes
 
 **Response (404):** Member not found.
 
-**Response (409):** The credential is already assigned to another member: `duplicate_credential_pending` (a member that has not scanned yet), `duplicate_credential_active` or `duplicate_credential_inactive` (inactive or archived).
+**Response (409):** The credential is already assigned to another member: `duplicate_credential_pending` (a member that has not scanned yet), `duplicate_credential_active` or `duplicate_credential_inactive` (inactive or archived: reactivate or restore that member instead of enrolling the card again).
 
 #### POST /admin/v1/members/{member_uuid}/approve
 
@@ -548,7 +548,7 @@ Disable a member. The member record is retained but `enabled` is set to `false`.
 
 #### POST /admin/v1/members/{member_uuid}/archive
 
-Archive a member. Sets `status` to `archived` and records `archived_at` and `archived_by_uuid` from the session. In the same transaction it revokes the member's active door grants, so no door lists an archived member as having access; each revocation is audited as `door_auth.revoked` against its door. Archived members cannot be re-activated — provision a new member if access needs to be restored.
+Archive a member. Moves it to `archived` and records `archived_at` and `archived_by_uuid` from the session. In the same transaction it revokes the member's active door grants (`revoked_reason = 'member_archived'`), so no door lists an archived member as having access; each revocation is audited as `door_auth.revoked` against its door. [Restore](#post-adminv1membersmember_uuidrestore) brings the member back with those doors.
 
 Optional query parameter `clear_label=true` also clears the member's `label` in the same transaction. Members are never deleted, so this is how their name leaves the system. Default `false`; any other value returns `400 invalid_clear_label`.
 
@@ -557,6 +557,35 @@ Optional query parameter `clear_label=true` also clears the member's `label` in 
 ```json
 { "ok": true, "member_uuid": "550e8400-...", "status": "archived", "revoked_grants": 2, "revoked_doors": ["front", "lab"] }
 ```
+
+#### POST /admin/v1/members/{member_uuid}/reactivate
+
+Bring an `inactive` member back to `pending_permission_assignment`, with the doors it kept while inactive. It is let in again at once; its next successful scan makes it `active`, and the inactivity clock starts again. Requires `member.reactivate` (admin and operator). A disabled member stays disabled.
+
+**Request:** both fields optional.
+
+```json
+{ "expires_at": "2027-06-01T00:00:00Z", "no_expiry": false }
+```
+
+If the member's expiry has passed (always so after a hard expiry), the request must carry a future `expires_at` or `"no_expiry": true`; otherwise the expiry is left as it is unless one of them is sent. Unknown fields are rejected.
+
+**Response (200):** `{"ok": true, "member": {...}}` with the member as `GET /admin/v1/members/{member_uuid}` returns it.
+
+**Response (400):** `bad_json`, `invalid_expires_at`, `new_expiry_required`, `expiry_in_past` or `expiry_conflict` (both fields sent). **Response (404):** `not_found`. **Response (409):** `member_not_inactive`. Audited as `member.reactivate`.
+
+#### POST /admin/v1/members/{member_uuid}/restore
+
+Bring an `archived` member back. The doors its most recent archiving revoked are granted again as new rows (the revoked rows are kept); doors since retired, grants past their own expiry and doors it already holds are skipped. The member returns to `pending_permission_assignment`, or to `created` if no door came back. A label cleared at archiving is not recovered. Requires `member.restore` (admin only).
+
+**Response (200):**
+
+```json
+{ "ok": true, "member_uuid": "550e8400-...", "state": "pending_permission_assignment",
+  "restored_doors": ["front"], "skipped_doors": [{"door_id": "lab", "reason": "door_retired"}] }
+```
+
+`reason` is `door_retired`, `grant_expired` or `already_held`. **Response (404):** `not_found`. **Response (409):** `member_not_archived`. Audited as `member.restore`, and each door given back as `door_auth.granted` (`via: restore`) against that door.
 
 ---
 
