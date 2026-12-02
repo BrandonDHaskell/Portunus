@@ -453,7 +453,7 @@ Admin endpoints (`/admin/v1/*`) are protected by session-based authentication. A
 
 ### Firmware secrets
 
-The HMAC pre-shared key, WiFi credentials and server address are stored in the `portunus` NVS namespace (the module ID is derived from the chip's factory MAC, `pm-…`, so it cannot be mistyped and changes only with the hardware), separate from the firmware image, and written with `task firmware:nvs:gen` and `task firmware:nvs:flash`. NVS is not encrypted yet, so physical access to a module exposes them; encrypted NVS, secure boot and flash encryption are on the roadmap.
+The HMAC pre-shared key, WiFi credentials and server address are stored in the `portunus` NVS namespace (the module ID is derived from the firmware variant and the chip's factory MAC, `ac-…` or `pm-…`, so it cannot be mistyped and changes only with the hardware or the variant), separate from the firmware image, and written with `task firmware:nvs:gen` and `task firmware:nvs:flash`. NVS is not encrypted yet, so physical access to a module exposes them; encrypted NVS, secure boot and flash encryption are on the roadmap.
 
 ---
 

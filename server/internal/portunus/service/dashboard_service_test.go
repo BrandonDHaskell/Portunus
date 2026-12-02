@@ -92,30 +92,30 @@ func TestDashboard_ModuleHealth(t *testing.T) {
 
 	// Signature failures are stamped with the real time, so the clock the
 	// staleness check uses is the real time plus a little.
-	f.auths.RecordFailure("pm-00000000005f", "10.0.0.9", "grpc", service.ReasonBadSignature)
-	f.auths.RecordFailure("pm-00000000005f", "10.0.0.9", "grpc", service.ReasonBadSignature)
-	f.auths.RecordFailure("pm-0000000000e0", "10.0.0.8", "grpc", service.ReasonBadSignature)
+	f.auths.RecordFailure("ac-00000000005f", "10.0.0.9", "grpc", service.ReasonBadSignature)
+	f.auths.RecordFailure("ac-00000000005f", "10.0.0.9", "grpc", service.ReasonBadSignature)
+	f.auths.RecordFailure("ac-0000000000e0", "10.0.0.8", "grpc", service.ReasonBadSignature)
 	// Truncated to the milliseconds the database stores.
 	now := time.Now().UTC().Add(10 * time.Second).Truncate(time.Millisecond)
 	f.svc.SetClock(func() time.Time { return now })
 	ago := func(d time.Duration) *time.Time { t := now.Add(-d); return &t }
 
-	f.module(t, "pm-0000000000a0", "front", acu, true, false, nil)   // ok
-	f.module(t, "pm-0000000000b0", "front", acu, true, false, nil)   // fault
-	f.module(t, "pm-0000000000c0", "front", acu, true, false, nil)   // stale (fault hidden)
-	f.module(t, "pm-0000000000d0", "front", acu, true, false, nil)   // exactly at the threshold: ok
-	f.module(t, "pm-0000000000e0", "front", acu, true, false, nil)   // failed, then heard from: ok
-	f.module(t, "pm-00000000005f", "front", acu, true, false, nil)   // signature failing
+	f.module(t, "ac-0000000000a0", "front", acu, true, false, nil)   // ok
+	f.module(t, "ac-0000000000b0", "front", acu, true, false, nil)   // fault
+	f.module(t, "ac-0000000000c0", "front", acu, true, false, nil)   // stale (fault hidden)
+	f.module(t, "ac-0000000000d0", "front", acu, true, false, nil)   // exactly at the threshold: ok
+	f.module(t, "ac-0000000000e0", "front", acu, true, false, nil)   // failed, then heard from: ok
+	f.module(t, "ac-00000000005f", "front", acu, true, false, nil)   // signature failing
 	f.module(t, "pm-0000000000f0", "", peu, true, false, nil)        // PEU, never seen
-	f.module(t, "pm-0000000000aa", "", acu, false, false, ago(0))    // discovered: excluded
-	f.module(t, "pm-0000000000bb", "front", acu, true, true, ago(0)) // revoked: excluded
+	f.module(t, "ac-0000000000aa", "", acu, false, false, ago(0))    // discovered: excluded
+	f.module(t, "ac-0000000000bb", "front", acu, true, true, ago(0)) // revoked: excluded
 
-	f.heartbeat(t, "pm-0000000000a0", now.Add(-10*time.Second), types.HeartbeatRequest{ReaderOK: &yes, StrikeOK: &yes, DoorClosed: &no, DroppedEvents: 0})
-	f.heartbeat(t, "pm-0000000000b0", now.Add(-10*time.Second), types.HeartbeatRequest{ReaderOK: &yes, StrikeOK: &no, DroppedEvents: 4})
-	f.heartbeat(t, "pm-0000000000c0", now.Add(-121*time.Second), types.HeartbeatRequest{StrikeOK: &no})
-	f.heartbeat(t, "pm-0000000000d0", now.Add(-120*time.Second), types.HeartbeatRequest{})
-	f.setLastSeen(t, "pm-0000000000e0", now)
-	f.setLastSeen(t, "pm-00000000005f", now.Add(-time.Hour))
+	f.heartbeat(t, "ac-0000000000a0", now.Add(-10*time.Second), types.HeartbeatRequest{ReaderOK: &yes, StrikeOK: &yes, DoorClosed: &no, DroppedEvents: 0})
+	f.heartbeat(t, "ac-0000000000b0", now.Add(-10*time.Second), types.HeartbeatRequest{ReaderOK: &yes, StrikeOK: &no, DroppedEvents: 4})
+	f.heartbeat(t, "ac-0000000000c0", now.Add(-121*time.Second), types.HeartbeatRequest{StrikeOK: &no})
+	f.heartbeat(t, "ac-0000000000d0", now.Add(-120*time.Second), types.HeartbeatRequest{})
+	f.setLastSeen(t, "ac-0000000000e0", now)
+	f.setLastSeen(t, "ac-00000000005f", now.Add(-time.Hour))
 
 	got, err := f.svc.ModuleHealth(ctx)
 	if err != nil {
@@ -125,13 +125,13 @@ func TestDashboard_ModuleHealth(t *testing.T) {
 		id    string
 		state types.ModuleState
 	}{
-		{"pm-00000000005f", types.ModuleStateSignatureFailing},
-		{"pm-0000000000c0", types.ModuleStateStale},
-		{"pm-0000000000b0", types.ModuleStateFault},
+		{"ac-00000000005f", types.ModuleStateSignatureFailing},
+		{"ac-0000000000c0", types.ModuleStateStale},
+		{"ac-0000000000b0", types.ModuleStateFault},
 		{"pm-0000000000f0", types.ModuleStateNeverSeen},
-		{"pm-0000000000a0", types.ModuleStateOK},
-		{"pm-0000000000d0", types.ModuleStateOK},
-		{"pm-0000000000e0", types.ModuleStateOK},
+		{"ac-0000000000a0", types.ModuleStateOK},
+		{"ac-0000000000d0", types.ModuleStateOK},
+		{"ac-0000000000e0", types.ModuleStateOK},
 	}
 	if len(got) != len(want) {
 		t.Fatalf("got %d modules, want %d (discovered and revoked excluded): %+v", len(got), len(want), got)
@@ -146,13 +146,13 @@ func TestDashboard_ModuleHealth(t *testing.T) {
 	for _, m := range got {
 		byID[m.ModuleID] = m
 	}
-	if m := byID["pm-00000000005f"]; m.SignatureFailures != 2 {
+	if m := byID["ac-00000000005f"]; m.SignatureFailures != 2 {
 		t.Errorf("signature failures = %d, want 2", m.SignatureFailures)
 	}
-	if m := byID["pm-0000000000b0"]; m.StrikeOK == nil || *m.StrikeOK || m.DroppedEvents == nil || *m.DroppedEvents != 4 || m.HealthAt == nil {
+	if m := byID["ac-0000000000b0"]; m.StrikeOK == nil || *m.StrikeOK || m.DroppedEvents == nil || *m.DroppedEvents != 4 || m.HealthAt == nil {
 		t.Errorf("fault row health = %+v", m)
 	}
-	if m := byID["pm-0000000000d0"]; m.ReaderOK != nil || m.StrikeOK != nil || m.DoorClosed != nil {
+	if m := byID["ac-0000000000d0"]; m.ReaderOK != nil || m.StrikeOK != nil || m.DoorClosed != nil {
 		t.Errorf("unreported flags should stay nil, got %+v", m)
 	}
 	if m := byID["pm-0000000000f0"]; m.LastSeenAt != nil || m.HealthAt != nil || m.Location != "Desk" || m.DoorID != "" {
@@ -163,7 +163,7 @@ func TestDashboard_ModuleHealth(t *testing.T) {
 func TestDashboard_DenialsAndPending(t *testing.T) {
 	f := newDashFixture(t)
 	ctx := context.Background()
-	f.module(t, "pm-0000000000a0", "front", "access_control_unit", true, false, nil)
+	f.module(t, "ac-0000000000a0", "front", "access_control_unit", true, false, nil)
 	now := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	for i, e := range []struct {
 		ago     time.Duration
@@ -176,7 +176,7 @@ func TestDashboard_DenialsAndPending(t *testing.T) {
 		{time.Minute, false, "credential_not_authorized"},
 	} {
 		at := now.Add(-e.ago)
-		if err := f.ev.RecordEvent(ctx, store.AccessEventRecord{ModuleID: "pm-0000000000a0", ReceivedAt: at, DecidedAt: at, Granted: e.granted, Reason: e.reason}); err != nil {
+		if err := f.ev.RecordEvent(ctx, store.AccessEventRecord{ModuleID: "ac-0000000000a0", ReceivedAt: at, DecidedAt: at, Granted: e.granted, Reason: e.reason}); err != nil {
 			t.Fatalf("event %d: %v", i, err)
 		}
 	}

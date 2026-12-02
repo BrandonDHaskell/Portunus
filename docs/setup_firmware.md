@@ -306,7 +306,7 @@ The overlay files (`sdkconfig.defaults`, `.dev`, `.prod`, `.ci`) are committed i
 
 WiFi credentials, server host, gRPC port and HMAC secret are read at boot from the `portunus` NVS namespace, not from Kconfig. Building or flashing the app does **not** change them.
 
-The **module ID** is not configured anywhere: the firmware derives it at boot from the chip's factory base MAC (eFuse), as `pm-` plus twelve lowercase hex digits, for example `pm-dcb4d9142518`. It is unique per chip, survives reflashing and NVS rewrites, and changes when the board is replaced, which is what the server's permanent module records rely on (a revoked chip stays revoked; replacement hardware is a new module). The boot log prints it (`Module ID: pm-…`), and with the board connected `task firmware:module-id` prints it from the MAC. The server commissions only IDs of this form. A `module_id` key left in NVS by older provisioning is ignored with a warning.
+The **module ID** is not configured anywhere: the firmware derives it at boot from its variant and the chip's factory base MAC (eFuse), as `ac-` (ACCESS_POINT) or `pm-` (PROVISIONING_CONSOLE, the PEU) plus the first twelve lowercase hex digits of SHA-256 over `{prefix}|{mac_hex}`, for example `ac-6d0f1c73aba8`. It is unique per chip and variant, survives reflashing with the same variant and NVS rewrites, and changes when the board is replaced or flashed as the other variant, which is what the server's permanent module records rely on (a revoked chip stays revoked; replacement hardware is a new module). The prefix tells the server, and the admin reading the module list, what the module does. The boot log prints it (`Module ID: ac-…`), and with the board connected `task firmware:module-id` prints the ID for each variant. The server commissions only IDs of this form. See [Building your own module](#building-your-own-module). A `module_id` key left in NVS by older provisioning is ignored with a warning.
 
 ```bash
 cd access_module
@@ -650,6 +650,22 @@ Those may exist as design intent elsewhere, but they are not part of the current
 
 ---
 
+## Building your own module
+
+A Portunus module does not have to be this firmware or this hardware. A door reader with a speaker instead of an LED, a laser cutter interlock, or a locker controller can all join a Portunus server, as long as it behaves as one of the two module types and speaks the protocol:
+
+- **An access control unit (`ac`)** sends heartbeats and access requests and acts on the server's signed grant or deny.
+- **A PEU (`pm`)** sends heartbeats and provisioning requests to enroll cards.
+
+What a module must implement:
+
+1. **Its ID.** Take a 48-bit identifier unique to the hardware (the factory MAC by default) as twelve lowercase hex digits, and report `{prefix}-` plus the first twelve hex digits of `SHA-256("{prefix}|{mac_hex}")`, where the prefix is `ac` or `pm`. Check your derivation against `proto/testdata/module_id_vectors.txt`.
+2. **The wire contract** in `proto/portunus/v1/portunus.proto`, over gRPC with TLS, pinning the server's CA (see [TLS certificate setup](#tls-certificate-setup)).
+3. **Request signing.** Sign each request's projection with HMAC-SHA256 under the shared secret, and verify the server's signature on access decisions before acting on them. `proto/testdata/hmac_vectors.txt` holds every projection with its expected signature.
+4. **Fail closed.** No verified grant means no unlock: a timeout, a bad signature or a lost connection is a deny.
+
+The firmware in `access_module/` is the reference implementation: hardware sits behind the `I*` interfaces in `components/portunus_interfaces`, so a different reader, lock or feedback device is a new driver, not a new FSM.
+
 ## Recommended current workflow
 
 For the current repo state, the most accurate firmware workflow is:
@@ -660,7 +676,7 @@ For the current repo state, the most accurate firmware workflow is:
 4. build with an explicit profile: `task firmware:build:prod` or `task firmware:build:dev` (never rely on the current `sdkconfig`)
 5. write the device config: copy `nvs_config.example.csv` to `nvs_config.csv`, fill in WiFi, `server_host`, `grpc_port` and `hmac_secret`, then `task firmware:nvs:gen` and `task firmware:nvs:flash` (see [Device configuration and secrets](#device-configuration-and-secrets-nvs))
 6. flash with `task firmware:flash-monitor`
-7. **commission the module on the server**: its first heartbeat makes it appear as *discovered* under its `pm-…` ID (printed in the boot log); commission it onto its door from the admin UI or the API. Until then it gets `unknown_module`. See [Register an access module](setup_server.md#register-an-access-module)
+7. **commission the module on the server**: its first heartbeat makes it appear as *discovered* under its `ac-…` or `pm-…` ID (printed in the boot log); commission it onto its door from the admin UI or the API. Until then it gets `unknown_module`. See [Register an access module](setup_server.md#register-an-access-module)
 8. verify on the serial monitor that the gRPC connection, heartbeats and access requests succeed
 
 ---

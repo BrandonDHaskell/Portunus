@@ -40,11 +40,11 @@ func TestUIDashboard_ShowsWhatIsWrong(t *testing.T) {
 	body := dashboard(t, f, f.Admin)
 
 	mods := section(t, body, "module-health")
-	stale, fault, never := strings.Index(mods, "pm-0000000000e1"), strings.Index(mods, "pm-0000000000a1"), strings.Index(mods, "pm-0000000000c1")
+	stale, fault, never := strings.Index(mods, "ac-0000000000e1"), strings.Index(mods, "ac-0000000000a1"), strings.Index(mods, "pm-0000000000c1")
 	if stale < 0 || fault < 0 || never < 0 || stale >= fault || fault >= never {
 		t.Errorf("module order: stale e1 at %d, fault a1 at %d, never-seen c1 at %d; want that order", stale, fault, never)
 	}
-	if strings.Contains(mods, "pm-0000000000ae") {
+	if strings.Contains(mods, "ac-0000000000ae") {
 		t.Error("a discovered (uncommissioned) module is listed")
 	}
 	for _, want := range []string{">Stale<", ">Fault<", ">Never seen<", "3 need attention", "stale after 2 min", `<span class="badge badge-red">Fault</span>`, "Rear reader"} {
@@ -114,10 +114,10 @@ func TestUIDashboard_AuditFailureBanner(t *testing.T) {
 	if _, err := f.Conn.Exec(`CREATE TRIGGER fail_access_events BEFORE INSERT ON access_events BEGIN SELECT RAISE(ABORT, 'test: access log unavailable'); END`); err != nil {
 		t.Fatal(err)
 	}
-	if resp := f.decide("pm-0000000000a1", "04:A3:2B:1C"); !resp.Granted {
+	if resp := f.decide("ac-0000000000a1", "04:A3:2B:1C"); !resp.Granted {
 		t.Errorf("decision changed when the log write failed: %+v", resp)
 	}
-	f.decide("pm-0000000000a1", "04:A3:2B:1C")
+	f.decide("ac-0000000000a1", "04:A3:2B:1C")
 
 	for name, c := range map[string]*http.Cookie{"admin": f.Admin, "no permissions": f.sessionWith(nil, false)} {
 		banner := section(t, dashboard(t, f, c), "audit-failing")
@@ -131,10 +131,10 @@ func TestUIDashboard_AuditFailureBanner(t *testing.T) {
 // contact is flagged, ahead of every other state.
 func TestUIDashboard_SignatureFailing(t *testing.T) {
 	f := newUIFixture(t)
-	f.DeviceAuth.RecordFailure("pm-0000000000a1", "10.0.0.7", "grpc", service.ReasonBadSignature)
+	f.DeviceAuth.RecordFailure("ac-0000000000a1", "10.0.0.7", "grpc", service.ReasonBadSignature)
 	mods := section(t, dashboard(t, f, f.Admin), "module-health")
 	i := strings.Index(mods, "Signature failing")
-	if i < 0 || strings.Index(mods, "pm-0000000000a1") > strings.Index(mods, "pm-0000000000e1") {
+	if i < 0 || strings.Index(mods, "ac-0000000000a1") > strings.Index(mods, "ac-0000000000e1") {
 		t.Errorf("signature-failing a1 not shown first: %s", mods)
 	}
 	if !strings.Contains(mods, "1 failed") {

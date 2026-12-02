@@ -69,10 +69,12 @@ typedef struct {
 esp_err_t portunus_nvs_load(portunus_device_config_t *out);
 
 /**
- * @brief Write this module's ID ("pm-" + base MAC hex) into @p out.
+ * @brief Write this module's ID into @p out: "ac-" or "pm-" (from the
+ *        firmware variant) plus a hash of the base MAC (module_id.hpp).
  *
  * @return ESP_OK, ESP_ERR_INVALID_ARG if @p out is null or @p cap is below
- *         PORTUNUS_MODULE_ID_LEN, or the eFuse read error.
+ *         PORTUNUS_MODULE_ID_LEN, the eFuse read error, or ESP_FAIL if the
+ *         hash fails.
  */
 esp_err_t portunus_module_id(char *out, size_t cap);
 

@@ -1,0 +1,25 @@
+# Golden vectors for the module ID derivation (docs/module_id_plan.md,
+# CLAUDE.md hazard #9). Read by the firmware unit and component tests
+# (access_module/test/unit/test_module_id.cpp,
+# access_module/test/component/main/test_nvs_main.cpp) and the Go tests in
+# server/internal/portunus/service: a change on one side that the other does
+# not make fails a test. Third-party module builders can check their own
+# derivation against it.
+#
+# A module ID is "{prefix}-" followed by the first 12 lowercase hex digits of
+# SHA-256("{prefix}|{mac_hex}"), where prefix is "ac" (access control unit)
+# or "pm" (PEU) and mac_hex is the module's 48-bit factory MAC as 12
+# lowercase hex digits.
+#
+# Format: whitespace-separated fields, one vector per line:
+#   prefix mac_hex hash_input sha256_hex module_id
+ac dcb4d9142518 ac|dcb4d9142518 6d0f1c73aba847006581c2278eb796725d45e45cd21277f39406b635333f9c42 ac-6d0f1c73aba8
+pm dcb4d9142518 pm|dcb4d9142518 b34dc7f306431483fbc881fe3388c101807b83aff5c945ac2c629bb1684f1593 pm-b34dc7f30643
+ac 020000000001 ac|020000000001 a5de77b2b3be5d98565d86f24122168fc9c601459a27903d33b4d925b4bbc414 ac-a5de77b2b3be
+pm 020000000001 pm|020000000001 7fa3a653ccfb7ba6e4944938c74c5111ec11e863c2f143d805cfd3dd0bed54d6 pm-7fa3a653ccfb
+ac 00010af00000 ac|00010af00000 3daaf8b8bf0814025a630ad17580f1c650778b44b3ccdc261258b6d829957a0e ac-3daaf8b8bf08
+pm 00010af00000 pm|00010af00000 ccc254cd1fe70163338be0a933b9922a0ad9e9bece253a64f58300edfa383614 pm-ccc254cd1fe7
+ac 000000000000 ac|000000000000 346e35f3c0aecf0eee45b9a7ff03de98cf2fee6acc55d8ea24afcfc13b909da6 ac-346e35f3c0ae
+pm 000000000000 pm|000000000000 14cb5c40814dfbf7315a38a18bc403b0c6174e7b36928bb86b9a7059ecac0d51 pm-14cb5c40814d
+ac ffffffffffff ac|ffffffffffff 7321f7cb56754802ab5f6b91cb7927d83668249239ac2c36f43c38c71bfe3fec ac-7321f7cb5675
+pm ffffffffffff pm|ffffffffffff ad8a95951396f832403efe4fa5e613eb5bae8636aad3240aab2b68669311b2ba pm-ad8a95951396

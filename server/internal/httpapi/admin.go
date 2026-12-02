@@ -59,6 +59,8 @@ func (s *Server) writeModuleError(w http.ResponseWriter, op string, err error) {
 		writeError(w, http.StatusBadRequest, "invalid_module_id", err.Error())
 	case errors.Is(err, service.ErrInvalidModuleType):
 		writeError(w, http.StatusBadRequest, "invalid_module_type", err.Error())
+	case errors.Is(err, service.ErrModuleTypeMismatch):
+		writeError(w, http.StatusBadRequest, "module_type_mismatch", err.Error())
 	case errors.Is(err, service.ErrModuleDoorRequired):
 		writeError(w, http.StatusBadRequest, "module_door_required", err.Error())
 	case errors.Is(err, service.ErrModuleDoorNotAllowed):

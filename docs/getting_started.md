@@ -158,7 +158,7 @@ The dev profile uses TLS without verifying the server certificate and logs an in
 
 ### 8. Verify
 
-The module's ID comes from its chip: the boot log prints `Module ID: pm-…` (the factory MAC; `task firmware:module-id` prints it too). Its first heartbeat makes it appear in the admin UI under **Modules** as *discovered*. Open it and commission it onto `door_main` (the door local mode seeds). From then on, tap an RFID card: the server grants it because `PORTUNUS_ALLOW_ALL=true`. See [Register an access module](setup_server.md#register-an-access-module) for the API route.
+The module's ID comes from its firmware variant and its chip: the boot log prints `Module ID: ac-…` (`ac-` for an access control unit, `pm-` for a PEU, then a hash of the factory MAC; `task firmware:module-id` prints it too). Its first heartbeat makes it appear in the admin UI under **Modules** as *discovered*. Open it and commission it onto `door_main` (the door local mode seeds). From then on, tap an RFID card: the server grants it because `PORTUNUS_ALLOW_ALL=true`. See [Register an access module](setup_server.md#register-an-access-module) for the API route.
 
 ---
 
@@ -241,7 +241,7 @@ Record both. Keep them out of source control. Both are required in the `prod` pr
 
 Two places, for two kinds of setting:
 
-- **Device secrets and site settings** (WiFi, server host, gRPC port, HMAC secret) live in NVS. The module ID is not a setting: it is derived from the chip's factory MAC (`pm-…`). Copy `access_module/nvs_config.example.csv` to `nvs_config.csv` (gitignored), fill it in, then `task firmware:nvs:gen` and `task firmware:nvs:flash`. See [Device configuration and secrets (NVS)](setup_firmware.md#device-configuration-and-secrets-nvs).
+- **Device secrets and site settings** (WiFi, server host, gRPC port, HMAC secret) live in NVS. The module ID is not a setting: it is derived from the firmware variant and the chip's factory MAC (`ac-…` or `pm-…`). Copy `access_module/nvs_config.example.csv` to `nvs_config.csv` (gitignored), fill it in, then `task firmware:nvs:gen` and `task firmware:nvs:flash`. See [Device configuration and secrets (NVS)](setup_firmware.md#device-configuration-and-secrets-nvs).
 - **Hardware and behaviour** (module variant, pins, polarity, timing) are Kconfig, set with `task firmware:menuconfig` and saved to `sdkconfig` (gitignored). The profile builds keep these in `sdkconfig.defaults.local`. Security settings (TLS, HMAC, dev mode) come from the profile overlay, not menuconfig. For the menu reference and GPIO defaults, see [Firmware setup](setup_firmware.md).
 
 ---
@@ -354,10 +354,10 @@ task firmware:flash-monitor
 
 ### 12. Verify end-to-end
 
-The module's boot log prints its ID, `Module ID: pm-…` (with the board connected, `task firmware:module-id` prints the same). Below, `pm-dcb4d9142518` stands for yours. On the server terminal, watch for its heartbeat. To confirm via the API:
+The module's boot log prints its ID, `Module ID: ac-…` (with the board connected, `task firmware:module-id` prints the same). Below, `ac-6d0f1c73aba8` stands for yours. On the server terminal, watch for its heartbeat. To confirm via the API:
 
 ```bash
-BODY='{"module_id":"pm-dcb4d9142518","firmware_version":"0.1.0","uptime_s":0}'
+BODY='{"module_id":"ac-6d0f1c73aba8","firmware_version":"0.1.0","uptime_s":0}'
 SIG=$(echo -n "$BODY" | openssl dgst -sha256 -hmac "$PORTUNUS_HMAC_SECRET" | awk '{print $2}')
 
 curl -s -X POST https://localhost:8443/v1/heartbeat \
@@ -371,7 +371,7 @@ The first heartbeat makes the module appear as `discovered` (`"known": false`). 
 
 ```bash
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/modules/pm-dcb4d9142518/commission \
+  -X POST https://localhost:8443/admin/v1/modules/ac-6d0f1c73aba8/commission \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
   -d '{"door_id": "door_main", "display_name": "Main entrance"}' | jq .

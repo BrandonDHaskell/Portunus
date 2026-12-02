@@ -108,7 +108,7 @@ task firmware:build:dev       # dev overlay
 
 `firmware:build:prod` and `firmware:build:dev` always start from their overlay (they delete `sdkconfig` first, after saving your per-device hardware settings to `sdkconfig.defaults.local`), so no clean is needed when switching. `firmware:build:prod` then runs `scripts/assert_secure_build.sh --prod` on the compiled `sdkconfig.h` and fails if the image is not deployable.
 
-No secret is compiled into the firmware. WiFi credentials, server host, gRPC port and HMAC secret are read from NVS at boot (see [Firmware Setup: Device configuration and secrets](setup_firmware.md#device-configuration-and-secrets-nvs)). The module ID is derived from the chip's factory MAC (`pm-…`), not configured.
+No secret is compiled into the firmware. WiFi credentials, server host, gRPC port and HMAC secret are read from NVS at boot (see [Firmware Setup: Device configuration and secrets](setup_firmware.md#device-configuration-and-secrets-nvs)). The module ID is derived from the firmware variant and the chip's factory MAC (`ac-…` or `pm-…`), not configured.
 
 ---
 

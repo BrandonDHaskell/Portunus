@@ -5,6 +5,8 @@
 
 #include "nvs.h"
 #include "esp_log.h"
+#include "mbedtls/sha256.h"
+#include "sdkconfig.h"
 
 #include <string.h>
 
@@ -92,6 +94,20 @@ esp_err_t portunus_module_id(char *out, size_t cap)
         ESP_LOGE(TAG, "Base MAC read failed: %s", esp_err_to_name(err));
         return err;
     }
-    portunus_format_module_id(mac, out, cap);
+#if CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
+    const char *prefix = PORTUNUS_MODULE_ID_PREFIX_PEU;
+#else
+    const char *prefix = PORTUNUS_MODULE_ID_PREFIX_ACCESS;
+#endif
+    char input[PORTUNUS_MODULE_ID_INPUT_LEN];
+    uint8_t digest[PORTUNUS_MODULE_ID_DIGEST_LEN];
+    if (!portunus_module_id_hash_input(prefix, mac, input, sizeof input) ||
+        mbedtls_sha256(reinterpret_cast<const unsigned char *>(input), strlen(input), digest,
+                       0) != 0 ||
+        !portunus_format_module_id(prefix, digest, out, cap)) {
+        out[0] = '\0';
+        ESP_LOGE(TAG, "Module ID derivation failed");
+        return ESP_FAIL;
+    }
     return ESP_OK;
 }

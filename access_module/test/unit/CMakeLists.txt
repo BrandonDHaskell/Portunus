@@ -52,6 +52,8 @@ add_executable(test_module_id
     ${AM}/components/portunus_nvs/src/module_id.cpp)
 target_include_directories(test_module_id PRIVATE
     ${AM}/components/portunus_nvs/include)
+target_compile_definitions(test_module_id PRIVATE
+    PORTUNUS_MODULE_ID_VECTORS="${AM}/../proto/testdata/module_id_vectors.txt")
 target_link_libraries(test_module_id PRIVATE unity)
 add_test(NAME module_id COMMAND test_module_id)
 

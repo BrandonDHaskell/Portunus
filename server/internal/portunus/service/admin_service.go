@@ -48,7 +48,8 @@ var (
 	ErrModuleNotFound         = errors.New("module not found")
 	ErrDoorNotFound           = errors.New("door not found")
 	ErrInvalidModuleType      = errors.New("module_type must be 'access_control_unit' or 'provisioning_enrollment_unit'")
-	ErrModuleIDFormat         = errors.New("module_id must be pm- followed by the chip's 12 lowercase hex MAC digits")
+	ErrModuleIDFormat         = errors.New("module_id must be ac- or pm- followed by 12 lowercase hex digits derived from the chip")
+	ErrModuleTypeMismatch     = errors.New("module_type does not match the module ID: ac- is an access control unit, pm- a PEU")
 
 	// Lifecycle errors come from the store; re-exported so handlers can map
 	// them without importing the store package.
@@ -65,13 +66,28 @@ var (
 	ErrReplaceSameModule        = errors.New("a module cannot replace itself")
 )
 
-// moduleIDPattern is the module ID the firmware derives from the chip's
-// factory base MAC (components/portunus_nvs/include/module_id.hpp).
-var moduleIDPattern = regexp.MustCompile(`^pm-[0-9a-f]{12}$`)
+// moduleIDPattern is the module ID the firmware derives from its variant and
+// the chip's factory base MAC (components/portunus_nvs/include/module_id.hpp,
+// proto/testdata/module_id_vectors.txt).
+var moduleIDPattern = regexp.MustCompile(`^(ac|pm)-[0-9a-f]{12}$`)
 
 // IsChipModuleID reports whether id has the chip-derived form, the only kind
 // of module ID that can be commissioned.
 func IsChipModuleID(id string) bool { return moduleIDPattern.MatchString(id) }
+
+// ModuleTypeFromID returns the module type an ID's prefix names: ac- is an
+// access control unit and pm- a PEU. ok is false for any other ID. Modules
+// commissioned before the prefix carried the type (as pm- plus the bare MAC)
+// keep the type they were commissioned with; read theirs from the record.
+func ModuleTypeFromID(id string) (store.ModuleType, bool) {
+	if !moduleIDPattern.MatchString(id) {
+		return "", false
+	}
+	if strings.HasPrefix(id, "pm-") {
+		return store.ModuleTypePEU, true
+	}
+	return store.ModuleTypeACU, true
+}
 
 // AdminService manages modules and doors. Every change is written to the
 // audit log with the acting admin, whichever transport invoked it.
@@ -104,6 +120,7 @@ var adminAuditReasons = []auditReason{
 	{ErrModuleNotCommissioned, "not_commissioned"},
 	{ErrReplacementNotDiscovered, "replacement_not_discovered"},
 	{ErrReplaceSameModule, "same_module"},
+	{ErrModuleTypeMismatch, "module_type_mismatch"},
 }
 
 func (s *AdminService) audit(ctx context.Context, actorUUID, action, resourceType, resourceID string, err error, details map[string]any) {
@@ -148,17 +165,19 @@ func (s *AdminService) commissionModule(ctx context.Context, moduleID string, re
 	}
 	// Only a chip-derived ID can be commissioned, so every commissioned
 	// module is one piece of hardware. Older firmware that reported a
-	// configured ID is still discovered but can never be trusted.
-	if !moduleIDPattern.MatchString(moduleID) {
+	// configured ID is still discovered but can never be trusted. The ID's
+	// prefix is the module's type: the firmware variant chose it.
+	moduleType, ok := ModuleTypeFromID(moduleID)
+	if !ok {
 		return nil, ErrModuleIDFormat
 	}
-
-	moduleType := store.ModuleType(strings.TrimSpace(req.ModuleType))
-	if moduleType == "" {
-		moduleType = store.ModuleTypeACU
-	}
-	if moduleType != store.ModuleTypeACU && moduleType != store.ModuleTypePEU {
-		return nil, ErrInvalidModuleType
+	if requested := store.ModuleType(strings.TrimSpace(req.ModuleType)); requested != "" {
+		if requested != store.ModuleTypeACU && requested != store.ModuleTypePEU {
+			return nil, ErrInvalidModuleType
+		}
+		if requested != moduleType {
+			return nil, ErrModuleTypeMismatch
+		}
 	}
 
 	doorID := strings.TrimSpace(req.DoorID)
@@ -338,7 +357,8 @@ func (s *AdminService) replaceModule(ctx context.Context, oldID, newID string) (
 	if oldID == newID {
 		return nil, ErrReplaceSameModule
 	}
-	if !moduleIDPattern.MatchString(newID) {
+	newType, ok := ModuleTypeFromID(newID)
+	if !ok {
 		return nil, ErrModuleIDFormat
 	}
 	// GetModule returns a nil record, not an error, for an unknown module.
@@ -354,6 +374,10 @@ func (s *AdminService) replaceModule(ctx context.Context, oldID, newID string) (
 		return old, ErrModuleRevoked
 	case old.CommissionedAt == nil:
 		return old, ErrModuleNotCommissioned
+	case old.ModuleType != newType:
+		// The replacement takes over the old module's door or location,
+		// which only fits hardware running the same firmware variant.
+		return old, ErrModuleTypeMismatch
 	}
 	repl, err := s.moduleStore.GetModule(ctx, newID)
 	if err != nil {
@@ -511,6 +535,10 @@ func moduleRecordToInfo(rec *store.ModuleRecord) *types.ModuleInfo {
 	}
 	if rec.CommissionedAt != nil {
 		info.CommissionedAt = rec.CommissionedAt.Format(time.RFC3339)
+	} else if t, ok := ModuleTypeFromID(rec.ModuleID); ok {
+		// A discovered module's row carries the column default; its ID says
+		// what it really is, and is the type it will be commissioned as.
+		info.ModuleType = string(t)
 	}
 	if rec.RevokedAt != nil {
 		info.RevokedAt = rec.RevokedAt.Format(time.RFC3339)
