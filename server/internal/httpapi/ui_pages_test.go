@@ -32,10 +32,10 @@ func newUIFixture(t *testing.T) uiFixture {
 	if _, err := h.Conn.Exec(`INSERT INTO doors(door_id, name, created_at_ms, updated_at_ms) VALUES ('front','Front Door',0,0)`); err != nil {
 		t.Fatalf("seed door: %v", err)
 	}
-	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, display_name, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('pm-0000000000a1','front','Front reader',1,1,0,0)`); err != nil {
+	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, display_name, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('ac-0000000000a1','front','Front reader',1,1,0,0)`); err != nil {
 		t.Fatalf("seed module: %v", err)
 	}
-	h.discover("pm-0000000000ae")
+	h.discover("ac-0000000000ae")
 	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, location, module_type, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('pm-0000000000c1','Front desk','provisioning_enrollment_unit',1,1,0,0)`); err != nil {
 		t.Fatalf("seed PEU: %v", err)
 	}
@@ -46,27 +46,27 @@ func newUIFixture(t *testing.T) uiFixture {
 	}
 	h.enroll(f.member, "04:A3:2B:1C")
 	h.grant(f.member, "front")
-	h.decide("pm-0000000000a1", "04:A3:2B:1C") // one access event for the history table
+	h.decide("ac-0000000000a1", "04:A3:2B:1C") // one access event for the history table
 
 	// Module health and denials for the dashboard and the log pages. The front
 	// reader reports a strike fault; the rear reader runs older firmware (no
 	// health fields, so NULL, not false) and was last heard two days ago; the
 	// PEU has never been seen.
 	yes, no := true, false
-	h.heartbeat(types.HeartbeatRequest{ModuleID: "pm-0000000000a1", FirmwareVersion: "1.4.0", Sequence: 1,
+	h.heartbeat(types.HeartbeatRequest{ModuleID: "ac-0000000000a1", FirmwareVersion: "1.4.0", Sequence: 1,
 		ReaderOK: &yes, StrikeOK: &no, DoorClosed: &yes, DroppedEvents: 3})
 	h.seedDoor("rear")
-	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, display_name, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('pm-0000000000e1','rear','Rear reader',1,1,0,0)`); err != nil {
+	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, display_name, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('ac-0000000000e1','rear','Rear reader',1,1,0,0)`); err != nil {
 		t.Fatalf("seed rear module: %v", err)
 	}
-	h.heartbeat(types.HeartbeatRequest{ModuleID: "pm-0000000000e1", FirmwareVersion: "1.2.0", Sequence: 1})
-	h.decide("pm-0000000000a1", "04:00:00:99") // credential_not_found
-	h.decide("pm-0000000000e1", "04:A3:2B:1C") // credential_not_authorized: no grant on the rear door
+	h.heartbeat(types.HeartbeatRequest{ModuleID: "ac-0000000000e1", FirmwareVersion: "1.2.0", Sequence: 1})
+	h.decide("ac-0000000000a1", "04:00:00:99") // credential_not_found
+	h.decide("ac-0000000000e1", "04:A3:2B:1C") // credential_not_authorized: no grant on the rear door
 	// Age the rear reader last: Decide refreshes a module's last-seen time.
 	twoDays := (48 * time.Hour).Milliseconds()
 	for _, q := range []string{
-		`UPDATE module_heartbeats SET received_at_ms = received_at_ms - ? WHERE module_id = 'pm-0000000000e1'`,
-		`UPDATE modules SET last_seen_at_ms = last_seen_at_ms - ? WHERE module_id = 'pm-0000000000e1'`,
+		`UPDATE module_heartbeats SET received_at_ms = received_at_ms - ? WHERE module_id = 'ac-0000000000e1'`,
+		`UPDATE modules SET last_seen_at_ms = last_seen_at_ms - ? WHERE module_id = 'ac-0000000000e1'`,
 	} {
 		if _, err := h.Conn.Exec(q, twoDays); err != nil {
 			t.Fatalf("age rear module: %v", err)
@@ -126,16 +126,16 @@ func (f uiFixture) pages() []string {
 		"/admin/ui/members?q=alice&status=active",
 		"/admin/ui/users?role=operator",
 		"/admin/ui/doors?state=retired",
-		"/admin/ui/modules/pm-0000000000a1",
-		"/admin/ui/modules/pm-0000000000ae",
+		"/admin/ui/modules/ac-0000000000a1",
+		"/admin/ui/modules/ac-0000000000ae",
 		"/admin/ui/modules/pm-0000000000c1",
 		"/admin/ui/doors",
 		"/admin/ui/doors?all=1",
 		"/admin/ui/doors/new",
 		"/admin/ui/doors/front",
 		"/admin/ui/doors/rear",
-		"/admin/ui/modules/pm-0000000000e1",
-		"/admin/ui/modules/pm-0000000000a1/replace",
+		"/admin/ui/modules/ac-0000000000e1",
+		"/admin/ui/modules/ac-0000000000a1/replace",
 		"/admin/ui/access-events",
 		"/admin/ui/access-events?result=denied&member=" + f.member,
 		"/admin/ui/access-events?until=2001-01-01",
@@ -197,14 +197,14 @@ func TestUIFixture_SeedsOperationalData(t *testing.T) {
 	}
 
 	var strike, reader, doorClosed, dropped *int
-	if err := f.Conn.QueryRow(`SELECT strike_ok, reader_ok, door_closed, dropped_events FROM module_heartbeats WHERE module_id = 'pm-0000000000a1'`).
+	if err := f.Conn.QueryRow(`SELECT strike_ok, reader_ok, door_closed, dropped_events FROM module_heartbeats WHERE module_id = 'ac-0000000000a1'`).
 		Scan(&strike, &reader, &doorClosed, &dropped); err != nil {
 		t.Fatal(err)
 	}
 	if strike == nil || *strike != 0 || reader == nil || *reader != 1 || doorClosed == nil || *doorClosed != 1 || dropped == nil || *dropped != 3 {
 		t.Errorf("front reader health not recorded as reported")
 	}
-	if err := f.Conn.QueryRow(`SELECT strike_ok, reader_ok FROM module_heartbeats WHERE module_id = 'pm-0000000000e1'`).Scan(&strike, &reader); err != nil {
+	if err := f.Conn.QueryRow(`SELECT strike_ok, reader_ok FROM module_heartbeats WHERE module_id = 'ac-0000000000e1'`).Scan(&strike, &reader); err != nil {
 		t.Fatal(err)
 	}
 	if strike != nil || reader != nil {
@@ -212,7 +212,7 @@ func TestUIFixture_SeedsOperationalData(t *testing.T) {
 	}
 
 	ages := map[string]*int64{}
-	for _, id := range []string{"pm-0000000000a1", "pm-0000000000e1", "pm-0000000000c1"} {
+	for _, id := range []string{"ac-0000000000a1", "ac-0000000000e1", "pm-0000000000c1"} {
 		var ms *int64
 		if err := f.Conn.QueryRow(`SELECT last_seen_at_ms FROM modules WHERE module_id = ?`, id).Scan(&ms); err != nil {
 			t.Fatal(err)
@@ -220,10 +220,10 @@ func TestUIFixture_SeedsOperationalData(t *testing.T) {
 		ages[id] = ms
 	}
 	now := time.Now().UnixMilli()
-	if ms := ages["pm-0000000000a1"]; ms == nil || now-*ms > time.Minute.Milliseconds() {
+	if ms := ages["ac-0000000000a1"]; ms == nil || now-*ms > time.Minute.Milliseconds() {
 		t.Errorf("front reader should be freshly seen, last_seen_at_ms = %v", ms)
 	}
-	if ms := ages["pm-0000000000e1"]; ms == nil || now-*ms < (47*time.Hour).Milliseconds() {
+	if ms := ages["ac-0000000000e1"]; ms == nil || now-*ms < (47*time.Hour).Milliseconds() {
 		t.Errorf("rear reader should be two days stale, last_seen_at_ms = %v", ms)
 	}
 	if ms := ages["pm-0000000000c1"]; ms != nil {
@@ -318,7 +318,7 @@ func TestUI_DetailPagesOfferRevokeAndGrant(t *testing.T) {
 	if strings.Contains(door, `<option value="`+f.pending+`">`) {
 		t.Error("door page grant form lists a pending (unapproved) member")
 	}
-	if !strings.Contains(door, `href="/admin/ui/modules/pm-0000000000a1"`) {
+	if !strings.Contains(door, `href="/admin/ui/modules/ac-0000000000a1"`) {
 		t.Error("door page does not list its module")
 	}
 }
@@ -327,17 +327,17 @@ func TestUI_DetailPagesOfferRevokeAndGrant(t *testing.T) {
 // a discovered module's page offers commissioning.
 func TestUI_ModulePageBindingIsFixed(t *testing.T) {
 	f := newUIFixture(t)
-	_, active := f.getPage("/admin/ui/modules/pm-0000000000a1", f.Admin)
+	_, active := f.getPage("/admin/ui/modules/ac-0000000000a1", f.Admin)
 	for _, forbidden := range []string{`/commission"`, `name="door_id"`, `name="module_type"`, `/delete"`} {
 		if strings.Contains(active, forbidden) {
 			t.Errorf("commissioned module page contains %s", forbidden)
 		}
 	}
-	if !strings.Contains(active, `action="/admin/ui/modules/pm-0000000000a1/details"`) || !strings.Contains(active, `action="/admin/ui/modules/pm-0000000000a1/revoke"`) {
+	if !strings.Contains(active, `action="/admin/ui/modules/ac-0000000000a1/details"`) || !strings.Contains(active, `action="/admin/ui/modules/ac-0000000000a1/revoke"`) {
 		t.Error("commissioned module page lacks the details or revoke form")
 	}
-	_, discovered := f.getPage("/admin/ui/modules/pm-0000000000ae", f.Admin)
-	if !strings.Contains(discovered, `action="/admin/ui/modules/pm-0000000000ae/commission"`) {
+	_, discovered := f.getPage("/admin/ui/modules/ac-0000000000ae", f.Admin)
+	if !strings.Contains(discovered, `action="/admin/ui/modules/ac-0000000000ae/commission"`) {
 		t.Error("discovered module page lacks the commission form")
 	}
 }
@@ -361,7 +361,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	if err := f.Members.UpdateMemberPolicy(ctx, f.member, &exp, intp(30)); err != nil {
 		t.Fatal(err)
 	}
-	pages := []string{"/admin/ui/members/" + f.member, "/admin/ui/modules/pm-0000000000a1", "/admin/ui/doors/front", "/admin/ui/users/" + f.operatorUUID, "/admin/ui/users", "/admin/ui/members/" + f.member + "/edit"}
+	pages := []string{"/admin/ui/members/" + f.member, "/admin/ui/modules/ac-0000000000a1", "/admin/ui/doors/front", "/admin/ui/users/" + f.operatorUUID, "/admin/ui/users", "/admin/ui/members/" + f.member + "/edit"}
 
 	render := func(state string) {
 		for _, p := range pages {
@@ -376,7 +376,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	if _, err := f.Members.ArchiveMember(ctx, f.member, "", false); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Conn.Exec(`UPDATE modules SET revoked_at_ms = 1, enabled = 0 WHERE module_id = 'pm-0000000000a1'`); err != nil {
+	if _, err := f.Conn.Exec(`UPDATE modules SET revoked_at_ms = 1, enabled = 0 WHERE module_id = 'ac-0000000000a1'`); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Conn.Exec(`UPDATE doors SET retired_at_ms = 1 WHERE door_id = 'front'`); err != nil {

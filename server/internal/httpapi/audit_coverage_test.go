@@ -57,11 +57,11 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 		}, "door_auth.revoked", fixed("front")},
 		{"ui door create", form("/admin/ui/doors", url.Values{"door_id": {"side"}, "name": {"Side"}}), "door.register", fixed("side")},
 		{"ui module commission", func(f uiFixture) {
-			f.discover("pm-0000000000b1")
-			form("/admin/ui/modules/pm-0000000000b1/commission", url.Values{"door_id": {"side"}})(f)
-		}, "module.commission", fixed("pm-0000000000b1")},
-		{"ui module details", form("/admin/ui/modules/pm-0000000000b1/details", url.Values{"display_name": {"Side reader"}}), "module.update_details", fixed("pm-0000000000b1")},
-		{"ui module revoke", form("/admin/ui/modules/pm-0000000000b1/revoke", nil), "module.revoke", fixed("pm-0000000000b1")},
+			f.discover("ac-0000000000b1")
+			form("/admin/ui/modules/ac-0000000000b1/commission", url.Values{"door_id": {"side"}})(f)
+		}, "module.commission", fixed("ac-0000000000b1")},
+		{"ui module details", form("/admin/ui/modules/ac-0000000000b1/details", url.Values{"display_name": {"Side reader"}}), "module.update_details", fixed("ac-0000000000b1")},
+		{"ui module revoke", form("/admin/ui/modules/ac-0000000000b1/revoke", nil), "module.revoke", fixed("ac-0000000000b1")},
 		{"ui door retire", form("/admin/ui/doors/side/retire", nil), "door.retire", fixed("side")},
 		{"ui member archive", func(f uiFixture) { form("/admin/ui/members/"+f.member+"/archive", nil)(f) }, "member.archive", member},
 
@@ -74,10 +74,10 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 		// REST
 		{"rest door register", rest(http.MethodPost, "/admin/v1/doors", map[string]string{"door_id": "back", "name": "Back"}), "door.register", fixed("back")},
 		{"rest module commission", func(f uiFixture) {
-			f.discover("pm-0000000000b2")
-			rest(http.MethodPost, "/admin/v1/modules/pm-0000000000b2/commission", map[string]string{"door_id": "back"})(f)
-		}, "module.commission", fixed("pm-0000000000b2")},
-		{"rest module details", rest(http.MethodPost, "/admin/v1/modules/pm-0000000000b2/details", map[string]string{"display_name": "Back reader"}), "module.update_details", fixed("pm-0000000000b2")},
+			f.discover("ac-0000000000b2")
+			rest(http.MethodPost, "/admin/v1/modules/ac-0000000000b2/commission", map[string]string{"door_id": "back"})(f)
+		}, "module.commission", fixed("ac-0000000000b2")},
+		{"rest module details", rest(http.MethodPost, "/admin/v1/modules/ac-0000000000b2/details", map[string]string{"display_name": "Back reader"}), "module.update_details", fixed("ac-0000000000b2")},
 		{"rest grant", func(f uiFixture) {
 			rest(http.MethodPost, "/admin/v1/doors/back/authorizations", map[string]string{"member_uuid": f.pending})(f)
 		}, "door_auth.granted", fixed("back")},
@@ -85,10 +85,10 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 			rest(http.MethodDelete, "/admin/v1/doors/back/authorizations/"+f.pending, nil)(f)
 		}, "door_auth.revoked", fixed("back")},
 		{"rest module replace", func(f uiFixture) {
-			f.discover("pm-0000000000b3")
-			rest(http.MethodPost, "/admin/v1/modules/pm-0000000000b2/replace", map[string]string{"new_module_id": "pm-0000000000b3"})(f)
-		}, "module.replace", fixed("pm-0000000000b2")},
-		{"rest module revoke", rest(http.MethodPost, "/admin/v1/modules/pm-0000000000b3/revoke", nil), "module.revoke", fixed("pm-0000000000b3")},
+			f.discover("ac-0000000000b3")
+			rest(http.MethodPost, "/admin/v1/modules/ac-0000000000b2/replace", map[string]string{"new_module_id": "ac-0000000000b3"})(f)
+		}, "module.replace", fixed("ac-0000000000b2")},
+		{"rest module revoke", rest(http.MethodPost, "/admin/v1/modules/ac-0000000000b3/revoke", nil), "module.revoke", fixed("ac-0000000000b3")},
 		{"rest door retire", rest(http.MethodPost, "/admin/v1/doors/back/retire", nil), "door.retire", fixed("back")},
 	}
 

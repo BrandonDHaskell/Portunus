@@ -16,7 +16,7 @@ func TestUIRetireDoor_ShowsBlockers(t *testing.T) {
 		t.Fatal("front's active module is not listed as a blocker")
 	}
 	blockers := section(t, body, "retire-blockers")
-	if !strings.Contains(blockers, `href="/admin/ui/modules/pm-0000000000a1"`) || !strings.Contains(blockers, "Front reader") {
+	if !strings.Contains(blockers, `href="/admin/ui/modules/ac-0000000000a1"`) || !strings.Contains(blockers, "Front reader") {
 		t.Errorf("blockers = %s", blockers)
 	}
 	if !strings.Contains(blockers, `type="button" disabled>Retire permanently`) || strings.Contains(blockers, `action="/admin/ui/doors/front/retire"`) {
@@ -24,7 +24,7 @@ func TestUIRetireDoor_ShowsBlockers(t *testing.T) {
 	}
 
 	// Once its module is revoked, the door can be retired.
-	resp := f.postForm("/admin/ui/modules/pm-0000000000a1/revoke", nil, f.Admin)
+	resp := f.postForm("/admin/ui/modules/ac-0000000000a1/revoke", nil, f.Admin)
 	resp.Body.Close()
 	_, body = f.getPage("/admin/ui/doors/front", f.Admin)
 	card := section(t, body, "retire")

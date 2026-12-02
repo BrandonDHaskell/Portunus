@@ -78,7 +78,7 @@ func TestUILists_Paginate(t *testing.T) {
 
 func TestUILists_Filters(t *testing.T) {
 	f := newUIFixture(t)
-	if _, err := f.Conn.Exec(`INSERT INTO modules(module_id, enabled, commissioned_at_ms, revoked_at_ms, door_id, created_at_ms, updated_at_ms) VALUES ('pm-0000000000dd',0,1,2,'front',0,0)`); err != nil {
+	if _, err := f.Conn.Exec(`INSERT INTO modules(module_id, enabled, commissioned_at_ms, revoked_at_ms, door_id, created_at_ms, updated_at_ms) VALUES ('ac-0000000000dd',0,1,2,'front',0,0)`); err != nil {
 		t.Fatal(err)
 	}
 	for _, tt := range []struct {
@@ -88,12 +88,12 @@ func TestUILists_Filters(t *testing.T) {
 		{"/admin/ui/members?q=alice", []string{f.member}, []string{f.pending}},
 		{"/admin/ui/members?provisioning=pending_authorization", []string{f.pending}, []string{f.member}},
 		{"/admin/ui/members?status=archived", nil, []string{f.member, f.pending}},
-		{"/admin/ui/modules", []string{"pm-0000000000a1", "pm-0000000000ae"}, []string{"pm-0000000000dd"}},
-		{"/admin/ui/modules?all=1", []string{"pm-0000000000dd"}, nil}, // the old "Show revoked" link
-		{"/admin/ui/modules?state=discovered", []string{"pm-0000000000ae"}, []string{"pm-0000000000a1"}},
-		{"/admin/ui/modules?state=stale", []string{"pm-0000000000e1"}, []string{"pm-0000000000a1"}},
-		{"/admin/ui/modules?type=provisioning_enrollment_unit", []string{"pm-0000000000c1"}, []string{"pm-0000000000a1"}},
-		{"/admin/ui/modules?q=front+reader", []string{"pm-0000000000a1"}, []string{"pm-0000000000e1"}},
+		{"/admin/ui/modules", []string{"ac-0000000000a1", "ac-0000000000ae"}, []string{"ac-0000000000dd"}},
+		{"/admin/ui/modules?all=1", []string{"ac-0000000000dd"}, nil}, // the old "Show revoked" link
+		{"/admin/ui/modules?state=discovered", []string{"ac-0000000000ae"}, []string{"ac-0000000000a1"}},
+		{"/admin/ui/modules?state=stale", []string{"ac-0000000000e1"}, []string{"ac-0000000000a1"}},
+		{"/admin/ui/modules?type=provisioning_enrollment_unit", []string{"pm-0000000000c1"}, []string{"ac-0000000000a1"}},
+		{"/admin/ui/modules?q=front+reader", []string{"ac-0000000000a1"}, []string{"ac-0000000000e1"}},
 		{"/admin/ui/doors?q=rear", []string{`href="/admin/ui/doors/rear">View`}, []string{`href="/admin/ui/doors/front">View`}},
 		{"/admin/ui/users?role=operator", []string{"olivia"}, []string{">admin<"}},
 		{"/admin/ui/users?q=oliv&enabled=yes", []string{"olivia"}, nil},

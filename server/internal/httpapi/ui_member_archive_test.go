@@ -35,7 +35,7 @@ func TestUIArchive_RevokesGrants(t *testing.T) {
 			t.Errorf("door %s History does not show the revocation", door)
 		}
 	}
-	if resp := f.decide("pm-0000000000a1", "04:A3:2B:1C"); resp.Granted {
+	if resp := f.decide("ac-0000000000a1", "04:A3:2B:1C"); resp.Granted {
 		t.Errorf("archived member admitted: %+v", resp)
 	}
 }

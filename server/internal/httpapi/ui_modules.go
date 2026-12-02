@@ -71,7 +71,9 @@ func (s *Server) activeDoors(r *http.Request) []types.DoorInfo {
 func (s *Server) moduleErrorMessage(op string, err error) string {
 	switch {
 	case errors.Is(err, service.ErrModuleIDFormat):
-		return "Only modules that report a chip-derived ID (pm-…) can be commissioned. Update this module's firmware."
+		return "Only modules that report a chip-derived ID (ac-… or pm-…) can be commissioned. Update this module's firmware."
+	case errors.Is(err, service.ErrModuleTypeMismatch):
+		return "This module's ID says it is a different type of module."
 	case errors.Is(err, service.ErrModuleDoorRequired):
 		return "Select a door for this access control unit."
 	case errors.Is(err, service.ErrModuleDoorNotAllowed):
@@ -449,11 +451,13 @@ func (s *Server) handleUIModulesReplaceForm(w http.ResponseWriter, r *http.Reque
 	if err != nil {
 		s.logger.Printf("ui replace form: list modules: %v", err)
 	}
-	// Candidates: discovered, never commissioned, and with the chip-derived ID
-	// only real hardware reports. Most recently heard from first: the new
-	// module was most likely just powered on.
+	// Candidates: discovered, never commissioned, with the chip-derived ID
+	// only real hardware reports, and running the same variant (the ID's
+	// prefix) as the module they replace. Most recently heard from first: the
+	// new module was most likely just powered on.
 	for _, m := range mods {
-		if m.Status == types.ModuleStatusDiscovered && service.IsChipModuleID(m.ModuleID) {
+		t, ok := service.ModuleTypeFromID(m.ModuleID)
+		if m.Status == types.ModuleStatusDiscovered && ok && string(t) == mod.ModuleType {
 			d.Modules = append(d.Modules, m)
 		}
 	}
@@ -477,7 +481,9 @@ func (s *Server) handleUIModulesReplace(w http.ResponseWriter, r *http.Request) 
 		case errors.Is(err, service.ErrReplacementNotDiscovered):
 			msg = "The new module must be a discovered module that has never been commissioned."
 		case errors.Is(err, service.ErrModuleIDFormat):
-			msg = "The new module's ID is not chip-derived (pm- and 12 hex digits); it cannot be commissioned."
+			msg = "The new module's ID is not chip-derived (ac- or pm- and 12 hex digits); it cannot be commissioned."
+		case errors.Is(err, service.ErrModuleTypeMismatch):
+			msg = "The new module runs a different firmware variant (its ID prefix); a replacement must be the same type."
 		case errors.Is(err, service.ErrReplaceSameModule):
 			msg = "A module cannot replace itself."
 		case errors.Is(err, service.ErrModuleRevoked), errors.Is(err, service.ErrModuleNotCommissioned):

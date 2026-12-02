@@ -49,7 +49,7 @@ func auditedFixture(t *testing.T) uiFixture {
 		form url.Values
 	}{
 		{"/admin/ui/doors/rear/authorizations", url.Values{"member_uuid": {f.member}}},
-		{"/admin/ui/modules/pm-0000000000a1/details", url.Values{"display_name": {"Main entrance"}, "location": {""}}},
+		{"/admin/ui/modules/ac-0000000000a1/details", url.Values{"display_name": {"Main entrance"}, "location": {""}}},
 		{"/admin/ui/doors/rear/authorizations", url.Values{"member_uuid": {f.pending}}}, // refused: not approved
 	} {
 		r := f.postForm(step.path, step.form, f.Admin)
@@ -83,7 +83,7 @@ func TestAuditLog_HistoryPanels(t *testing.T) {
 	}
 
 	// The module's History shows the rename as old → new.
-	_, body = f.getPage("/admin/ui/modules/pm-0000000000a1", f.Admin)
+	_, body = f.getPage("/admin/ui/modules/ac-0000000000a1", f.Admin)
 	h = section(t, body, "history")
 	if !strings.Contains(h, "Front reader → Main entrance") {
 		t.Errorf("module History lacks the rename: %s", h)
@@ -113,7 +113,7 @@ func TestAuditLog_Filters(t *testing.T) {
 	if got := q(url.Values{"result": {"failure"}}); len(got) != 1 || got[0].Action != "door_auth.granted" {
 		t.Errorf("failures = %+v", got)
 	}
-	if got := q(url.Values{"resource_type": {"module"}, "resource": {"pm-0000000000a1"}}); len(got) != 1 || got[0].ResourceName != "Main entrance" || got[0].ActorUsername != "admin" {
+	if got := q(url.Values{"resource_type": {"module"}, "resource": {"ac-0000000000a1"}}); len(got) != 1 || got[0].ResourceName != "Main entrance" || got[0].ActorUsername != "admin" {
 		t.Errorf("module entries = %+v", got)
 	}
 	if got := q(url.Values{"actor": {f.adminUUID()}}); len(got) != 3 {
@@ -173,7 +173,7 @@ func TestAuditLog_Paging(t *testing.T) {
 func TestAuditLog_FollowsPermission(t *testing.T) {
 	f := auditedFixture(t)
 	none := f.sessionWith([]string{"member.view", "door.list", "module.get"}, false)
-	for _, p := range []string{"/admin/ui/members/" + f.member, "/admin/ui/doors/rear", "/admin/ui/modules/pm-0000000000a1"} {
+	for _, p := range []string{"/admin/ui/members/" + f.member, "/admin/ui/doors/rear", "/admin/ui/modules/ac-0000000000a1"} {
 		resp, body := f.getPage(p, none)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s: status %d", p, resp.StatusCode)

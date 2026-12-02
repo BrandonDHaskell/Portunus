@@ -107,31 +107,27 @@
 <div class="card" id="commission">
   <h2 class="mt-0">Commission</h2>
   <p class="text-muted">
-    The type and door chosen here are permanent. An access control unit opens exactly one door;
-    a provisioning console has no door, only a location. To move hardware later, revoke this
-    module and commission its replacement.
+    The module's ID sets its type: <span class="font-mono">ac-</span> is an access control unit,
+    which opens exactly one door, and <span class="font-mono">pm-</span> is a PEU, which has no door,
+    only a location. The door chosen here is permanent. To move hardware later, replace this module.
   </p>
   <form class="form-row" method="POST" action="/admin/ui/modules/{{.ModuleID}}/commission">
+    {{if eq .ModuleType "provisioning_enrollment_unit"}}
     <div class="form-group m-0">
-      <label for="module_type">Module Type</label>
-      <select id="module_type" name="module_type">
-        <option value="access_control_unit">ACU — door reader</option>
-        <option value="provisioning_enrollment_unit">PEU — enrollment console</option>
-      </select>
+      <label for="location">Location</label>
+      <input id="location" name="location" type="text" placeholder="e.g. Front desk, building A">
     </div>
+    {{else}}
     <div class="form-group m-0">
-      <label for="door_id">Door (ACU)</label>
+      <label for="door_id">Door</label>
       <select id="door_id" name="door_id">
-        <option value="">— None (PEU) —</option>
+        <option value="">Choose a door</option>
         {{range $.Doors}}
         <option value="{{.DoorID}}">{{.Name}} ({{.DoorID}})</option>
         {{end}}
       </select>
     </div>
-    <div class="form-group m-0">
-      <label for="location">Location (PEU)</label>
-      <input id="location" name="location" type="text" placeholder="e.g. Front desk, building A">
-    </div>
+    {{end}}
     <div class="form-group m-0">
       <label for="display_name">Display Name</label>
       <input id="display_name" name="display_name" type="text" value="{{.DisplayName}}">

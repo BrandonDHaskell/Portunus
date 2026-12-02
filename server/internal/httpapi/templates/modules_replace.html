@@ -9,7 +9,7 @@
 <div class="card maxw-520">
   <h2 class="mt-0">What happens</h2>
   <ul>
-    <li>The module you choose is commissioned {{if .DoorID}}on <strong>{{if $.Door}}{{$.Door.Name}}{{else}}{{.DoorID}}{{end}}</strong>{{else}}at <strong>{{.Location}}</strong>{{end}}, as {{if eq .ModuleType "provisioning_enrollment_unit"}}an enrollment console{{else}}an access control unit{{end}}{{if .DisplayName}} named <strong>{{.DisplayName}}</strong>{{end}}.</li>
+    <li>The module you choose is commissioned {{if .DoorID}}on <strong>{{if $.Door}}{{$.Door.Name}}{{else}}{{.DoorID}}{{end}}</strong>{{else}}at <strong>{{.Location}}</strong>{{end}}, as {{if eq .ModuleType "provisioning_enrollment_unit"}}a PEU{{else}}an access control unit{{end}}{{if .DisplayName}} named <strong>{{.DisplayName}}</strong>{{end}}.</li>
     <li><span class="font-mono">{{.ModuleID}}</span> is <strong>revoked permanently</strong>: it is never trusted again and its ID cannot be reused.</li>
     {{if .DoorID}}<li>Nobody's access changes: grants belong to the door, so every member who could open it through this module opens it through the new one.</li>{{end}}
     <li>Both changes happen together: if either fails, neither happens.</li>
@@ -26,13 +26,13 @@
         <option value="">— Select the new module —</option>
         {{range $.Modules}}<option value="{{.ModuleID}}">{{.ModuleID}}{{if .LastSeenAt}} · last seen {{.LastSeenAt}}{{end}}{{if .LastIP}} · {{.LastIP}}{{end}}</option>{{end}}
       </select>
-      <div class="hint">Power the new module on first: it appears here after its first heartbeat. The ID is printed in its boot log.</div>
+      <div class="hint">Power the new module on first: it appears here after its first heartbeat. The ID is printed in its boot log. Only modules of the same type are listed: an access control unit's ID starts with <span class="font-mono">ac-</span>, a PEU's with <span class="font-mono">pm-</span>.</div>
     </div>
     <button class="btn btn-danger" type="submit"
       data-confirm="Replace {{.ModuleID}}? It will be revoked permanently and the chosen module takes its place.">Replace and revoke {{.ModuleID}}</button>
   </form>
   {{else}}
-  <p class="text-muted">No discovered module is waiting. Power the new module on; it appears here after its first heartbeat.</p>
+  <p class="text-muted">No discovered module of the same type is waiting. Power the new module on; it appears here after its first heartbeat.</p>
   {{end}}
 </div>
 {{end}}
