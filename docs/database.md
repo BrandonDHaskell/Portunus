@@ -237,6 +237,8 @@ Maps roles to named permission constants. Added in migration `0005`.
 
 Primary key is `(role_id, permission)`. The `admin` role holds 30 permissions, `operator` 13 and `viewer` 8 (seeded by migration `0010`; updated by migrations `0016`, `0019`, `0022`, `0023`, `0026`, `0027`, `0028`, `0032` and `0037`). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
 
+Saving a role's permissions replaces its rows: `SetRolePermissions` deletes the role's rows and inserts the new set in one transaction, so `granted_at_ms` is reset for every permission kept. The change itself, with the permissions added and removed, is in the audit log (`role.permissions_set`). This is one of the delete paths listed under [Records are kept](#records-are-kept).
+
 ---
 
 ### `member_access`
@@ -320,6 +322,8 @@ Server-side session store for cookie-based admin authentication. Added in migrat
 | `admin_uuid` | TEXT | NOT NULL, FK → `admin_users(uuid)` ON DELETE CASCADE | Owning admin account |
 | `created_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `expires_at_ms` | INTEGER | NOT NULL | Session expiry; `DeleteExpiredSessions()` sweeps expired rows |
+
+Session rows are deleted on logout, when an account's password is changed or reset (all its sessions), and by the expired-session sweep. Sign-ins and sign-outs are not kept as session rows; see [Records are kept](#records-are-kept).
 
 ---
 
