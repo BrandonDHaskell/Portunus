@@ -306,7 +306,7 @@ func TestAuth_DecoyHashCostMatchesRealHashes(t *testing.T) {
 	if err := f.svc.ChangePassword(ctx, "uuid-cost", lifecyclePass, "a-new-valid-password"); err != nil {
 		t.Fatal(err)
 	}
-	adminSvc := service.NewAdminUserService(f.users, f.roles, nil)
+	adminSvc := service.NewAdminUserService(f.users, f.roles, f.sess, nil)
 	created, err := adminSvc.CreateUser(ctx, "uuid-cost", allPerms(), "grace", "a-valid-password-1", "operator")
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)

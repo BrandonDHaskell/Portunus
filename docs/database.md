@@ -301,7 +301,7 @@ Records every state-changing action performed through the admin API or by system
 | `id` | TEXT | PRIMARY KEY | Opaque event identifier |
 | `occurred_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `actor_uuid` | TEXT | nullable | UUID of the actor; no FK constraint (actors may be admins, members, or system) |
-| `actor_type` | TEXT | NOT NULL default `system`, CHECK in `admin`, `member`, `system` | Actor category |
+| `actor_type` | TEXT | NOT NULL default `system`, CHECK in `admin`, `member`, `system`, `cli` | Actor category. `cli` (migration `0036`) is a host command such as `portunus-server admin reset-password`, with the OS user and host in `details` |
 | `action` | TEXT | NOT NULL | Name of the action performed |
 | `resource_type` | TEXT | nullable | Category of the affected resource (e.g. `member`, `module`) |
 | `resource_id` | TEXT | nullable | Identifier of the affected resource |
@@ -510,15 +510,15 @@ Current migration naming convention:
 
 Current flow:
 
-1. Ensure `schema_migrations` exists
-2. Read embedded `.sql` migration files
-3. Parse version from filename
-4. Sort by version
-5. Skip versions already recorded in `schema_migrations`
-6. Apply each pending migration inside a transaction
-7. Insert the applied version into `schema_migrations`
+1. Compare the versions recorded in `schema_migrations` with the embedded files (`db.CheckSchema`)
+2. **Refuse to start** if the database records a version the binary does not embed (`ErrSchemaUnknown`): a newer server migrated it, so this binary is a downgrade, or it is not a Portunus database. Nothing is changed
+3. Ensure `schema_migrations` exists
+4. Apply each pending migration, in version order, inside its own transaction, logging `db: applying migration NNNN_name.sql`
+5. Insert the applied version into `schema_migrations`
 
 If a migration fails, the transaction is rolled back and server startup fails.
+
+Offline tools (the `admin reset-password` command) open the database with `db.OpenExisting` instead: it never creates the file or its directory, opens SQLite without create (`mode=rw`), and refuses unless the schema is exactly the binary's latest, with no pending and no unknown versions.
 
 ### Current migrations
 
@@ -559,6 +559,7 @@ If a migration fails, the transaction is rolled back and server startup fails.
 | `0033` | `0033_member_label.sql` | Adds the optional `member_access.label` (1 to 100 characters, checked), so members can be named in lists and logs |
 | `0034` | `0034_access_events_member.sql` | Adds `access_events.member_uuid` and indexes on `door_id`, `member_uuid` and `module_id`. Backfills `member_uuid` best effort through members' current credentials, only for events newer than the member's creation: events from a reissued card's old card stay NULL, and a card reassigned to a member who already existed can be misattributed, since there is no credential history. Rows recorded after `0034` are exact |
 | `0035` | `0035_audit_log_filter_indexes.sql` | Replaces the single-column `audit_log` indexes from `0021` with `(column, occurred_at_ms, id)` indexes, so the audit log viewer's filtered pages are read in order without sorting |
+| `0036` | `0036_audit_log_cli_actor.sql` | Rebuilds `audit_log` to allow `actor_type = 'cli'` for host commands. Nothing references `audit_log`, so the rebuild cannot cascade; every row is copied and the `0035` indexes are recreated |
 
 ### Current compatibility note
 
@@ -759,7 +760,7 @@ A result other than `ok` means the backup file is corrupt and should not be used
    ```
 4. Restart the server: `sudo systemctl start portunus-server`
 
-On startup, the server applies any pending embedded migrations that were added after the backup was taken. Restoring a backup older than the running binary is fine; running an older binary against a newer schema is not guaranteed (some migrations drop or rebuild tables). To undo a deploy, `task deploy:server:rollback RESTORE_DB=1` restores the binary and its pre-deploy snapshot together.
+On startup, the server applies any pending embedded migrations that were added after the backup was taken. Restoring a backup older than the running binary is fine. An older binary refuses to start against a newer schema (one with migrations it does not embed), since some migrations drop or rebuild tables. To undo a deploy, `task deploy:server:rollback RESTORE_DB=1` restores the binary and its pre-deploy snapshot together.
 
 ---
 

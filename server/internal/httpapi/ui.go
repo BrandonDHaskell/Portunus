@@ -37,7 +37,9 @@ type UIPageData struct {
 	Role       *service.RoleInfo
 	PermGroups []PermGroup
 	Form       map[string]string
-	MustChange bool
+	// TempPassword is a just-reset temporary password, shown once.
+	TempPassword string
+	MustChange   bool
 
 	// Member management pages.
 	Members []types.MemberInfo

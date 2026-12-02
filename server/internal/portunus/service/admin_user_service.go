@@ -42,11 +42,19 @@ type AdminUserInfo struct {
 type AdminUserService struct {
 	users      store.AdminUserStore
 	roles      store.RoleStore
+	sessions   SessionRevoker
 	auditStore store.AuditStore // may be nil; writes are best-effort
 }
 
-func NewAdminUserService(users store.AdminUserStore, roles store.RoleStore, audit store.AuditStore) *AdminUserService {
-	return &AdminUserService{users: users, roles: roles, auditStore: audit}
+// SessionRevoker ends every session of one console account.
+type SessionRevoker interface {
+	DeleteSessionsForAdmin(ctx context.Context, adminUUID string) error
+}
+
+// NewAdminUserService wires the console account service. sessions is
+// required: a password reset must end the account's sessions.
+func NewAdminUserService(users store.AdminUserStore, roles store.RoleStore, sessions SessionRevoker, audit store.AuditStore) *AdminUserService {
+	return &AdminUserService{users: users, roles: roles, sessions: sessions, auditStore: audit}
 }
 
 // CreateUser creates a new admin user with the given role.

@@ -31,6 +31,11 @@ import (
 )
 
 func main() {
+	// Host commands run instead of the server, without its configuration.
+	if len(os.Args) > 1 && os.Args[1] == "admin" {
+		os.Exit(runAdmin(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
+
 	cfg, err := config.FromEnv()
 	logger := log.New(os.Stdout, "portunus-server ", log.LstdFlags|log.LUTC)
 	if err != nil {
@@ -45,7 +50,7 @@ func main() {
 	defer stop()
 
 	// --- Open / migrate / (dev) seed SQLite
-	dbConn, err := db.Open(ctx, db.Config{Path: cfg.DBPath})
+	dbConn, err := db.Open(ctx, db.Config{Path: cfg.DBPath, Logger: logger})
 	if err != nil {
 		logger.Fatalf("db open/init error: %v", err)
 	}
@@ -139,7 +144,7 @@ func main() {
 	}
 
 	// Admin user and role management services.
-	adminUserSvc := service.NewAdminUserService(adminUserStore, roleStore, auditStore)
+	adminUserSvc := service.NewAdminUserService(adminUserStore, roleStore, sessionStore, auditStore)
 	roleSvc := service.NewRoleService(roleStore, auditStore)
 
 	// Session sweeper: cleans up expired session rows hourly (F-11).

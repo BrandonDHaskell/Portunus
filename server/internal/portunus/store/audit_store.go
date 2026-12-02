@@ -12,6 +12,9 @@ const (
 	ActorTypeAdmin  ActorType = "admin"
 	ActorTypeMember ActorType = "member"
 	ActorTypeSystem ActorType = "system"
+	// ActorTypeCLI is a host command such as admin reset-password, run with
+	// no console session; its details name the OS user and host.
+	ActorTypeCLI ActorType = "cli"
 )
 
 // AuditEntry is one row in audit_log. ID and OccurredAt are filled by the

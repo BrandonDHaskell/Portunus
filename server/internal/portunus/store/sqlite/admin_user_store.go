@@ -113,6 +113,22 @@ func (s *AdminUserStore) UpdatePasswordHash(ctx context.Context, uuid, passwordH
 	})
 }
 
+func (s *AdminUserStore) ResetPassword(ctx context.Context, uuid, passwordHash string) error {
+	now := time.Now().UTC().UnixMilli()
+	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx,
+			`UPDATE admin_users SET password_hash = ?, must_change_pw = 1, updated_at_ms = ? WHERE uuid = ?;`,
+			passwordHash, now, uuid)
+		if err != nil {
+			return fmt.Errorf("ResetPassword: %w", err)
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return store.ErrNotFound
+		}
+		return nil
+	})
+}
+
 func (s *AdminUserStore) UpdateLastLogin(ctx context.Context, uuid string, t time.Time) error {
 	ms := t.UTC().UnixMilli()
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {

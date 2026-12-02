@@ -19,7 +19,7 @@ func newAdminUserSvc(t *testing.T) (*service.AdminUserService, store.AdminUserSt
 	us := sqlitestore.NewAdminUserStore(dbConn, writer)
 	rs := sqlitestore.NewRoleStore(dbConn, writer)
 	as := sqlitestore.NewAuditStore(dbConn, writer)
-	return service.NewAdminUserService(us, rs, as), us, rs, as
+	return service.NewAdminUserService(us, rs, sqlitestore.NewSessionStore(dbConn, writer), as), us, rs, as
 }
 
 // seedAdminUser inserts a minimal admin_users row via the store, bypassing bcrypt.

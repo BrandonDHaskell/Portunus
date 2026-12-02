@@ -65,6 +65,7 @@ var uiRoutes = []guardedRoute{
 	{"GET /admin/ui/members", []string{permissions.MemberList}},
 	{"GET /admin/ui/members/pending", []string{permissions.MemberList}},
 	{"GET /admin/ui/access-events", []string{permissions.AccessLogList}},
+	{"POST /admin/ui/users/{uuid}/reset-password", []string{permissions.AdminUserEdit}},
 	{"GET /admin/ui/audit", []string{permissions.AuditLogList}},
 	{"GET /admin/ui/members/new", []string{permissions.MemberEnroll}},
 	{"POST /admin/ui/members", []string{permissions.MemberEnroll}},

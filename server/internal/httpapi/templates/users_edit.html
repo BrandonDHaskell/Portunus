@@ -41,19 +41,34 @@
     </div>
     <div class="actions">
       <button class="btn btn-primary" type="submit">Save Role</button>
-      {{if .User.Enabled}}
-      <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/disable">
-        <button class="btn btn-danger" type="submit"
-          data-confirm="Disable this account?">Disable Account</button>
-      </form>
-      {{else}}
-      <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/enable">
-        <button class="btn btn-secondary" type="submit">Enable Account</button>
-      </form>
-      {{end}}
     </div>
   </form>
+  {{/* Separate forms, not inside the role form: HTML drops a nested
+       <form>, so its button would submit the role form instead. */}}
+  <div class="actions mt-2">
+    {{if .User.Enabled}}
+    <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/disable">
+      <button class="btn btn-danger" type="submit"
+        data-confirm="Disable this account?">Disable Account</button>
+    </form>
+    {{else}}
+    <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/enable">
+      <button class="btn btn-secondary" type="submit">Enable Account</button>
+    </form>
+    {{end}}
+  </div>
 </div>
+
+{{if and (.Session.HasPermission "admin_user.edit") (ne .Session.AdminUUID .User.UUID)}}
+<div class="card maxw-480 mt-3" id="reset-password">
+  <h2 class="mt-0">Password</h2>
+  <p class="text-muted text-sm">If they are locked out, give them a temporary password. Their sessions end and they must choose a new password at sign-in.</p>
+  <form method="POST" action="/admin/ui/users/{{.User.UUID}}/reset-password">
+    <button class="btn btn-secondary" type="submit"
+      data-confirm="Reset {{.User.Username}}'s password? Their sessions end and you will see a temporary password once.">Reset password</button>
+  </form>
+</div>
+{{end}}
 
 <div class="card maxw-480 mt-3">
   <h2 class="mt-0">Account Expiry</h2>

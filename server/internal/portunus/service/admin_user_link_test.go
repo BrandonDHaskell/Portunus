@@ -25,7 +25,7 @@ func newLinkFixture(t *testing.T) linkFixture {
 	f := linkFixture{users: sqlitestore.NewAdminUserStore(conn, w), audit: sqlitestore.NewAuditStore(conn, w)}
 	roles := sqlitestore.NewRoleStore(conn, w)
 	members := sqlitestore.NewMemberAccessStore(conn, w)
-	f.svc = service.NewAdminUserService(f.users, roles, f.audit)
+	f.svc = service.NewAdminUserService(f.users, roles, sqlitestore.NewSessionStore(conn, w), f.audit)
 
 	for _, m := range []string{"m1", "m2"} {
 		if err := members.CreateMember(ctx, m, "", store.ProvisioningStatusActive, nil, nil); err != nil {
