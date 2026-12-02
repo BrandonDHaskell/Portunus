@@ -2,7 +2,7 @@
 {{define "content"}}
 <div class="page-header">
   <h1>Members</h1>
-  <div style="display:flex;gap:.5rem">
+  <div class="actions">
     <a class="btn btn-secondary" href="/admin/ui/members/pending">Pending Queue</a>
     <a class="btn btn-primary" href="/admin/ui/members/new">+ Provision Member</a>
   </div>
@@ -21,7 +21,7 @@
   <tbody>
   {{range .Members}}
     <tr>
-      <td class="font-mono" style="font-size:.8rem">{{.UUID}}</td>
+      <td class="font-mono text-xs">{{.UUID}}</td>
       <td>
         {{if eq .Status "active"}}
           {{if .Enabled}}<span class="badge badge-green">Active</span>
@@ -43,17 +43,17 @@
           <span class="badge">{{.ProvisioningStatus}}</span>
         {{end}}
       </td>
-      <td class="font-mono text-muted" style="font-size:.8rem">
+      <td class="font-mono text-muted text-xs">
         {{if .CredentialHash}}{{.CredentialHash}}{{else}}<em>none</em>{{end}}
       </td>
-      <td class="text-muted" style="font-size:.85rem">{{.CreatedAt}}</td>
-      <td style="display:flex;gap:.4rem">
+      <td class="text-muted text-sm">{{.CreatedAt}}</td>
+      <td class="cell-actions">
         <a class="btn btn-secondary btn-sm" href="/admin/ui/members/{{.UUID}}">View</a>
         <a class="btn btn-secondary btn-sm" href="/admin/ui/members/{{.UUID}}/edit">Edit</a>
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="6" class="text-muted" style="text-align:center;padding:2rem">No members found.</td></tr>
+    <tr><td colspan="6" class="text-muted empty-row">No members found.</td></tr>
   {{end}}
   </tbody>
 </table>

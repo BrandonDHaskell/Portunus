@@ -23,9 +23,9 @@
   <tbody>
   {{range .Modules}}
     <tr>
-      <td class="font-mono" style="font-size:.85rem">{{.ModuleID}}</td>
+      <td class="font-mono text-sm">{{.ModuleID}}</td>
       <td>{{if .DisplayName}}{{.DisplayName}}{{else}}<em class="text-muted">—</em>{{end}}</td>
-      <td class="text-muted" style="font-size:.85rem">{{if .DoorID}}<a class="font-mono" href="/admin/ui/doors/{{.DoorID}}">{{.DoorID}}</a>{{else if .Location}}{{.Location}}{{else}}<em>—</em>{{end}}</td>
+      <td class="text-muted text-sm">{{if .DoorID}}<a class="font-mono" href="/admin/ui/doors/{{.DoorID}}">{{.DoorID}}</a>{{else if .Location}}{{.Location}}{{else}}<em>—</em>{{end}}</td>
       <td>
         {{if eq (print .Status) "active"}}
           <span class="badge badge-green">Active</span>
@@ -37,14 +37,14 @@
           <span class="badge">{{.Status}}</span>
         {{end}}
       </td>
-      <td class="text-muted" style="font-size:.85rem">{{if .LastSeenAt}}{{.LastSeenAt}}{{else}}<em>Never</em>{{end}}</td>
-      <td class="text-muted" style="font-size:.85rem">{{if .LastFWVersion}}{{.LastFWVersion}}{{else}}<em>—</em>{{end}}</td>
+      <td class="text-muted text-sm">{{if .LastSeenAt}}{{.LastSeenAt}}{{else}}<em>Never</em>{{end}}</td>
+      <td class="text-muted text-sm">{{if .LastFWVersion}}{{.LastFWVersion}}{{else}}<em>—</em>{{end}}</td>
       <td>
         <a class="btn btn-secondary btn-sm" href="/admin/ui/modules/{{.ModuleID}}">View</a>
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="7" class="text-muted" style="text-align:center;padding:2rem">No modules found.</td></tr>
+    <tr><td colspan="7" class="text-muted empty-row">No modules found.</td></tr>
   {{end}}
   </tbody>
 </table>

@@ -2,7 +2,7 @@
 {{define "content"}}
 <div class="page-header">
   <h1>Doors</h1>
-  <div style="display:flex;gap:.5rem">
+  <div class="actions">
     {{if .ShowAll}}<a class="btn btn-secondary" href="/admin/ui/doors">Hide retired</a>{{else}}<a class="btn btn-secondary" href="/admin/ui/doors?all=1">Show retired</a>{{end}}
     <a class="btn btn-primary" href="/admin/ui/doors/new">+ Register Door</a>
   </div>
@@ -22,17 +22,17 @@
   <tbody>
   {{range .Doors}}
     <tr>
-      <td class="font-mono" style="font-size:.85rem">{{.DoorID}}</td>
+      <td class="font-mono text-sm">{{.DoorID}}</td>
       <td>{{.Name}}</td>
       <td class="text-muted">{{if .Location}}{{.Location}}{{else}}<em>—</em>{{end}}</td>
       <td>{{if .Retired}}<span class="badge badge-red">Retired</span>{{else}}<span class="badge badge-green">In service</span>{{end}}</td>
-      <td class="text-muted" style="font-size:.85rem">{{.CreatedAt}}</td>
+      <td class="text-muted text-sm">{{.CreatedAt}}</td>
       <td>
         <a class="btn btn-secondary btn-sm" href="/admin/ui/doors/{{.DoorID}}">View</a>
       </td>
     </tr>
   {{else}}
-    <tr><td colspan="6" class="text-muted" style="text-align:center;padding:2rem">No doors registered.</td></tr>
+    <tr><td colspan="6" class="text-muted empty-row">No doors registered.</td></tr>
   {{end}}
   </tbody>
 </table>

@@ -88,6 +88,12 @@ var templateFuncs = template.FuncMap{
 		}
 		return *p
 	},
+	// relTime renders a time as "3 min ago" with the full UTC timestamp in
+	// the title: {{relTime .LastSeen}}.
+	"relTime": relTimeHTML,
+	// reasonText turns an access decision reason code into a sentence:
+	// {{reasonText .Reason}}.
+	"reasonText": reasonText,
 }
 
 // uiRenderer renders a named page template against the base layout.

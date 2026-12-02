@@ -6,14 +6,14 @@
 </div>
 
 {{with .Member}}
-<div class="card" style="max-width:520px">
+<div class="card maxw-520">
   <div class="form-group">
     <label>UUID</label>
     <input type="text" class="font-mono" value="{{.UUID}}" readonly>
   </div>
   <div class="form-group">
     <label>Status</label>
-    <div style="margin-top:.25rem">
+    <div class="mt-xs">
       {{if eq .Status "active"}}
         {{if .Enabled}}<span class="badge badge-green">Active</span>
         {{else}}<span class="badge badge-yellow">Disabled</span>{{end}}
@@ -25,8 +25,8 @@
     </div>
   </div>
 
-  <form method="POST" action="/admin/ui/members/{{.UUID}}/edit" style="margin-top:1.5rem">
-    <h2 style="margin-top:0">Access Policy</h2>
+  <form class="mt-3" method="POST" action="/admin/ui/members/{{.UUID}}/edit">
+    <h2 class="mt-0">Access Policy</h2>
     <div class="form-group">
       <label for="expires_at">Hard Expiry (leave blank for no deadline)</label>
       <input id="expires_at" name="expires_at" type="date"

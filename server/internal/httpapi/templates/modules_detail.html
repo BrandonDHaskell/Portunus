@@ -17,13 +17,13 @@
 
 {{with .Module}}
 <!-- ── Identity ──────────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem">
-  <h2 style="margin-top:0">Identity</h2>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+<div class="card">
+  <h2 class="mt-0">Identity</h2>
+  <div class="grid-2">
     <div class="form-group">
       <label>Module ID</label>
-      <div style="display:flex;align-items:center;gap:.5rem">
-        <input type="text" class="font-mono" value="{{.ModuleID}}" readonly style="flex:1">
+      <div class="row-center">
+        <input type="text" class="font-mono grow" value="{{.ModuleID}}" readonly>
         <button class="btn btn-secondary btn-sm"
           onclick="navigator.clipboard.writeText('{{.ModuleID}}').then(()=>this.textContent='Copied!').catch(()=>{})"
           title="Copy Module ID to clipboard">Copy</button>
@@ -35,7 +35,7 @@
     </div>
     <div class="form-group">
       <label>Status</label>
-      <div style="margin-top:.25rem">
+      <div class="mt-xs">
         {{if eq (print .Status) "active"}}
           <span class="badge badge-green">Active</span>
         {{else if eq (print .Status) "discovered"}}
@@ -55,7 +55,7 @@
     {{else}}
     <div class="form-group">
       <label>Door</label>
-      <div style="margin-top:.25rem">
+      <div class="mt-xs">
         {{if .DoorID}}<a class="font-mono" href="/admin/ui/doors/{{.DoorID}}">{{if $.Door}}{{$.Door.Name}} ({{.DoorID}}){{else}}{{.DoorID}}{{end}}</a>{{else}}<em class="text-muted">— not commissioned —</em>{{end}}
       </div>
     </div>
@@ -80,9 +80,9 @@
 </div>
 
 <!-- ── Live status ────────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem">
-  <h2 style="margin-top:0">Live Status</h2>
-  <div style="display:grid;grid-template-columns:1fr 1fr;gap:1rem">
+<div class="card">
+  <h2 class="mt-0">Live Status</h2>
+  <div class="grid-2">
     <div class="form-group">
       <label>Last Seen</label>
       <input type="text" value="{{if .LastSeenAt}}{{.LastSeenAt}}{{else}}Never{{end}}" readonly>
@@ -104,23 +104,22 @@
 
 {{if eq (print .Status) "discovered"}}
 <!-- ── Commission ─────────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem" id="commission">
-  <h2 style="margin-top:0">Commission</h2>
+<div class="card" id="commission">
+  <h2 class="mt-0">Commission</h2>
   <p class="text-muted">
     The type and door chosen here are permanent. An access control unit opens exactly one door;
     a provisioning console has no door, only a location. To move hardware later, revoke this
     module and commission its replacement.
   </p>
-  <form method="POST" action="/admin/ui/modules/{{.ModuleID}}/commission"
-        style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
-    <div class="form-group" style="margin:0">
+  <form class="form-row" method="POST" action="/admin/ui/modules/{{.ModuleID}}/commission">
+    <div class="form-group m-0">
       <label for="module_type">Module Type</label>
       <select id="module_type" name="module_type">
         <option value="access_control_unit">ACU — door reader</option>
         <option value="provisioning_enrollment_unit">PEU — enrollment console</option>
       </select>
     </div>
-    <div class="form-group" style="margin:0">
+    <div class="form-group m-0">
       <label for="door_id">Door (ACU)</label>
       <select id="door_id" name="door_id">
         <option value="">— None (PEU) —</option>
@@ -129,11 +128,11 @@
         {{end}}
       </select>
     </div>
-    <div class="form-group" style="margin:0">
+    <div class="form-group m-0">
       <label for="location">Location (PEU)</label>
       <input id="location" name="location" type="text" placeholder="e.g. Front desk, building A">
     </div>
-    <div class="form-group" style="margin:0">
+    <div class="form-group m-0">
       <label for="display_name">Display Name</label>
       <input id="display_name" name="display_name" type="text" value="{{.DisplayName}}">
     </div>
@@ -145,15 +144,14 @@
 
 {{if not (eq (print .Status) "revoked")}}
 <!-- ── Details ───────────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem" id="details">
-  <h2 style="margin-top:0">Name and Location</h2>
-  <form method="POST" action="/admin/ui/modules/{{.ModuleID}}/details"
-        style="display:flex;gap:.5rem;align-items:flex-end;flex-wrap:wrap">
-    <div class="form-group" style="margin:0">
+<div class="card" id="details">
+  <h2 class="mt-0">Name and Location</h2>
+  <form class="form-row" method="POST" action="/admin/ui/modules/{{.ModuleID}}/details">
+    <div class="form-group m-0">
       <label for="details_display_name">Display Name</label>
       <input id="details_display_name" name="display_name" type="text" value="{{.DisplayName}}">
     </div>
-    <div class="form-group" style="margin:0">
+    <div class="form-group m-0">
       <label for="details_location">Location</label>
       <input id="details_location" name="location" type="text" value="{{.Location}}">
     </div>
@@ -162,8 +160,8 @@
 </div>
 
 <!-- ── Revoke ────────────────────────────────────────────────────────────── -->
-<div class="card" style="margin-bottom:1.5rem">
-  <h2 style="margin-top:0">Revoke</h2>
+<div class="card">
+  <h2 class="mt-0">Revoke</h2>
   <p class="text-muted">
     Revoking is permanent: this module is never trusted again and its ID cannot be reused.
     Door access belongs to members and doors, so revoking a module changes nobody's access.

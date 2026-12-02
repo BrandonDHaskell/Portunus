@@ -3,13 +3,13 @@
 <div class="page-header">
   <h1>
     {{.Role.Name}}
-    {{if .Role.IsSystem}}<span class="badge badge-blue" style="vertical-align:middle;font-size:12px">System</span>{{end}}
+    {{if .Role.IsSystem}}<span class="badge badge-blue badge-title">System</span>{{end}}
   </h1>
   <a class="btn btn-secondary" href="/admin/ui/roles">← Back</a>
 </div>
 
 {{if not .Role.IsSystem}}
-<div class="card" style="max-width:480px;margin-bottom:1.5rem">
+<div class="card maxw-480">
   <form method="POST" action="/admin/ui/roles/{{.Role.RoleID}}">
     <div class="form-group">
       <label>Role ID</label>
@@ -29,9 +29,9 @@
 {{end}}
 
 <div class="card">
-  <div style="display:flex;align-items:center;justify-content:space-between;margin-bottom:1rem">
-    <h2 style="margin:0;font-size:16px">Permissions</h2>
-    {{if .Role.IsSystem}}<span class="text-muted" style="font-size:12px">System roles cannot be edited.</span>{{end}}
+  <div class="section-header">
+    <h2 class="section-title">Permissions</h2>
+    {{if .Role.IsSystem}}<span class="text-muted section-note">System roles cannot be edited.</span>{{end}}
   </div>
   <form method="POST" action="/admin/ui/roles/{{.Role.RoleID}}/permissions">
     {{range .PermGroups}}

@@ -1,6 +1,6 @@
 {{define "title"}}Sign In — Portunus Admin{{end}}
 {{define "content"}}
-<div class="login-wrap" style="margin:-2rem -1rem">
+<div class="login-wrap">
   <div class="login-card">
     <h1>Portunus Admin</h1>
     {{if .Flash}}<div class="flash {{.FlashType}}">{{.Flash}}</div>{{end}}
@@ -13,7 +13,7 @@
         <label for="password">Password</label>
         <input id="password" name="password" type="password" autocomplete="current-password" required>
       </div>
-      <button class="btn btn-primary" style="width:100%" type="submit">Sign in</button>
+      <button class="btn btn-primary btn-block" type="submit">Sign in</button>
     </form>
   </div>
 </div>

@@ -200,6 +200,8 @@ input[readonly], input[disabled] { background: var(--bg); color: var(--text-mute
 
 /* ── Login page ──────────────────────────────────────────────────────── */
 .login-wrap {
+  /* Cancels main's margin and padding so the card centres in the viewport. */
+  margin: -2rem -1rem;
   min-height: 100vh;
   display: flex;
   align-items: center;
@@ -216,13 +218,73 @@ input[readonly], input[disabled] { background: var(--bg); color: var(--text-mute
 }
 .login-card h1 { margin: 0 0 1.5rem; font-size: 18px; text-align: center; }
 
+/* ── Theme toggle (nav) ──────────────────────────────────────────────── */
+.theme-toggle {
+  background: none;
+  border: none;
+  cursor: pointer;
+  font-size: 16px;
+  padding: 0 .25rem;
+  line-height: 1;
+  color: var(--text-muted);
+}
+
+/* ── Stat tiles (dashboard) ──────────────────────────────────────────── */
+.stat-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(200px, 1fr)); gap: 1rem; }
+.stat-tile { text-decoration: none; color: inherit; }
+.stat-label { font-size: 12px; font-weight: 600; text-transform: uppercase; letter-spacing: .05em; color: var(--text-muted); }
+.stat-value { font-size: 28px; font-weight: 700; margin: .25rem 0; }
+.stat-hint { font-size: 12px; color: var(--text-muted); }
+
+/* ── Detail-page layout ──────────────────────────────────────────────── */
+.grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 1rem; }
+.section-header { display: flex; align-items: center; justify-content: space-between; margin-bottom: 1rem; }
+.section-title { margin: 0; font-size: 16px; }
+.section-note { font-size: 12px; }
+.badge-title { vertical-align: middle; font-size: 12px; }
+.action-bar { display: flex; flex-wrap: wrap; gap: .75rem; align-items: flex-start; }
+.row-center { display: flex; align-items: center; gap: .5rem; }
+
+/* ── Inline forms ────────────────────────────────────────────────────── */
+.form-row { display: flex; gap: .5rem; align-items: flex-end; flex-wrap: wrap; }
+.form-row.no-wrap { flex-wrap: nowrap; }
+.form-callout {
+  border: 1px solid #f59e0b;
+  border-radius: 6px;
+  padding: .75rem;
+  background: var(--warning-bg);
+}
+.inline-form { display: inline; }
+/* A <summary> styled as a button opens a <details> form. */
+summary.btn { display: inline-block; }
+.btn-block { width: 100%; }
+/* input.* to outrank the input[type="text"] width rule above. */
+input.uid-input { width: 28rem; }
+
+/* ── Tables ──────────────────────────────────────────────────────────── */
+.empty-row { text-align: center; padding: 2rem; }
+.cell-actions { display: flex; gap: .4rem; }
+
 /* ── Misc helpers ────────────────────────────────────────────────────── */
+/* Kept last so a helper wins over a component rule of equal specificity
+   (for example .m-0 over .form-group's margin). */
 .actions { display: flex; gap: .5rem; }
+.grow { flex: 1; }
 .text-muted { color: var(--text-muted); }
 .text-danger { color: var(--danger); }
+.text-sm { font-size: .85rem; }
+.text-xs { font-size: .8rem; }
+.m-0 { margin: 0; }
+.mt-0 { margin-top: 0; }
+.mt-xs { margin-top: .25rem; }
 .mt-1 { margin-top: .5rem; }
 .mt-2 { margin-top: 1rem; }
+.mt-3 { margin-top: 1.5rem; }
 .mb-0 { margin-bottom: 0; }
+.mb-2 { margin-bottom: 1rem; }
+.maxw-480 { max-width: 480px; }
+.maxw-520 { max-width: 520px; }
+.maxw-32rem { max-width: 32rem; }
 .font-mono { font-family: monospace; }
 .truncate { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; max-width: 20ch; }
 

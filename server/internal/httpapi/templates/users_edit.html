@@ -5,7 +5,7 @@
   <a class="btn btn-secondary" href="/admin/ui/users">← Back</a>
 </div>
 
-<div class="card" style="max-width:480px">
+<div class="card maxw-480">
   <form method="POST" action="/admin/ui/users/{{.User.UUID}}/role">
     <div class="form-group">
       <label for="username">Username</label>
@@ -21,7 +21,7 @@
     </div>
     <div class="form-group">
       <label>Status</label>
-      <div style="margin-top:.25rem">
+      <div class="mt-xs">
         {{if .User.Enabled}}
           <span class="badge badge-green">Active</span>
         {{else}}
@@ -42,12 +42,12 @@
     <div class="actions">
       <button class="btn btn-primary" type="submit">Save Role</button>
       {{if .User.Enabled}}
-      <form method="POST" action="/admin/ui/users/{{.User.UUID}}/disable" style="display:inline">
+      <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/disable">
         <button class="btn btn-danger" type="submit"
           onclick="return confirm('Disable this account?')">Disable Account</button>
       </form>
       {{else}}
-      <form method="POST" action="/admin/ui/users/{{.User.UUID}}/enable" style="display:inline">
+      <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/enable">
         <button class="btn btn-secondary" type="submit">Enable Account</button>
       </form>
       {{end}}
@@ -55,8 +55,8 @@
   </form>
 </div>
 
-<div class="card" style="max-width:480px;margin-top:1.5rem">
-  <h2 style="margin-top:0">Account Expiry</h2>
+<div class="card maxw-480 mt-3">
+  <h2 class="mt-0">Account Expiry</h2>
   <form method="POST" action="/admin/ui/users/{{.User.UUID}}/expiry">
     <div class="form-group">
       <label for="expires_at">Expires on (leave blank for no expiry)</label>
@@ -72,12 +72,12 @@
   </form>
 </div>
 
-<div class="card" style="max-width:480px;margin-top:1.5rem">
-  <h2 style="margin-top:0">Linked Member</h2>
+<div class="card maxw-480 mt-3">
+  <h2 class="mt-0">Linked Member</h2>
   {{if .Member}}
   <div class="form-group">
     <label>Current link</label>
-    <div style="margin-top:.25rem">
+    <div class="mt-xs">
       <span class="font-mono">{{.Member.UUID}}</span>
       &nbsp;
       {{if eq .Member.Status "active"}}

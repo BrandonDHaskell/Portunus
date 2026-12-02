@@ -236,6 +236,16 @@ func (h *harness) decide(moduleID, credentialID string) types.AccessResponse {
 	return resp
 }
 
+// heartbeat records a heartbeat through the service, as a device request
+// would, so the module's last-seen snapshot and health columns are written
+// together.
+func (h *harness) heartbeat(req types.HeartbeatRequest) {
+	h.t.Helper()
+	if _, err := h.Heartbeat.Record(context.Background(), req); err != nil {
+		h.t.Fatalf("heartbeat %q: %v", req.ModuleID, err)
+	}
+}
+
 // noRedirectClient returns a client that surfaces 3xx responses instead of
 // following them, for UI handler assertions.
 func noRedirectClient() *http.Client {
