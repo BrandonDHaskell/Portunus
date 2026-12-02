@@ -605,6 +605,29 @@ curl -s -b /tmp/portunus-cookies.txt \
 
 Once the password is changed, `must_change_pw` is cleared and the admin API and UI are fully accessible.
 
+#### Recover a locked-out account
+
+If one admin forgets their password, another admin with `admin_user.edit` resets it from the account's page in the admin UI (**Reset password**). The temporary password is shown once; the account's sessions end and it must choose a new password at sign-in. You cannot reset your own account this way (use Change Password), nor one holding permissions you do not.
+
+If no admin can sign in, reset an account on the server host with the break-glass command. Run it as the `portunus` user, against the database the server uses:
+
+```bash
+sudo -u portunus /opt/portunus/bin/portunus-server admin reset-password \
+  --db /var/lib/portunus/portunus.db \
+  --username admin \
+  --out /var/lib/portunus/admin-reset.txt
+sudo cat /var/lib/portunus/admin-reset.txt
+# Delete it once the password has been changed
+sudo rm /var/lib/portunus/admin-reset.txt
+```
+
+- `--db` must name the existing database. The command never creates a database or its directory, and refuses a database whose schema is not exactly what the binary expects: after an upgrade, start the server once so it applies its migrations, then retry.
+- `--out` must not exist; it is created readable only by the `portunus` user (`0600`). The password is written there and never printed, so it stays out of terminal scrollback and logs.
+- `--enable` also re-enables the account if it was disabled and clears an account expiry that has passed.
+- The account must choose a new password at its next sign-in, and every session it had is ended. The reset appears in the audit log as a host command, with the OS user and host, never the password.
+
+The server can keep running while you do this.
+
 See [docs/api.md](api.md) for the full endpoint reference.
 
 ---

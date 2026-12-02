@@ -67,6 +67,8 @@ rm ./data/portunus.db
 
 Do not do this on a database with live data.
 
+If the error says the **database schema has migrations this server does not know**, the database was migrated by a newer server: this binary is a downgrade, or `PORTUNUS_DB_PATH` points at the wrong file. The server refuses to start rather than run against a schema it does not understand. Run a server at least as new as the one that migrated the database, or restore the pre-deploy snapshot together with the old binary (`task deploy:server:rollback RESTORE_DB=1`).
+
 ---
 
 ## Firmware build
@@ -301,6 +303,14 @@ The reed switch is reporting that the door is already closed. Check:
 1. Confirm the server is running and listening on the expected address/port.
 2. In dev mode the address is `http://localhost:8080/admin/ui/`.
 3. In production with TLS the address is `https://<server-ip>:8443/admin/ui/`. Your browser will warn about the self-signed certificate — use `--cacert certs/ca.pem` with curl, or import `certs/ca.pem` into your browser's trust store.
+
+---
+
+### Locked out of the admin console
+
+If another admin can sign in, they reset your password from your account's page (**Reset password**, needs `admin_user.edit`). If no admin can, run `portunus-server admin reset-password` on the server host; see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account). Add `--enable` if the account was disabled or has expired.
+
+If the command says the schema is not current, the binary was upgraded but the server has not started since: start it once to apply the migrations, then retry.
 
 ---
 

@@ -93,6 +93,9 @@ func OpenExisting(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, errors.New("a database path is required")
 	}
 	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("database %s does not exist (it is never created here): %w", path, os.ErrNotExist)
+	}
 	if err != nil {
 		return nil, fmt.Errorf("database %s: %w", path, err)
 	}

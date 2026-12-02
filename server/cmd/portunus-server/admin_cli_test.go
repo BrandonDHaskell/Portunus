@@ -150,7 +150,7 @@ func TestAdminCLI_Refusals(t *testing.T) {
 	// A database that does not exist is not created, nor its directory.
 	missing := filepath.Join(dir, "nowhere", "portunus.db")
 	out := filepath.Join(dir, "a.txt")
-	if code, _, stderr := runCLI("reset-password", "--db", missing, "--username", "root", "--out", out); code != exitError || !strings.Contains(stderr, "no such file") {
+	if code, _, stderr := runCLI("reset-password", "--db", missing, "--username", "root", "--out", out); code != exitError || !strings.Contains(stderr, "does not exist") {
 		t.Errorf("missing database: exit %d, %q", code, stderr)
 	}
 	if _, err := os.Stat(filepath.Dir(missing)); !os.IsNotExist(err) {
@@ -212,5 +212,31 @@ func TestAdminCLI_Refusals(t *testing.T) {
 		if code, _, _ := runCLI(args...); code != exitUsage {
 			t.Errorf("%v: exit %d, want %d", args, code, exitUsage)
 		}
+	}
+}
+
+// The command works while the server holds the database open, as the docs
+// promise: SQLite's WAL and busy timeout let the two take turns writing.
+func TestAdminCLI_WhileServerRuns(t *testing.T) {
+	dbPath := newCLIDB(t)
+	server, err := db.Open(context.Background(), db.Config{Path: dbPath})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer server.Close()
+	w := db.NewWorker(server)
+	defer w.Close()
+	sessions := sqlitestore.NewSessionStore(server, w)
+	if err := sessions.CreateSession(context.Background(), "s-1", "uuid-root", time.Now().UTC().Add(time.Hour)); err != nil {
+		t.Fatal(err)
+	}
+
+	code, _, stderr := runCLI("reset-password", "--db", dbPath, "--username", "root", "--out", filepath.Join(t.TempDir(), "pw"))
+	if code != exitOK {
+		t.Fatalf("exit %d while the server holds the database: %s", code, stderr)
+	}
+	// The server's own connection sees the session gone.
+	if _, err := sessions.GetSession(context.Background(), "s-1"); err == nil {
+		t.Error("the running server still has the account's session")
 	}
 }
