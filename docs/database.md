@@ -34,7 +34,7 @@ This matches the current server design and reduces lock contention in a single-p
 
 ## Current database responsibilities
 
-Today the database is responsible for eight main concerns:
+Today the database is responsible for nine main concerns:
 
 1. **Inventory of doors and modules**
 2. **Current module snapshot data** such as last seen time, last firmware version, and last RSSI
@@ -42,11 +42,36 @@ Today the database is responsible for eight main concerns:
 4. **Member credential hashes** stored as HMAC-SHA256 values in `member_access`
 5. **Append-only access audit events** for grant and deny decisions
 6. **RBAC roles and permissions** defining what actions admin console users are authorized to perform
-7. **Member lifecycle state** including enrollment status, expiry, activation, and module authorization grants
+7. **Member lifecycle state** including enrollment status, expiry, activation, and door authorization grants
 8. **Admin user accounts and server-side sessions** for the session-cookie-based admin API
 9. **Admin action audit log** recording every state-changing action performed through the admin API
 
 It is also used by the admin API for module, door, credential, member, and authorization management.
+
+---
+
+## Records are kept
+
+Portunus does not delete records. What looks like removal in the console keeps the row:
+
+| Record | What "removing" it does | Can it be undone? |
+|---|---|---|
+| Modules | Revoked: the module is never trusted again and its ID can never be commissioned again | No, permanent |
+| Doors | Retired: the door's active grants are revoked in the same transaction | No, permanent |
+| Members | Archived: `status = 'archived'`, with who and when, and the member's active door grants revoked. Stale pending enrollments are archived automatically | Not yet: no restore path exists for members today |
+| Roles | Archived: the role keeps its name and permissions and cannot be given to an account | Yes, restored from the console |
+| Door grants (`door_authorizations`) | Revoked: `revoked_at_ms` and `revoked_by_uuid` are set and the row is kept | No; grant the door again, which adds a new row |
+| Console accounts (`admin_users`) | Disabled or expired; never deleted | Yes, re-enabled |
+| Access events and audit entries | Kept in the main database forever (until [log archiving](log_archive_plan.md) ships) | Not applicable |
+
+Database triggers enforce this for modules, doors and roles (migrations `0030` and `0037`); for members, grants and console accounts no code path issues a `DELETE`.
+
+**The one exception is heartbeats.** `module_heartbeats` is telemetry, and `HeartbeatPruner` removes rows older than `PORTUNUS_HEARTBEAT_RETENTION_DAYS` (see [Heartbeat pruning](#heartbeat-pruning)).
+
+**Known deletes still in the code.** Two other paths remove rows today and are tracked for conversion to kept records:
+
+- `sessions`: logout, session revocation and the expired-session sweep delete console session rows.
+- `role_permissions`: saving a role's permissions deletes its permission rows and inserts the new set; the change itself is recorded in the audit log.
 
 ---
 
@@ -256,10 +281,10 @@ Records which members may open which physical doors. Access is granted to the do
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `granted_by_uuid` | TEXT | nullable | Admin UUID who created the grant |
 | `expires_at_ms` | INTEGER | nullable | Authorization-level expiry; null means no expiry |
-| `revoked_at_ms` | INTEGER | nullable | Set on soft-delete revocation; null means active |
+| `revoked_at_ms` | INTEGER | nullable | Set on revocation; null means active |
 | `revoked_by_uuid` | TEXT | nullable | Admin UUID who revoked the grant |
 
-Revocation is a soft-delete: `revoked_at_ms` is set and the row is kept for audit history. A partial UNIQUE index on `(member_uuid, door_id) WHERE revoked_at_ms IS NULL` enforces one active grant per member per door while allowing historical revoked rows to accumulate. Retiring a door revokes all of its active grants in the same transaction.
+Revoking a grant sets `revoked_at_ms` and keeps the row for audit history. A partial UNIQUE index on `(member_uuid, door_id) WHERE revoked_at_ms IS NULL` enforces one active grant per member per door while allowing historical revoked rows to accumulate. Retiring a door revokes all of its active grants in the same transaction.
 
 The old `time_restriction` column was never enforced, so it was not carried over. Migration `0030` moved each `module_authorizations` row to its module's door, kept one active grant per member and door (no expiry first, then the latest expiry), and recorded active grants that carried a `time_restriction` as revoked so none became unrestricted. Grants on modules without a door were dropped.
 
@@ -411,9 +436,7 @@ Current foreign key behavior in the schema:
 
 - `modules` and `doors` rows are never deleted (`BEFORE DELETE` triggers abort it, migration `0030`), so their `ON DELETE` actions never fire: `module_heartbeats`, `access_events` and `door_authorizations` history is kept
 - `roles` rows are never deleted (`trg_roles_no_delete`, migration `0037`), so the cascade to `role_permissions` never fires
-- Deleting a `member_access` row cascades to `door_authorizations`
-- Deleting a `member_access` row sets referencing `admin_users.member_uuid` to `NULL` (closes the admin's grant scope without blocking member lifecycle operations)
-- Deleting an `admin_users` row cascades to `sessions`
+- `member_access` and `admin_users` rows are never deleted (no code path issues the `DELETE`), so the `ON DELETE CASCADE` to `door_authorizations` and `sessions` and the `ON DELETE SET NULL` on `admin_users.member_uuid`, `access_events.member_uuid` are declared but never fire. A member leaving is an archive (see [Records are kept](#records-are-kept)); the actions are kept in the schema only because SQLite cannot change a foreign key without rebuilding the table
 
 ---
 
@@ -536,7 +559,7 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 | `0004` | `0004_rename_cards_to_credentials.sql` | Renames `cards` → `credentials` (columns and FK references); renames `card_id_hash` → `credential_hash` in `access_events` |
 | `0005` | `0005_roles_rbac.sql` | Adds `roles` and `role_permissions` tables |
 | `0006` | `0006_member_access.sql` | Adds `member_access` table with partial indexes for the access-check and expiry-sweep hot paths |
-| `0007` | `0007_module_authorizations.sql` | Adds `module_authorizations` table with soft-delete partial UNIQUE index |
+| `0007` | `0007_module_authorizations.sql` | Adds `module_authorizations` table with a partial UNIQUE index over unrevoked rows |
 | `0008` | `0008_seed_default_roles.sql` | Seeds five built-in roles: `admin`, `operator`, `viewer`, `member`, `guest` |
 | `0009` | `0009_admin_users_sessions.sql` | Adds `admin_users` and `sessions` tables for session-cookie-based admin auth |
 | `0010` | `0010_seed_admin_role_permissions.sql` | Seeds 30 named permissions into the `admin` role (some renamed or removed by later migrations) |

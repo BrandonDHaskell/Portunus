@@ -311,7 +311,7 @@ curl -s -b /tmp/portunus-cookies.txt \
   -d '{"door_id": "door_main", "name": "Main entrance"}' | jq .
 ```
 
-Door IDs are permanent: a door is retired, never deleted, and its ID is never reused.
+Door IDs are permanent: a door is retired, never deleted, and its ID is never reused. Portunus keeps every record this way; see [Records are kept](database.md#records-are-kept).
 
 ### 8. Install ESP-IDF
 

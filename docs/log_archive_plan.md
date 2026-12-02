@@ -7,7 +7,7 @@
 Portunus keeps every record. Nothing is deleted:
 
 - modules are revoked and doors retired, permanently;
-- members and roles are archived, and can be restored;
+- members and roles are archived (roles can be restored; members cannot yet);
 - door grants are revoked, with their rows kept.
 
 The one exception is heartbeat telemetry, which the heartbeat pruner removes after `PORTUNUS_HEARTBEAT_RETENTION_DAYS`.
@@ -164,7 +164,7 @@ Bring every project doc in line with the records-kept policy and with Admin UI v
 
 1. **State the policy once.** Add a "Records are kept" section to `database.md`, covering:
    - what is permanent (modules and doors);
-   - what is archived and can be restored (members and roles);
+   - what is archived (members and roles; only roles can be restored today);
    - what is revoked with its row kept (door grants);
    - the one exception (heartbeats).
 

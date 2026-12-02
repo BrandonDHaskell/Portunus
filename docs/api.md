@@ -190,6 +190,8 @@ All admin endpoints return JSON. Errors follow this format:
 
 All endpoints require a valid session cookie (obtained via `POST /admin/v1/login`) and sufficient role permissions. A missing or expired session returns HTTP 401. Insufficient permissions return HTTP 403.
 
+No admin route deletes a record. Routes that "remove" something revoke, retire, archive or disable it and keep the row; see [Records are kept](database.md#records-are-kept).
+
 ### Session management
 
 #### POST /admin/v1/login
@@ -626,7 +628,7 @@ Grant a member access to a door.
 
 #### DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}
 
-Revoke a member's access to a door. Records `revoked_at` and `revoked_by_uuid` from the session.
+Revoke a member's access to a door. Despite the method, nothing is deleted: the grant row is kept, with `revoked_at_ms` and `revoked_by_uuid` (from the session) set, and stays in the door's and member's history. The route keeps the `DELETE` method for API compatibility. See [Records are kept](database.md#records-are-kept).
 
 **Response (200):**
 

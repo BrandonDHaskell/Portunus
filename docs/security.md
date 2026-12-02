@@ -46,6 +46,7 @@ A key detail in the current implementation: several controls are **configuration
 | Keyed HMAC-SHA256 hashing of credential IDs | Implemented | Credential registration, access checks, audit events |
 | Member + door authorization access path | Implemented | Production access decision path; per door since migration `0030` |
 | Permanent module and door identity | Implemented | Commissioned modules keep their door and type, revoke and retire are permanent, IDs are never reused; enforced in the service and by SQLite triggers (`0030`) |
+| Records are kept | Implemented; two delete paths remain | Members and roles are archived, grants revoked, accounts disabled; heartbeats are pruned by design, and console sessions and replaced role permission rows are still deleted. See [Records are kept](database.md#records-are-kept) |
 | Request body size limits | Implemented | HTTP API handlers |
 | Read-header timeout | Implemented | HTTP server |
 | Serialized SQLite writes | Implemented | DB worker |
@@ -249,7 +250,7 @@ Scoped to the doors the acting admin's linked member currently holds. An admin c
 ### Fail-closed properties
 
 - **Unlinked admin:** an admin without a `member_uuid` link who holds only `grant_held` cannot grant anything: scope resolves to the empty set.
-- **Lapsed link:** if the admin's linked member row is archived, suspended, or has its authorizations revoked, the scope closes automatically via ON DELETE SET NULL on `admin_users.member_uuid` and the door's standard member-status checks.
+- **Lapsed link:** scope is checked against the linked member on every grant and revoke (`checkHeldScope`). If that member is archived, suspended, expired or disabled, or no longer holds an active grant on the door, the request is refused with `grant_out_of_scope` and a `failure` audit entry (`actor_member_inactive` or `actor_lacks_door_access`). The link itself is not cleared: members are never deleted, so the `ON DELETE SET NULL` on `admin_users.member_uuid` never fires (see [Records are kept](database.md#records-are-kept)).
 - **Scope is evaluated at grant time only.** Existing grants are not cascaded when a grantor later loses access.
 
 ### Last-admin protection

@@ -384,6 +384,8 @@ The server also serves the same protobuf messages over **HTTP/1.1** (`Content-Ty
 Admin console side:  admin_users ─ roles ─ role_permissions,  sessions,  audit_log
 ```
 
+Records in these tables are kept rather than deleted; heartbeats, console sessions and saved role permission sets are the exceptions. See [Records are kept](database.md#records-are-kept).
+
 **doors**: Physical door locations, the thing members are granted. A door can have zero or more modules installed. Doors are retired, never deleted, and their IDs are never reused.
 
 **modules**: Access module devices, with a `module_type` (`access_control_unit` or `provisioning_enrollment_unit`). An access control unit opens exactly one door; a provisioning console has no door and carries a human-readable `location`. A module's lifecycle is: auto-created on first contact (discovered, `enabled=0`) → commissioned once (via the admin API or UI, `enabled=1`, `commissioned_at_ms` set, type and door fixed) → optionally revoked (`revoked_at_ms` set, permanent). A module is "known" only when commissioned, enabled, and not revoked. Rows are never deleted, so a module ID is never reused; SQLite triggers (migration `0030`) enforce this as well.
