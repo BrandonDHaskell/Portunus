@@ -10,12 +10,15 @@ import (
 	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 )
 
 // uiFixture seeds one of everything the UI pages display: a door with a
 // module, an active member with a credential and an authorization (so detail
 // pages render their history and grant tables), a pending capture, a custom
-// role and a second console account.
+// role and a second console account. For the dashboard and log pages it also
+// seeds module health, a stale module, a never-seen module and denials with
+// different reasons (see TestUIFixture_SeedsOperationalData).
 type uiFixture struct {
 	*harness
 	member, pending, operatorUUID string
@@ -40,6 +43,32 @@ func newUIFixture(t *testing.T) uiFixture {
 	h.enroll(f.member, "04:A3:2B:1C")
 	h.grant(f.member, "front")
 	h.decide("pm-0000000000a1", "04:A3:2B:1C") // one access event for the history table
+
+	// Module health and denials for the dashboard and the log pages. The front
+	// reader reports a strike fault; the rear reader runs older firmware (no
+	// health fields, so NULL, not false) and was last heard two days ago; the
+	// PEU has never been seen.
+	yes, no := true, false
+	h.heartbeat(types.HeartbeatRequest{ModuleID: "pm-0000000000a1", FirmwareVersion: "1.4.0", Sequence: 1,
+		ReaderOK: &yes, StrikeOK: &no, DoorClosed: &yes, DroppedEvents: 3})
+	h.seedDoor("rear")
+	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, display_name, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('pm-0000000000e1','rear','Rear reader',1,1,0,0)`); err != nil {
+		t.Fatalf("seed rear module: %v", err)
+	}
+	h.heartbeat(types.HeartbeatRequest{ModuleID: "pm-0000000000e1", FirmwareVersion: "1.2.0", Sequence: 1})
+	h.decide("pm-0000000000a1", "04:00:00:99") // credential_not_found
+	h.decide("pm-0000000000e1", "04:A3:2B:1C") // credential_not_authorized: no grant on the rear door
+	// Age the rear reader last: Decide refreshes a module's last-seen time.
+	twoDays := (48 * time.Hour).Milliseconds()
+	for _, q := range []string{
+		`UPDATE module_heartbeats SET received_at_ms = received_at_ms - ? WHERE module_id = 'pm-0000000000e1'`,
+		`UPDATE modules SET last_seen_at_ms = last_seen_at_ms - ? WHERE module_id = 'pm-0000000000e1'`,
+	} {
+		if _, err := h.Conn.Exec(q, twoDays); err != nil {
+			t.Fatalf("age rear module: %v", err)
+		}
+	}
+
 	if err := h.Members.CreateMember(ctx, f.pending, "", store.ProvisioningStatusPendingAuthorization, nil, nil); err != nil {
 		t.Fatal(err)
 	}
@@ -98,6 +127,8 @@ func TestUI_EveryPageRenders(t *testing.T) {
 		"/admin/ui/doors?all=1",
 		"/admin/ui/doors/new",
 		"/admin/ui/doors/front",
+		"/admin/ui/doors/rear",
+		"/admin/ui/modules/pm-0000000000e1",
 	}
 	for _, p := range pages {
 		t.Run(p, func(t *testing.T) {
@@ -120,6 +151,63 @@ func TestUI_EveryPageRenders(t *testing.T) {
 			t.Fatalf("login page: status %d, flash shown=%v", resp.StatusCode, strings.Contains(body, "Session expired"))
 		}
 	})
+}
+
+// The fixture data later pages depend on must actually be there: a seeding
+// step that silently did nothing would leave their tests rendering empty
+// tables.
+func TestUIFixture_SeedsOperationalData(t *testing.T) {
+	f := newUIFixture(t)
+	rows, err := f.Conn.Query(`SELECT decision_reason FROM access_events ORDER BY access_event_id`)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	var reasons []string
+	for rows.Next() {
+		var r string
+		if err := rows.Scan(&r); err != nil {
+			t.Fatal(err)
+		}
+		reasons = append(reasons, r)
+	}
+	if want := "credential_allowed credential_not_found credential_not_authorized"; strings.Join(reasons, " ") != want {
+		t.Errorf("access event reasons = %v, want %s", reasons, want)
+	}
+
+	var strike, reader, doorClosed, dropped *int
+	if err := f.Conn.QueryRow(`SELECT strike_ok, reader_ok, door_closed, dropped_events FROM module_heartbeats WHERE module_id = 'pm-0000000000a1'`).
+		Scan(&strike, &reader, &doorClosed, &dropped); err != nil {
+		t.Fatal(err)
+	}
+	if strike == nil || *strike != 0 || reader == nil || *reader != 1 || doorClosed == nil || *doorClosed != 1 || dropped == nil || *dropped != 3 {
+		t.Errorf("front reader health not recorded as reported")
+	}
+	if err := f.Conn.QueryRow(`SELECT strike_ok, reader_ok FROM module_heartbeats WHERE module_id = 'pm-0000000000e1'`).Scan(&strike, &reader); err != nil {
+		t.Fatal(err)
+	}
+	if strike != nil || reader != nil {
+		t.Errorf("rear reader health should be NULL (not reported), got strike=%v reader=%v", strike, reader)
+	}
+
+	ages := map[string]*int64{}
+	for _, id := range []string{"pm-0000000000a1", "pm-0000000000e1", "pm-0000000000c1"} {
+		var ms *int64
+		if err := f.Conn.QueryRow(`SELECT last_seen_at_ms FROM modules WHERE module_id = ?`, id).Scan(&ms); err != nil {
+			t.Fatal(err)
+		}
+		ages[id] = ms
+	}
+	now := time.Now().UnixMilli()
+	if ms := ages["pm-0000000000a1"]; ms == nil || now-*ms > time.Minute.Milliseconds() {
+		t.Errorf("front reader should be freshly seen, last_seen_at_ms = %v", ms)
+	}
+	if ms := ages["pm-0000000000e1"]; ms == nil || now-*ms < (47*time.Hour).Milliseconds() {
+		t.Errorf("rear reader should be two days stale, last_seen_at_ms = %v", ms)
+	}
+	if ms := ages["pm-0000000000c1"]; ms != nil {
+		t.Errorf("PEU should never have been seen, last_seen_at_ms = %v", *ms)
+	}
 }
 
 func TestUI_DetailPagesForMissingRecords(t *testing.T) {
