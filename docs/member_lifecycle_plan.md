@@ -33,7 +33,7 @@ This plan replaces the member status model with five lifecycle states, adds spon
 - **Read the skills first:** `access-control-change` for the decision and expiry worker, `credential-hashing` for the sponsor's and new member's UIDs, `proto-contract-change` for Phase 3, `sqlite-migration` for every schema change.
 - **The access decision never fails open.** Every new state is an explicit deny or grant step in `decideMemberAccess`, tested with `PORTUNUS_ALLOW_ALL` off and a real hash secret. `TestAccess_FirmwareEnrolledCredential_IsGranted` keeps passing.
 - **Proto is append-only** and every new string or bytes field gets a Nanopb `max_size`. A changed HMAC projection changes `proto/testdata/hmac_vectors.txt` on both sides in the same PR.
-- **Records are kept.** No state change deletes a row; see [Records are kept](database.md#records-are-kept).
+- **Records are kept.** No state change deletes a row; see the "Records are kept" section of [Database](database.md).
 
 ## 4. Design
 
