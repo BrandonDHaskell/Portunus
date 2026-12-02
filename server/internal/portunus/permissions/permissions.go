@@ -37,6 +37,13 @@ const (
 	MemberEdit    = "member.edit"
 	MemberDisable = "member.disable"
 	MemberArchive = "member.archive"
+	// MemberReactivate brings an inactive member back to
+	// pending_permission_assignment with its doors; after a hard expiry it
+	// also sets a new expiry.
+	MemberReactivate = "member.reactivate"
+	// MemberRestore brings an archived member back with the doors its last
+	// archiving revoked.
+	MemberRestore = "member.restore"
 
 	// Door authorization management
 	// _held: actor may only grant/revoke modules their linked member currently holds.
@@ -64,6 +71,7 @@ func All() []string {
 		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserDisable,
 		RoleList, RoleCreate, RoleEdit, RoleArchive, RoleAssignPermission,
 		MemberEnroll, MemberList, MemberView, MemberEdit, MemberDisable, MemberArchive,
+		MemberReactivate, MemberRestore,
 		DoorAuthGrantHeld, DoorAuthGrantAny, DoorAuthRevokeHeld, DoorAuthRevokeAny, DoorAuthList,
 		AuditLogList, AccessLogList,
 	}

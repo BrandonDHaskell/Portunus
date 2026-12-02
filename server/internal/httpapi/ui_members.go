@@ -163,7 +163,7 @@ func (s *Server) handleUIMembersAttachCredential(w http.ResponseWriter, r *http.
 		case errors.Is(err, service.ErrDuplicateCredentialPending):
 			msg = "That credential is already attached to a pending member — resolve the pending record first."
 		case errors.Is(err, service.ErrDuplicateCredentialInactive):
-			msg = "That credential belongs to an expired or archived member."
+			msg = "That credential belongs to an inactive or archived member. Reactivate or restore that member instead."
 		default:
 			s.logger.Printf("ui attach credential: %v", err)
 		}
@@ -411,6 +411,10 @@ func (s *Server) uiMemberRoutes(mux *http.ServeMux) {
 		perm(permissions.MemberDisable, s.handleUIMembersEnable))
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/archive",
 		perm(permissions.MemberArchive, s.handleUIMembersArchive))
+	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/reactivate",
+		perm(permissions.MemberReactivate, s.handleUIMembersReactivate))
+	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/restore",
+		perm(permissions.MemberRestore, s.handleUIMembersRestore))
 
 	// Door authorization grant/revoke (either _held or _any variant passes the gate;
 	// the service performs the scope check for _held).
@@ -441,4 +445,73 @@ func parseIntFormValue(s string, dst *int) (int, error) {
 	}
 	*dst = n
 	return n, nil
+}
+
+// handleUIMembersReactivate handles POST /admin/ui/members/{member_uuid}/reactivate.
+func (s *Server) handleUIMembersReactivate(w http.ResponseWriter, r *http.Request) {
+	memberUUID := r.PathValue("member_uuid")
+	back := "/admin/ui/members/" + memberUUID
+	var expiresAt *time.Time
+	if v := r.FormValue("expires_at"); v != "" {
+		t, err := time.Parse("2006-01-02", v)
+		if err != nil {
+			flashRedirect(w, r, back, "Invalid expiry date format (use YYYY-MM-DD).", "error")
+			return
+		}
+		u := t.UTC()
+		expiresAt = &u
+	}
+	err := s.memberAccessService.Reactivate(r.Context(), memberUUID, actorOf(r), expiresAt, r.FormValue("no_expiry") == "1")
+	if err != nil {
+		msg := "Failed to reactivate member."
+		switch {
+		case errors.Is(err, service.ErrMemberNotFound):
+			http.NotFound(w, r)
+			return
+		case errors.Is(err, service.ErrMemberNotInactive):
+			msg = "Only an inactive member can be reactivated."
+		case errors.Is(err, service.ErrNewExpiryRequired):
+			msg = "This member's expiry date has passed: choose a new one, or No expiry."
+		case errors.Is(err, service.ErrExpiryInPast):
+			msg = "The new expiry date must be in the future."
+		case errors.Is(err, service.ErrExpiryConflict):
+			msg = "Choose a new expiry date or No expiry, not both."
+		default:
+			s.logger.Printf("ui reactivate member %s: %v", memberUUID, err)
+		}
+		flashRedirect(w, r, back, msg, "error")
+		return
+	}
+	flashRedirect(w, r, back, "Member reactivated. Its next successful scan makes it active.", "success")
+}
+
+// handleUIMembersRestore handles POST /admin/ui/members/{member_uuid}/restore.
+func (s *Server) handleUIMembersRestore(w http.ResponseWriter, r *http.Request) {
+	memberUUID := r.PathValue("member_uuid")
+	back := "/admin/ui/members/" + memberUUID
+	res, err := s.memberAccessService.Restore(r.Context(), memberUUID, actorOf(r))
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrMemberNotFound):
+			http.NotFound(w, r)
+		case errors.Is(err, service.ErrMemberNotArchived):
+			flashRedirect(w, r, back, "Only an archived member can be restored.", "error")
+		default:
+			s.logger.Printf("ui restore member %s: %v", memberUUID, err)
+			flashRedirect(w, r, back, "Failed to restore member.", "error")
+		}
+		return
+	}
+	msg := "Member restored, waiting for a door."
+	if len(res.Restored) > 0 {
+		msg = "Member restored with access to " + strings.Join(res.Restored, ", ") + "."
+	}
+	if len(res.Skipped) > 0 {
+		var skipped []string
+		for _, sk := range res.Skipped {
+			skipped = append(skipped, sk.DoorID+" ("+strings.ReplaceAll(sk.Why, "_", " ")+")")
+		}
+		msg += " Not given back: " + strings.Join(skipped, ", ") + "."
+	}
+	flashRedirect(w, r, back, msg, "success")
 }

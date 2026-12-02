@@ -4,6 +4,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"io"
 	"net/http"
 	"time"
 
@@ -135,7 +136,7 @@ func (s *Server) handleAdminAttachCredential(w http.ResponseWriter, r *http.Requ
 		case errors.Is(err, service.ErrDuplicateCredentialPending):
 			writeError(w, http.StatusConflict, "duplicate_credential_pending", "credential is already attached to a pending member — resolve the pending record first")
 		case errors.Is(err, service.ErrDuplicateCredentialInactive):
-			writeError(w, http.StatusConflict, "duplicate_credential_inactive", "credential belongs to an expired or archived member — archive and re-provision if intentional")
+			writeError(w, http.StatusConflict, "duplicate_credential_inactive", "credential belongs to an inactive or archived member: reactivate or restore that member instead")
 		default:
 			s.logger.Printf("admin attach credential: %v", err)
 			writeError(w, http.StatusInternalServerError, "internal_error", "failed to attach credential")
@@ -253,6 +254,10 @@ func memberRecordToInfo(rec *store.MemberAccessRecord) types.MemberInfo {
 		info.ArchivedAt = rec.ArchivedAt.Format(time.RFC3339)
 		info.ArchivedByUUID = rec.ArchivedByUUID
 	}
+	if rec.RestoredAt != nil {
+		info.RestoredAt = rec.RestoredAt.Format(time.RFC3339)
+		info.RestoredByUUID = rec.RestoredByUUID
+	}
 	return info
 }
 
@@ -265,4 +270,90 @@ func (s *Server) credentialHashFromUID(credentialID string) ([]byte, error) {
 		return nil, err
 	}
 	return service.HashCredentialID(rawUID, s.credentialHashSecret), nil
+}
+
+// reactivateRequest is the body of POST /admin/v1/members/{member_uuid}/reactivate.
+// Both fields are optional; a member whose expiry has passed needs one.
+type reactivateRequest struct {
+	ExpiresAt string `json:"expires_at,omitempty"` // RFC 3339
+	NoExpiry  bool   `json:"no_expiry,omitempty"`
+}
+
+// handleAdminReactivateMember handles POST /admin/v1/members/{member_uuid}/reactivate.
+func (s *Server) handleAdminReactivateMember(w http.ResponseWriter, r *http.Request) {
+	memberUUID := r.PathValue("member_uuid")
+	var req reactivateRequest
+	r.Body = http.MaxBytesReader(w, r.Body, maxAdminBody)
+	dec := json.NewDecoder(r.Body)
+	dec.DisallowUnknownFields()
+	if err := dec.Decode(&req); err != nil && !errors.Is(err, io.EOF) {
+		writeError(w, http.StatusBadRequest, "bad_json", "invalid JSON body")
+		return
+	}
+	var expiresAt *time.Time
+	if req.ExpiresAt != "" {
+		t, err := time.Parse(time.RFC3339, req.ExpiresAt)
+		if err != nil {
+			writeError(w, http.StatusBadRequest, "invalid_expires_at", "expires_at must be RFC 3339")
+			return
+		}
+		u := t.UTC()
+		expiresAt = &u
+	}
+
+	err := s.memberAccessService.Reactivate(r.Context(), memberUUID, actorOf(r), expiresAt, req.NoExpiry)
+	if err != nil {
+		writeMemberLifecycleError(w, s, "reactivate member", err)
+		return
+	}
+	rec, err := s.memberAccessService.GetMember(r.Context(), memberUUID)
+	if err != nil {
+		s.logger.Printf("admin reactivate member: reload: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "member reactivated but could not be reloaded")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "member": memberRecordToInfo(rec)})
+}
+
+// handleAdminRestoreMember handles POST /admin/v1/members/{member_uuid}/restore.
+func (s *Server) handleAdminRestoreMember(w http.ResponseWriter, r *http.Request) {
+	memberUUID := r.PathValue("member_uuid")
+	res, err := s.memberAccessService.Restore(r.Context(), memberUUID, actorOf(r))
+	if err != nil {
+		writeMemberLifecycleError(w, s, "restore member", err)
+		return
+	}
+	skipped := make([]map[string]string, 0, len(res.Skipped))
+	for _, sk := range res.Skipped {
+		skipped = append(skipped, map[string]string{"door_id": sk.DoorID, "reason": sk.Why})
+	}
+	restored := res.Restored
+	if restored == nil {
+		restored = []string{}
+	}
+	writeJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "member_uuid": memberUUID, "state": string(res.State),
+		"restored_doors": restored, "skipped_doors": skipped,
+	})
+}
+
+// writeMemberLifecycleError maps a reactivate or restore error to its REST status.
+func writeMemberLifecycleError(w http.ResponseWriter, s *Server, op string, err error) {
+	switch {
+	case errors.Is(err, service.ErrMemberNotFound), errors.Is(err, service.ErrMemberUUIDRequired):
+		writeError(w, http.StatusNotFound, "not_found", "member not found")
+	case errors.Is(err, service.ErrMemberNotInactive):
+		writeError(w, http.StatusConflict, "member_not_inactive", err.Error())
+	case errors.Is(err, service.ErrMemberNotArchived):
+		writeError(w, http.StatusConflict, "member_not_archived", err.Error())
+	case errors.Is(err, service.ErrNewExpiryRequired):
+		writeError(w, http.StatusBadRequest, "new_expiry_required", err.Error())
+	case errors.Is(err, service.ErrExpiryInPast):
+		writeError(w, http.StatusBadRequest, "expiry_in_past", err.Error())
+	case errors.Is(err, service.ErrExpiryConflict):
+		writeError(w, http.StatusBadRequest, "expiry_conflict", err.Error())
+	default:
+		s.logger.Printf("admin %s: %v", op, err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "failed to "+op)
+	}
 }

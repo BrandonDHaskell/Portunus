@@ -3,6 +3,7 @@ package sqlite_test
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"slices"
 	"testing"
 	"time"
@@ -211,5 +212,166 @@ func TestLifecycle_ArchiveInactive(t *testing.T) {
 	// An inactive member keeps its grants until it is archived.
 	if grants, _ := f.as.ListByMember(ctx, "a-new"); grants[0].RevokedAt != nil {
 		t.Error("an inactive member's grant was revoked before archiving")
+	}
+}
+
+// inactivate makes a member inactive by a hard expiry an hour ago.
+func (f lifecycleFixture) inactivate(t *testing.T, id string) {
+	t.Helper()
+	ctx := context.Background()
+	past := time.Now().Add(-time.Hour)
+	if err := f.ms.UpdateMemberPolicy(ctx, id, &past, nil); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := f.ms.InactivateByHardDeadline(ctx, time.Now()); err != nil || !slices.Contains(got, id) {
+		t.Fatalf("inactivate %s: %v, %v", id, got, err)
+	}
+}
+
+// Reactivating moves an inactive member back to pending with its grants,
+// clears the reason, restarts the clock and, when asked, sets or clears the
+// expiry in the same write. Any other state is refused.
+func TestLifecycle_ReactivateMember(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := context.Background()
+	f.member(t, "r1", "front")
+	f.inactivate(t, "r1")
+	setStateChanged(t, f.conn, "r1", time.Now().Add(-48*time.Hour))
+
+	future := time.Now().Add(30 * 24 * time.Hour).Truncate(time.Millisecond)
+	if err := f.ms.ReactivateMember(ctx, "r1", &future, true); err != nil {
+		t.Fatalf("ReactivateMember: %v", err)
+	}
+	rec, _ := f.ms.GetMember(ctx, "r1")
+	if rec.State != store.MemberStatePendingPermission || rec.InactiveReason != "" ||
+		rec.ExpiresAt == nil || !rec.ExpiresAt.Equal(future) || time.Since(rec.StateChangedAt) > time.Minute {
+		t.Fatalf("after reactivate = %+v", rec)
+	}
+	if _, ok, _ := f.as.HasActiveAuthorization(ctx, "r1", "front"); !ok {
+		t.Error("the member's door grant did not survive inactivity")
+	}
+
+	// Without setExpiry the expiry is left as it is; with setExpiry and nil it is cleared.
+	f.member(t, "r2", "front")
+	f.inactivate(t, "r2")
+	if err := f.ms.ReactivateMember(ctx, "r2", nil, false); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := f.ms.GetMember(ctx, "r2"); rec.ExpiresAt == nil {
+		t.Error("reactivating without setExpiry cleared the expiry")
+	}
+	f.member(t, "r3", "front")
+	f.inactivate(t, "r3")
+	if err := f.ms.ReactivateMember(ctx, "r3", nil, true); err != nil {
+		t.Fatal(err)
+	}
+	if rec, _ := f.ms.GetMember(ctx, "r3"); rec.ExpiresAt != nil {
+		t.Error("reactivating with setExpiry and no date did not clear the expiry")
+	}
+
+	if err := f.ms.ReactivateMember(ctx, "r1", nil, false); !errors.Is(err, store.ErrMemberNotInactive) {
+		t.Errorf("reactivating a pending member: %v, want ErrMemberNotInactive", err)
+	}
+	if err := f.ms.ReactivateMember(ctx, "nobody", nil, false); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown member: %v, want ErrNotFound", err)
+	}
+}
+
+// Restoring gives back, as new rows, exactly the doors the last archiving
+// revoked: not a door revoked by an account before, not a retired door, not
+// a grant past its expiry. The revoked rows are kept.
+func TestLifecycle_RestoreMember(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := context.Background()
+	seedDoor(t, f.conn, "shop")
+	seedDoor(t, f.conn, "old")
+	f.member(t, "m1", "front", "lab", "shop", "old")
+	if _, err := f.as.RevokeAuthorization(ctx, "m1", "lab", "adm"); err != nil {
+		t.Fatal(err)
+	}
+	// The shop grant expires soon: still active when archived, past its
+	// expiry when restored.
+	if _, err := f.conn.Exec(`UPDATE door_authorizations SET expires_at_ms = ? WHERE member_uuid = 'm1' AND door_id = 'shop'`,
+		time.Now().Add(-time.Second).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ms.ArchiveMember(ctx, "m1", "adm", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.conn.Exec(`UPDATE doors SET retired_at_ms = 1 WHERE door_id = 'old'`); err != nil {
+		t.Fatal(err)
+	}
+
+	res, err := f.ms.RestoreMember(ctx, "m1", "admin-2")
+	if err != nil {
+		t.Fatalf("RestoreMember: %v", err)
+	}
+	if res.State != store.MemberStatePendingPermission || !slices.Equal(res.Restored, []string{"front"}) {
+		t.Fatalf("restore = %+v", res)
+	}
+	wantSkipped := []store.SkippedGrant{{DoorID: "old", Why: "door_retired"}, {DoorID: "shop", Why: "grant_expired"}}
+	if !slices.Equal(res.Skipped, wantSkipped) {
+		t.Errorf("skipped = %+v, want %+v", res.Skipped, wantSkipped)
+	}
+	rec, _ := f.ms.GetMember(ctx, "m1")
+	if rec.State != store.MemberStatePendingPermission || rec.RestoredAt == nil || rec.RestoredByUUID != "admin-2" || rec.ArchivedAt == nil {
+		t.Errorf("after restore = %+v", rec)
+	}
+	if _, ok, _ := f.as.HasActiveAuthorization(ctx, "m1", "front"); !ok {
+		t.Error("front was not granted again")
+	}
+	if _, ok, _ := f.as.HasActiveAuthorization(ctx, "m1", "lab"); ok {
+		t.Error("lab, revoked by an account before archiving, came back")
+	}
+	grants, _ := f.as.ListByMember(ctx, "m1")
+	if len(grants) != 5 {
+		t.Errorf("%d grant rows, want 5: the 4 originals kept plus 1 new", len(grants))
+	}
+
+	if _, err := f.ms.RestoreMember(ctx, "m1", ""); !errors.Is(err, store.ErrMemberNotArchived) {
+		t.Errorf("restoring a pending member: %v, want ErrMemberNotArchived", err)
+	}
+}
+
+// Archive, restore, archive, restore: the second restore gives back only
+// what the second archiving took, once.
+func TestLifecycle_RestoreTwiceGivesBackOnlyTheLastArchiving(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := context.Background()
+	f.member(t, "m1", "front", "lab")
+	if _, err := f.ms.ArchiveMember(ctx, "m1", "", false); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.ms.RestoreMember(ctx, "m1", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.as.RevokeAuthorization(ctx, "m1", "lab", "adm"); err != nil {
+		t.Fatal(err)
+	}
+	time.Sleep(2 * time.Millisecond) // a distinct archive time
+	if _, err := f.ms.ArchiveMember(ctx, "m1", "", false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.ms.RestoreMember(ctx, "m1", "")
+	if err != nil || !slices.Equal(res.Restored, []string{"front"}) || len(res.Skipped) != 0 {
+		t.Fatalf("second restore = %+v, %v; want only front", res, err)
+	}
+	var active int
+	if err := f.conn.QueryRow(`SELECT COUNT(*) FROM door_authorizations WHERE member_uuid = 'm1' AND revoked_at_ms IS NULL`).Scan(&active); err != nil || active != 1 {
+		t.Errorf("%d active grants, %v; want 1", active, err)
+	}
+}
+
+// A member archived with no door comes back waiting for one.
+func TestLifecycle_RestoreWithNoDoorsIsCreated(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := context.Background()
+	f.member(t, "m1")
+	if _, err := f.ms.ArchiveMember(ctx, "m1", "", false); err != nil {
+		t.Fatal(err)
+	}
+	res, err := f.ms.RestoreMember(ctx, "m1", "")
+	if err != nil || res.State != store.MemberStateCreated || len(res.Restored) != 0 {
+		t.Fatalf("restore = %+v, %v; want created with no doors", res, err)
 	}
 }

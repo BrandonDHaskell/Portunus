@@ -60,9 +60,47 @@
     </div>
   </div>
   {{if .ArchivedAt}}
-  <p class="hint">Archived {{.ArchivedAt}}{{if .ArchivedByUUID}} by {{.ArchivedByUUID}}{{end}}.</p>
+  <p class="hint">Archived {{.ArchivedAt}}{{if .ArchivedByUUID}} by {{.ArchivedByUUID}}{{else}} by the system{{end}}.</p>
+  {{end}}
+  {{if .RestoredAt}}
+  <p class="hint">Last restored {{.RestoredAt}}{{if .RestoredByUUID}} by {{.RestoredByUUID}}{{end}}.</p>
   {{end}}
 </div>
+
+<!-- ── Bring back ────────────────────────────────────────────────────────── -->
+{{if and (eq .State "inactive") ($.Session.HasPermission "member.reactivate")}}
+<div class="card" id="reactivate">
+  <h2 class="mt-0">Reactivate</h2>
+  <p class="text-muted">
+    Brings this member back with the doors it kept while inactive. It is let in again at once, and its next
+    successful scan makes it active. The inactivity clock starts again.
+  </p>
+  <form class="form-row" method="POST" action="/admin/ui/members/{{.UUID}}/reactivate">
+    {{if eq .InactiveReason "hard_expiry"}}
+    <p class="text-sm mt-0">Its expiry date has passed, so choose a new one, or no expiry.</p>
+    {{end}}
+    <div class="form-group m-0">
+      <label for="reactivate_expires_at">New expiry{{if not (eq .InactiveReason "hard_expiry")}} (optional){{end}}</label>
+      <input id="reactivate_expires_at" name="expires_at" type="date">
+    </div>
+    <label class="text-sm"><input type="checkbox" name="no_expiry" value="1"> No expiry</label>
+    <button class="btn btn-primary" type="submit">Reactivate</button>
+  </form>
+</div>
+{{end}}
+{{if and (eq .State "archived") ($.Session.HasPermission "member.restore")}}
+<div class="card" id="restore">
+  <h2 class="mt-0">Restore</h2>
+  <p class="text-muted">
+    Brings this member back and grants again the doors its archiving revoked (marked <em>Revoked: archived</em>
+    under Door Access), except doors since retired and grants whose own expiry has passed. With no door to give
+    back, it returns waiting for a door. A label cleared when it was archived cannot be recovered.
+  </p>
+  <form method="POST" action="/admin/ui/members/{{.UUID}}/restore">
+    <button class="btn btn-primary" type="submit" data-confirm="Restore this member?">Restore</button>
+  </form>
+</div>
+{{end}}
 
 <!-- ── Actions ───────────────────────────────────────────────────────────── -->
 {{if not (eq .State "archived")}}
@@ -139,7 +177,7 @@
         </td>
         <td>
           {{if .RevokedAt}}
-            <span class="badge badge-red">Revoked</span>
+            <span class="badge badge-red">Revoked{{if eq .RevokedReason "member_archived"}}: archived{{else if eq .RevokedReason "door_retired"}}: door retired{{end}}</span>
           {{else}}
             <span class="badge badge-green">Active</span>
           {{end}}

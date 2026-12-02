@@ -30,6 +30,8 @@ type MemberInfo struct {
 	CreatedByUUID       string `json:"created_by_uuid,omitempty"`
 	ArchivedAt          string `json:"archived_at,omitempty"`
 	ArchivedByUUID      string `json:"archived_by_uuid,omitempty"`
+	RestoredAt          string `json:"restored_at,omitempty"`
+	RestoredByUUID      string `json:"restored_by_uuid,omitempty"`
 }
 
 type ListMembersResponse struct {
@@ -61,6 +63,7 @@ type DoorAuthorizationInfo struct {
 	ExpiresAt       string `json:"expires_at,omitempty"`
 	RevokedAt       string `json:"revoked_at,omitempty"`
 	RevokedByUUID   string `json:"revoked_by_uuid,omitempty"`
+	RevokedReason   string `json:"revoked_reason,omitempty"` // account, member_archived or door_retired
 }
 
 type ListDoorAuthorizationsResponse struct {

@@ -6,7 +6,13 @@ import (
 	"time"
 )
 
-var ErrMemberCredentialConflict = errors.New("credential already assigned to another member")
+var (
+	ErrMemberCredentialConflict = errors.New("credential already assigned to another member")
+	// ErrMemberNotInactive: only an inactive member can be reactivated.
+	ErrMemberNotInactive = errors.New("member is not inactive")
+	// ErrMemberNotArchived: only an archived member can be restored.
+	ErrMemberNotArchived = errors.New("member is not archived")
+)
 
 // MemberState is a member's lifecycle state (docs/member_lifecycle_plan.md).
 // It is the only state a member has; the retired status and
@@ -68,9 +74,25 @@ type MemberAccessRecord struct {
 	PromotedFromUUID    string
 	ArchivedAt          *time.Time
 	ArchivedByUUID      string
+	RestoredAt          *time.Time // last restore from archived; nil if never
+	RestoredByUUID      string
 	// Label is the operator's optional free-text name for the member ("" =
 	// none). Personal data: archiving can clear it.
 	Label string
+}
+
+// RestoreResult is what restoring an archived member did.
+type RestoreResult struct {
+	State    MemberState    // pending_permission_assignment, or created if no door came back
+	Restored []string       // doors granted again, sorted
+	Skipped  []SkippedGrant // doors its archiving revoked that were not granted again
+}
+
+// SkippedGrant is a door a restore did not grant again, and why: Why is
+// "door_retired", "grant_expired" or "already_held".
+type SkippedGrant struct {
+	DoorID string
+	Why    string
 }
 
 // MemberLabelReader resolves members' labels for display.
@@ -146,6 +168,22 @@ type MemberAccessStore interface {
 	// ArchiveStaleCreated archives members still in created ttlDays after
 	// entering it. Returns how many.
 	ArchiveStaleCreated(ctx context.Context, now time.Time, ttlDays int) (int64, error)
+
+	// ReactivateMember moves an inactive member back to
+	// pending_permission_assignment, clearing its inactive reason and
+	// restarting its inactivity clock. Its grants were kept while inactive.
+	// With setExpiry it also sets expires_at to expiresAt (nil clears it), in
+	// the same write. Returns ErrNotFound, or ErrMemberNotInactive.
+	ReactivateMember(ctx context.Context, uuid string, expiresAt *time.Time, setExpiry bool) error
+
+	// RestoreMember brings an archived member back. In one transaction it
+	// grants again, as new rows, the doors its most recent archiving revoked
+	// (revoked_reason member_archived, revoked when the member was archived),
+	// skipping retired doors, grants past their own expiry and doors it
+	// already holds; then moves the member to pending_permission_assignment,
+	// or to created if no door came back, and records who restored it.
+	// Returns ErrNotFound, or ErrMemberNotArchived.
+	RestoreMember(ctx context.Context, uuid, restoredByUUID string) (RestoreResult, error)
 
 	// UpdateMemberPolicy updates the policy fields of a member: expires_at and
 	// inactivity_limit_days. Pass nil to clear a field. Returns ErrNotFound if
