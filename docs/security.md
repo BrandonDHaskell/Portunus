@@ -305,8 +305,8 @@ The PROVISIONING_CONSOLE module uses a single-scan capture flow:
 
 1. The firmware reads one credential from the RFID reader.
 2. It sends the **raw UID bytes** in `ProvisionCredentialRequest.credential_uid` over gRPC (TLS, HMAC-signed with projection `provision|{module_id}|{hex(credential_uid)}`).
-3. The server computes `HashCredentialID(rawUID, secret)`, the same function the door lookup uses, and creates a `member_access` row with `provisioning_status = 'pending_authorization'`.
-4. An admin approves the pending row via the console, supplying explicit expiry and inactivity limits. Approval sets `provisioning_status = 'active'` and records `activated_at_ms`.
+3. The server computes `HashCredentialID(rawUID, secret)`, the same function the door lookup uses, and creates a member in the `created` state, which opens nothing.
+4. An account grants the member a door (and sets any expiry and inactivity limits). The member can then open that door; its first successful scan makes it `active`. A capture never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS`.
 
 The raw UID crosses the network only inside TLS and is never stored. `TestAccess_FirmwareEnrolledCredential_IsGranted` covers this path end to end against the door lookup.
 
@@ -316,10 +316,10 @@ When an access request arrives:
 
 1. the server extracts the `credential_id` from the request
 2. parses the colon-separated UID and computes `HMAC-SHA256(secret, rawUID)`
-3. looks up the hash in `member_access`; verifies the member is active and enabled
+3. looks up the hash in `member_access`; verifies the member is in a state that can open doors (`pending_permission_assignment` or `active`, see [Member lifecycle states](database.md#member-lifecycle-states)) and enabled
 4. resolves the requesting module to its door (only an access control unit on a door in service qualifies) and checks that the member holds a non-expired, non-revoked authorization for that door in `door_authorizations`
 
-Access is default-deny at every step: a missing credential, inactive member, or missing/revoked door authorization all produce a denied result. If either store (`MemberAccessStore` or `DoorAuthorizationStore`) is not wired at startup, `Validate()` returns a fatal error and the service never falls through to a less strict path.
+Access is default-deny at every step: a missing credential, a member that is `created`, `inactive`, `archived`, disabled or in any state the code does not know, or a missing, revoked or expired door authorization all produce a denied result. A pending member's first grant makes it `active`; that write follows the decision and cannot change it. If either store (`MemberAccessStore` or `DoorAuthorizationStore`) is not wired at startup, `Validate()` returns a fatal error and the service never falls through to a less strict path.
 
 ### Audit trail
 
@@ -329,7 +329,7 @@ Administrative changes are recorded in `audit_log` by the service layer, so the 
 
 | Area | Actions |
 |------|---------|
-| Members | `member.create`, `member.credential_attach`, `member.approve`, `member.policy_update`, `member.label` (whether a label was set, never its text), `member.disable`, `member.enable`, `member.archive` (with whether the label was cleared and how many door grants it revoked, each also recorded as `door_auth.revoked` against its door), `member.expire` (system, one entry per member: hard deadline or inactivity), `member.capture` (PEU), `archive_stale_pending` (system) |
+| Members | `member.create`, `member.credential_attach`, `member.policy_update`, `member.label` (whether a label was set, never its text), `member.disable`, `member.enable`, `member.archive` (with whether the label was cleared and how many door grants it revoked, each also recorded as `door_auth.revoked` against its door), `member.expire` (system, one entry per member made inactive: hard deadline or inactivity), `member.archive` by the system (inactive past `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS`), `member.state` (a state change with no action of its own: a first door, the last door revoked, the first scan, with `from`, `to` and `why`), `member.capture` (PEU), `archive_stale_pending` (system: members never given a door). `member.approve` appears only in entries written before migration `0038` |
 | Modules and doors | `module.commission`, `module.update_details` (with the previous name and location), `module.revoke`, `module.replace` (hardware swap, naming both modules; recorded with the new module's `module.commission` and the old one's `module.revoke`), `door.register`, `door.retire` |
 | Door access | `door_auth.granted`, `door_auth.revoked` |
 | Roles | `role.create`, `role.update` (with the previous name and description), `role.permissions_set` (with the permissions added and removed), `role.archive` and `role.restore` (with the role's name; a refusal because accounts hold the role records how many). Roles are archived, never deleted; `role.delete` appears only in entries written before migration `0037`. Refusals record `role_exists`, `role_in_use`, `role_archived`, `role_not_archived`, `name_required`, `invalid_name`, `system_role`, `role_not_found`, `admin_role_immutable` or `permission_not_held` |

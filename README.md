@@ -31,7 +31,7 @@ Named after the Roman god of keys and doors.
 Two firmware variants are supported, selected at compile time:
 
 - **ACCESS_POINT**: standard door control. Reads a credential, asks the server, actuates the door strike.
-- **PROVISIONING_CONSOLE**: the PEU (provisioning/enrollment unit). Reads one card and sends its raw UID to the server, which hashes it and creates a `pending_authorization` member; an admin approves it in the console with explicit expiry and inactivity limits.
+- **PROVISIONING_CONSOLE**: the PEU (provisioning/enrollment unit). Reads one card and sends its raw UID to the server, which hashes it and creates a member waiting for a door; an account grants it one in the console.
 
 ACCESS_POINT runtime flow:
 
@@ -54,7 +54,7 @@ ACCESS_POINT runtime flow:
 - Reed switch monitoring with software debounce
 - LED feedback patterns (granted, denied, credential read, system ready, error)
 - ACCESS_POINT `SystemFSM` with hardware abstraction interfaces and capability-based degradation
-- PROVISIONING_CONSOLE `ProvisioningFSM`: single-scan capture with an optional arm button; sends the raw UID, the server hashes it and creates a `pending_authorization` member; an admin approves it with explicit expiry and inactivity limits
+- PROVISIONING_CONSOLE `ProvisioningFSM`: single-scan capture with an optional arm button; sends the raw UID, the server hashes it and creates a member waiting for a door, which an account grants
 - FreeRTOS event bus (queue-backed pub/sub) for all inter-component messaging
 - WiFi management with exponential-backoff reconnection
 - Server communication over gRPC (HTTP/2 + TLS via nghttp2) with HMAC request signing, nonce and timestamp replay protection, and signed access decisions
