@@ -19,6 +19,7 @@ const (
 	ActionMemberState             = "member.state"              // a lifecycle state change with no action of its own
 	ActionMemberReactivate        = "member.reactivate"         // an inactive member back, by an account
 	ActionMemberRestore           = "member.restore"            // an archived member back, by an account
+	ActionMemberActivate          = "member.activate"           // a pending member made active by an account
 	ActionMemberSponsorEnroll     = "member.sponsor_enroll"     // a member enrolled a new card at a PEU
 	ActionMemberSponsorReactivate = "member.sponsor_reactivate" // a member brought back an inactive one at a PEU
 	ActionArchiveStalePending     = "archive_stale_pending"     // system: unapproved captures past their TTL
@@ -61,7 +62,7 @@ func AuditActions() []string {
 		ActionMemberCreate, ActionMemberCredentialAttach, ActionMemberApprove,
 		ActionMemberPolicyUpdate, ActionMemberLabel, ActionMemberDisable,
 		ActionMemberEnable, ActionMemberArchive, ActionMemberCapture,
-		ActionMemberExpire, ActionMemberState, ActionMemberReactivate, ActionMemberRestore,
+		ActionMemberExpire, ActionMemberState, ActionMemberReactivate, ActionMemberRestore, ActionMemberActivate,
 		ActionMemberSponsorEnroll, ActionMemberSponsorReactivate, ActionArchiveStalePending,
 		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke, ActionModuleReplace,
 		ActionDoorRegister, ActionDoorRetire,

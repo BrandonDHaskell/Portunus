@@ -12,6 +12,12 @@ var (
 	ErrMemberNotInactive = errors.New("member is not inactive")
 	// ErrMemberNotArchived: only an archived member can be restored.
 	ErrMemberNotArchived = errors.New("member is not archived")
+	// ErrMemberNotPending: only a pending_permission_assignment member can be
+	// activated by an account.
+	ErrMemberNotPending = errors.New("member is not pending_permission_assignment")
+	// ErrMemberNoActiveDoor: a member is activated only while it holds an
+	// active, unexpired door grant.
+	ErrMemberNoActiveDoor = errors.New("member holds no active door grant")
 )
 
 // MemberState is a member's lifecycle state (docs/member_lifecycle_plan.md).
@@ -183,6 +189,13 @@ type MemberAccessStore interface {
 	// With setExpiry it also sets expires_at to expiresAt (nil clears it), in
 	// the same write. Returns ErrNotFound, or ErrMemberNotInactive.
 	ReactivateMember(ctx context.Context, uuid string, expiresAt *time.Time, setExpiry bool) error
+
+	// ActivateMember moves a pending_permission_assignment member that holds
+	// at least one active, unexpired door grant to active, as its first
+	// successful scan would, and restarts its inactivity clock. activated_at
+	// keeps the first activation. Returns ErrNotFound, ErrMemberNotPending or
+	// ErrMemberNoActiveDoor.
+	ActivateMember(ctx context.Context, uuid string, now time.Time) error
 
 	// RestoreMember brings an archived member back. In one transaction it
 	// grants again, as new rows, the doors its most recent archiving revoked

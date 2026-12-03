@@ -375,3 +375,53 @@ func TestLifecycle_RestoreWithNoDoorsIsCreated(t *testing.T) {
 		t.Fatalf("restore = %+v, %v; want created with no doors", res, err)
 	}
 }
+
+// ActivateMember moves only a pending member that holds an active, unexpired
+// grant; it keeps the first activation time and restarts the state clock.
+func TestLifecycle_ActivateMember(t *testing.T) {
+	f := newLifecycleFixture(t)
+	ctx := context.Background()
+	now := time.Now()
+
+	if err := f.ms.ActivateMember(ctx, "nobody", now); !errors.Is(err, store.ErrNotFound) {
+		t.Errorf("unknown member: %v, want ErrNotFound", err)
+	}
+	f.member(t, "created")
+	if err := f.ms.ActivateMember(ctx, "created", now); !errors.Is(err, store.ErrMemberNotPending) {
+		t.Errorf("created member: %v, want ErrMemberNotPending", err)
+	}
+
+	// Pending, but its only grant has expired: no door to be let in at.
+	f.member(t, "lapsed", "front")
+	if _, err := f.conn.Exec(`UPDATE door_authorizations SET expires_at_ms = ? WHERE member_uuid = 'lapsed'`, now.Add(-time.Minute).UnixMilli()); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.ms.ActivateMember(ctx, "lapsed", now); !errors.Is(err, store.ErrMemberNoActiveDoor) {
+		t.Errorf("only an expired grant: %v, want ErrMemberNoActiveDoor", err)
+	}
+	if st, _ := f.state(t, "lapsed"); st != store.MemberStatePendingPermission {
+		t.Errorf("a refused activation changed the member: %s", st)
+	}
+
+	f.member(t, "m1", "front")
+	if err := f.ms.ActivateMember(ctx, "m1", now); err != nil {
+		t.Fatalf("ActivateMember: %v", err)
+	}
+	rec, err := f.ms.GetMember(ctx, "m1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if rec.State != store.MemberStateActive || rec.ActivatedAt == nil ||
+		rec.ActivatedAt.UnixMilli() != now.UnixMilli() || rec.StateChangedAt.UnixMilli() != now.UnixMilli() {
+		t.Fatalf("after activate = %+v", rec)
+	}
+	if err := f.ms.ActivateMember(ctx, "m1", now); !errors.Is(err, store.ErrMemberNotPending) {
+		t.Errorf("already active: %v, want ErrMemberNotPending", err)
+	}
+	if activated, err := f.ms.RecordGrantedAccess(ctx, "m1", now.Add(time.Hour)); err != nil || activated {
+		t.Errorf("a scan after activation: activated %v, %v; want no change", activated, err)
+	}
+	if rec, _ := f.ms.GetMember(ctx, "m1"); rec.ActivatedAt.UnixMilli() != now.UnixMilli() {
+		t.Errorf("activated_at moved to %v", rec.ActivatedAt)
+	}
+}

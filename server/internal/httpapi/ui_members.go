@@ -415,6 +415,8 @@ func (s *Server) uiMemberRoutes(mux *http.ServeMux) {
 		perm(permissions.MemberReactivate, s.handleUIMembersReactivate))
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/restore",
 		perm(permissions.MemberRestore, s.handleUIMembersRestore))
+	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/activate",
+		perm(permissions.MemberActivate, s.handleUIMembersActivate))
 
 	// Door authorization grant/revoke (either _held or _any variant passes the gate;
 	// the service performs the scope check for _held).
@@ -514,4 +516,27 @@ func (s *Server) handleUIMembersRestore(w http.ResponseWriter, r *http.Request) 
 		msg += " Not given back: " + strings.Join(skipped, ", ") + "."
 	}
 	flashRedirect(w, r, back, msg, "success")
+}
+
+// handleUIMembersActivate handles POST /admin/ui/members/{member_uuid}/activate.
+func (s *Server) handleUIMembersActivate(w http.ResponseWriter, r *http.Request) {
+	memberUUID := r.PathValue("member_uuid")
+	back := "/admin/ui/members/" + memberUUID
+	if err := s.memberAccessService.Activate(r.Context(), memberUUID, actorOf(r)); err != nil {
+		msg := "Failed to activate member."
+		switch {
+		case errors.Is(err, service.ErrMemberNotFound):
+			http.NotFound(w, r)
+			return
+		case errors.Is(err, service.ErrMemberNotPending):
+			msg = "Only a member waiting for its first scan can be activated."
+		case errors.Is(err, service.ErrMemberNoActiveDoor):
+			msg = "Grant this member a door before activating it."
+		default:
+			s.logger.Printf("ui activate member %s: %v", memberUUID, err)
+		}
+		flashRedirect(w, r, back, msg, "error")
+		return
+	}
+	flashRedirect(w, r, back, "Member activated. It can now sponsor at a PEU.", "success")
 }

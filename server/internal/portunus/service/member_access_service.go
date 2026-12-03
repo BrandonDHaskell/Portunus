@@ -27,6 +27,8 @@ var (
 	ErrNewExpiryRequired           = errors.New("this member's expiry has passed: give a new expiry date, or no expiry")
 	ErrExpiryInPast                = errors.New("the new expiry must be in the future")
 	ErrExpiryConflict              = errors.New("give a new expiry date or no expiry, not both")
+	ErrMemberNotPending            = errors.New("only a member waiting for its first scan (pending_permission_assignment) can be activated")
+	ErrMemberNoActiveDoor          = errors.New("grant the member a door before activating it")
 )
 
 // MaxMemberLabelLen is the longest member label, in characters. Migration
@@ -48,6 +50,8 @@ var memberAuditReasons = []auditReason{
 	{ErrNewExpiryRequired, "new_expiry_required"},
 	{ErrExpiryInPast, "expiry_in_past"},
 	{ErrExpiryConflict, "expiry_conflict"},
+	{ErrMemberNotPending, "member_not_pending"},
+	{ErrMemberNoActiveDoor, "member_no_active_door"},
 }
 
 // MemberAccessService manages member records. Every state change is written
@@ -416,4 +420,34 @@ func (s *MemberAccessService) restore(ctx context.Context, memberUUID, actorUUID
 		return store.RestoreResult{}, fmt.Errorf("restore: %w", err)
 	}
 	return res, nil
+}
+
+// Activate makes a pending_permission_assignment member that holds an active
+// door grant active now, as its first successful scan would. An active member
+// can sponsor at a PEU, so this is how an account brings in the first sponsor
+// on a new database. Its inactivity clock starts again; a disabled member
+// stays disabled.
+func (s *MemberAccessService) Activate(ctx context.Context, memberUUID, actorUUID string) error {
+	err := s.activate(ctx, memberUUID)
+	s.audit(ctx, actorUUID, ActionMemberActivate, memberUUID, err, nil)
+	return err
+}
+
+func (s *MemberAccessService) activate(ctx context.Context, memberUUID string) error {
+	memberUUID = strings.TrimSpace(memberUUID)
+	if memberUUID == "" {
+		return ErrMemberUUIDRequired
+	}
+	err := s.memberStore.ActivateMember(ctx, memberUUID, time.Now())
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return ErrMemberNotFound
+	case errors.Is(err, store.ErrMemberNotPending):
+		return ErrMemberNotPending
+	case errors.Is(err, store.ErrMemberNoActiveDoor):
+		return ErrMemberNoActiveDoor
+	case err != nil:
+		return fmt.Errorf("activate: %w", err)
+	}
+	return nil
 }
