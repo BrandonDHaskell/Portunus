@@ -27,6 +27,7 @@ required).
 - [4. Accounts, sign-in and sessions](#4-accounts-sign-in-and-sessions)
 - [5. Device seam: HTTP and gRPC](#5-device-seam-http-and-grpc)
 - [6. Layering and audit robustness](#6-layering-and-audit-robustness)
+- [7. Deployment on epiphany](#7-deployment-on-epiphany)
 - [Docs drift](#docs-drift)
 - [Not done in this pass](#not-done-in-this-pass)
 
@@ -90,6 +91,10 @@ grpcurl from `~/go/bin`.
 | [SRV-ARCH-02](#srv-arch-02-low-credential-hashing-in-the-http-layer) | low | Credential hashing for admin attach happens in the HTTP layer; the hash secret is injected into two layers separately |
 | [SRV-ARCH-03](#srv-arch-03-low-refused-privileged-actions-are-audited-inconsistently) | low | Refused privileged actions are audited inconsistently; 403s at the route guard are never audited |
 | [SRV-DEV-05](#srv-dev-05-low-device-auth-monitor-churn) | low | Unauthenticated callers can churn the 256-entry device-auth-failure monitor and write one log line per request |
+| [SRV-DEP-01](#srv-dep-01-medium-the-deployed-server-carries-the-standard-library-vulnerabilities) | medium | The binary running on epiphany is built with Go 1.27.1 and has the 12 reachable standard-library vulnerabilities |
+| [SRV-DEP-02](#srv-dep-02-low-the-systemd-sandbox-is-minimal) | low | The systemd unit has a minimal sandbox (`systemd-analyze security` 8.3, "EXPOSED") and no memory limit |
+| [SRV-DEP-03](#srv-dep-03-low-the-first-run-password-file-is-still-on-disk) | low | The first-run admin password file is still on disk 12 hours after the database was recreated |
+| [SRV-DEP-04](#srv-dep-04-info-deployed-state) | info | Deployed state: commit `bdf4875`, one migration behind `main`; database recreated on 2026-12-02 |
 | [SRV-CFG-04](#srv-cfg-04-info-one-listener-for-console-and-devices) | info | Admin UI, admin REST and HTTP device endpoints share one listener, so the console cannot be firewalled apart from module traffic |
 | [SRV-TOOL-02](#srv-tool-02-info-positive-controls) | info | Positive controls confirmed: lint, gosec, vet and staticcheck clean; route permission matrix is tested and complete; prod refuses unsafe boots; HMAC cannot be bypassed by path tricks |
 
@@ -504,6 +509,69 @@ audit route-guard 403s for mutating routes.
 Also noted: `main.go:122` says the expiry worker "transitions member records to
 'expired'"; the state is `inactive`, then `archived`.
 
+## 7. Deployment on epiphany
+
+Checked on 2026-12-03 over ssh as the login user, read-only, no sudo: service state,
+unit file, file modes, the boot journal, and a copy of the binary inspected locally
+with `go version -m` and `govulncheck -mode binary`. The env file and database were
+not read (mode 0600, owner `portunus`).
+
+| Item | Observed |
+|------|----------|
+| Host | Raspberry Pi 5, aarch64, 4 GB, up 2 weeks |
+| Service | `portunus-server` active since 2026-12-02 16:17 PST, 0 restarts |
+| Binary | `/opt/portunus/bin/portunus-server`, go1.27.1, `GOARCH=arm64`, `CGO_ENABLED=0`, `vcs.revision=bdf4875` (2026-12-02 15:51 PST), `vcs.modified=false`; previous binary kept as `.prev` |
+| Startup log | prod: TLS on `:8443`, gRPC on `:50051`, HSTS on, HMAC on both transports, reflection off |
+| Files | `/etc/portunus/portunus.env` 0600 `portunus`; DB, WAL and SHM 0600 `portunus`; one pre-deploy backup (2026-11-30) 0600 in a root-owned directory |
+
+#### SRV-DEP-01 (medium): The deployed server carries the standard-library vulnerabilities
+
+`govulncheck -mode binary` on the deployed binary reports the same 12 vulnerabilities
+as [SRV-TOOL-01](#srv-tool-01-medium-reachable-standard-library-vulnerabilities-build-toolchain-not-pinned)
+(net/http, HTTP/2, crypto/tls, crypto/x509, html/template; fixed in Go 1.27.2 to
+1.27.4). The admin console on `:8443` and the module port `:50051` both run on the
+affected TLS and HTTP/2 code.
+
+Recommendation: update local Go, rebuild with `task build:server:arm64`, redeploy.
+
+#### SRV-DEP-02 (low): The systemd sandbox is minimal
+
+The unit sets `NoNewPrivileges`, `ProtectSystem=strict`, `ProtectHome`,
+`ReadWritePaths=/var/lib/portunus` and `PrivateTmp`, and nothing else.
+`systemd-analyze security` rates it 8.3 ("EXPOSED"). There is no `MemoryMax`, so the
+memory growth in GRPC-SEC-01 is limited only by the 4 GB host.
+
+Recommendation: add `CapabilityBoundingSet=`, `PrivateDevices=yes`,
+`ProtectKernelTunables/Modules/Logs=yes`, `ProtectControlGroups=yes`,
+`ProtectClock=yes`, `RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX`,
+`RestrictNamespaces=yes`, `LockPersonality=yes`, `MemoryDenyWriteExecute=yes`,
+`SystemCallFilter=@system-service`, `SystemCallArchitectures=native`, `UMask=0077`,
+and `MemoryMax=` (for example 1G), then recheck the score. `ReadOnlyPaths=/etc/portunus`
+documents intent.
+
+#### SRV-DEP-03 (low): The first-run password file is still on disk
+
+`/var/lib/portunus/initial-admin-password.txt` was written at the 2026-12-02 16:17
+start and is still there. The server's own log tells the operator to delete it after
+first login. It is mode 0600 `portunus`, so only the service user and root can read it,
+but it is a live credential if `admin` has not yet changed its password, and it goes
+into any copy of `/var/lib/portunus`.
+
+Recommendation: sign in, change the password, delete the file. In code, consider
+having a successful password change for the bootstrap account remove it.
+
+#### SRV-DEP-04 (info): Deployed state
+
+- The boot journal shows migrations 0001 to 0039 applied and "FIRST RUN — initial admin
+  account created" at the 2026-12-02 start: the database was created new then. The
+  2026-11-30 pre-deploy backup (4.8 MB) holds the earlier data. If the reset was not
+  intended, that backup is the copy to keep.
+- `bdf4875` predates `0040_member_activate.sql` on `main`, so member activation by an
+  account is not available on epiphany yet.
+- Not checked (needs sudo or the env file): whether `PORTUNUS_HMAC_SECRET` and
+  `PORTUNUS_CREDENTIAL_HASH_SECRET` still share one value, an open item from
+  2026-11-25. Check by comparing SHA-256 fingerprints on the host.
+
 ## Docs drift
 
 | Claim | Where | What the code does |
@@ -519,8 +587,8 @@ Also noted: `main.go:122` says the expiry worker "transitions member records to
 
 ## Not done in this pass
 
-- The binary deployed on epiphany was not inspected (version, toolchain, config).
-  This needs your go-ahead for ssh.
+- On epiphany, anything that needs sudo: the env file (secret fingerprints), the
+  database schema, and the firewall rules.
 - gRPC contract, codegen sync, client deadlines, keepalive behavior, packet capture and
   network fault injection are Audit 04.
 - The admin UI was exercised through the existing test harness and `curl`, not a
