@@ -1,14 +1,15 @@
 # Portunus business rules (derived from code)
 
-Status: first cut from [Audit 01: Database](01_database.md), 2026-12-02. Later audits
-(server, firmware, gRPC) add and refine rows.
+Status: from [Audit 01: Database](01_database.md) (2026-12-02) and
+[Audit 02: Server](02_server.md) (2026-12-03). Firmware and gRPC audits add and refine rows.
 
 Each rule states what the system does today, read from code and verified where noted.
 It is not a statement of what it should do until its status says `confirmed`.
 
 **Enforced by:** `DB` (constraint or trigger), `store` (inside the write transaction),
 `service` (Go, outside the write transaction unless noted), `sweep` (background worker),
-`none`.
+`route` (HTTP guard), `transport` (HMAC middleware or gRPC interceptor), `config`
+(startup validation), `none`.
 **Status:** `observed` (read from code), `verified` (exercised by a probe or test in the
 audit), `needs decision` (behavior exists but may not be intended, see open questions),
 `confirmed` (you agreed it is the rule).
@@ -66,7 +67,7 @@ audit), `needs decision` (behavior exists but may not be intended, see open ques
 | CRED-03 | Attaching a card to a member that already has one replaces it silently | store | P3 | needs decision (Q1) |
 | CRED-04 | A card can be attached to an inactive or archived member | none | P4 | needs decision (Q2) |
 | CRED-05 | A card held by an archived member can never be enrolled to anyone else | DB UNIQUE + service | `member_access_service.go:160` | needs decision (Q3) |
-| CRED-06 | An active member can sponsor a new card at a PEU, creating a `created` member | store | `member_access_store.go:50` | observed (server audit to trace) |
+| CRED-06 | An active member can sponsor a new card at a PEU, creating a `created` member | store | `member_access_store.go:50` | observed; see PEU-01..05 |
 
 ## Door grants
 
@@ -92,6 +93,18 @@ audit), `needs decision` (behavior exists but may not be intended, see open ques
 | DEC-08 | Member hard expiry and inactivity are **not** checked at decision time | none | P1, DB-BL-01 | needs decision (Q7) |
 | DEC-09 | Every decision is written to `access_events`; a failed write never blocks the decision (availability first) and is counted for `/admin/v1/health` | service | `access_service.go:253` | observed |
 | DEC-10 | A granted scan updates `last_access_at_ms` after the decision; failures are logged only | service | `access_service.go:69` | observed |
+| DEC-11 | With HMAC on, the server signs every access decision over `access_resp\|{module_id}\|{credential_id}\|{nonce_hex}\|{1 or 0}`, on both transports | transport | `devicesig`, `server.go:398`, `grpcapi/server.go` | observed |
+
+## Provisioning at a PEU (sponsor flow)
+
+| ID | Rule | Enforced by | Evidence | Status |
+|----|------|-------------|----------|--------|
+| PEU-01 | Only a known PEU (`pm-`) module may provision; an ACU gets `unauthorized` and a denied access event | service | `provision_service.go:81-95` | observed |
+| PEU-02 | Every request names a sponsor card, different from the member card, held by an `active` and enabled member; anything else is refused | service | `provision_service.go:137-155` | observed |
+| PEU-03 | An unknown member card creates a new `created` member recording the sponsor and the PEU | store | `provision_service.go:167` | observed |
+| PEU-04 | A member card of a member `inactive` by inactivity (not by hard expiry, expiry not passed, enabled) is reactivated to `pending` with its doors, by any active sponsor | store | `provision_service.go:185-203` | needs decision (Q11) |
+| PEU-05 | Any other known card is refused with a duplicate status; every outcome is audited with the sponsor as a `member` actor | service | `provision_service.go:207,248` | observed |
+| PEU-06 | The sponsor's own hard expiry is not checked (same gap as DEC-08) | none | `provision_service.go:153` | needs decision (Q7) |
 
 ## Accounts, roles, sessions
 
@@ -108,6 +121,21 @@ audit), `needs decision` (behavior exists but may not be intended, see open ques
 | RBAC-04 | Roles are archived, never deleted; system roles and roles held by an account cannot be archived; archived roles cannot be assigned | DB triggers + store | `trg_roles_*` | observed |
 | SESS-01 | Sessions last 8 hours; each request re-checks account enabled, expiry and role | service | `auth_service.go:20,231` | observed |
 | SESS-02 | Sessions are deleted on logout, password change/reset and by an hourly sweep | store | `session_store.go` | observed |
+| SESS-03 | 5 failed sign-ins from one peer host in 60 s lock that host out (429) on both login routes, whatever usernames are tried; `X-Forwarded-For` is ignored | route | `login_limiter.go`, `auth.go:28` | verified: bypassed by parallel requests (S4, SRV-AUTH-02) |
+| SESS-04 | The session cookie is `HttpOnly`, `SameSite=Strict`, `Path=/admin/`, and `Secure` when TLS is on | route | `session.go:88` | verified (L3) |
+| SESS-05 | An account that must change its password can only change it, log out, and read `/admin/v1/health` | route | `session.go`, `server.go:116-118` | observed |
+| SESS-06 | Disabling an account or changing its role takes effect on its next request, without ending sessions | service | `auth_service.go:230-285` | observed |
+| ACCT-06 | Passwords are 12 to 72 bytes, bcrypt cost 12 | service | `auth_service.go:300-305` | observed |
+| ACCT-07 | Account changes (role, enable, expiry, member link, password reset) are refused when the target's role holds a permission the caller lacks | service | `admin_user_service.go:310` | observed |
+| ACCT-08 | An account cannot reset its own password (it uses change password) or set its own member link | service | `admin_user_reset.go:29`, `admin_user_service.go:282` | observed |
+| ACCT-09 | A password reset gives a one-time temporary password, forces a change, and ends all the target's sessions | service | `admin_user_reset.go:127` | observed |
+| ACCT-10 | On the server host, `portunus-server admin reset-password` resets any account without a session, optionally re-enabling it and clearing a passed expiry; audited as a `cli` actor | service | `admin_user_reset.go:69` | observed |
+| ACCT-11 | First start with no accounts creates `admin` with a random password in a 0600 file beside the DB | service | `auth_service.go:100` | verified (L3); not audited (Q10) |
+| ACCT-12 | The last-admin rule (ACCT-03) is checked only for the present moment; future expiries can still leave no admin | service | `admin_user_service.go:250` | verified (S3, SRV-RBAC-01) |
+| RBAC-05 | Every admin route requires a session; all but logout, change password and health also require a permission and a changed password | route | `routes_test.go` matrix | verified (tests pass) |
+| RBAC-06 | `_held` grant and revoke need a linked member that is active or pending, enabled, and holds an active grant on that door; `_any` needs nothing more | service | `door_authorization_service.go:212` | observed |
+| RBAC-07 | A held-scope grant's expiry is not limited by the grantor's own grant, and survives the grantor losing the door | none | `door_authorization_service.go:53-143` | needs decision (Q12) |
+| RBAC-08 | `admin_user.edit` includes resetting another account's password | route | `ui_users.go:351` | needs decision (Q13) |
 
 ## Records
 
@@ -117,6 +145,30 @@ audit), `needs decision` (behavior exists but may not be intended, see open ques
 | AUD-02 | Audit entries and access events are never updated or deleted | none (no code path) | P5, DB-REC-01 | needs decision (Q9) |
 | AUD-03 | Audit entries and access events are kept indefinitely | none | DB-REC-02 | needs decision (Q8) |
 | TEL-01 | Heartbeats are kept 30 days, pruned every 6 hours | sweep | `heartbeat_pruner.go`, config | observed |
+| TEL-02 | A heartbeat from any module ID, known or not, is stored and marks the module seen | service | `heartbeat_service.go:47-66` | observed |
+| AUD-04 | Console sign-ins (success, failure, lockout) are not audited; logout is | none | S7, SRV-AUTH-01 | needs decision (Q10) |
+| AUD-05 | Admin audit entries are best-effort: written after the change commits, failures dropped silently | service | `audit.go:45`, SRV-ARCH-01 | needs decision (Q14) |
+
+## Device transport
+
+| ID | Rule | Enforced by | Evidence | Status |
+|----|------|-------------|----------|--------|
+| DEV-01 | With `PORTUNUS_HMAC_SECRET` set, every device call must be signed with the fleet-wide secret: HTTP over the whole body, gRPC over a field projection | transport | `middleware.go:40`, `interceptors.go:83` | verified (L3) |
+| DEV-02 | Access and provision calls must carry a nonce and an RFC 3339 `requested_at` within 60 s of server time; a nonce is single-use per module, shared across both transports | transport | `replay.go`, `main.go:159` | verified: nonce forgotten early when the module clock is ahead (S1, SRV-DEV-02) |
+| DEV-03 | Heartbeats have no replay protection | none | S5, SRV-DEV-03 | observed |
+| DEV-04 | A module's identity is the `module_id` it claims; there is no per-module key or certificate | none | SRV-DEV-01 | observed |
+| DEV-05 | Device bodies are limited to 4 KiB on HTTP; gRPC uses the 4 MiB default | transport | `proto.go:13` | observed |
+
+## Configuration
+
+| ID | Rule | Enforced by | Evidence | Status |
+|----|------|-------------|----------|--------|
+| CFG-01 | Profiles are `local` (default), `ci` and `prod`; anything else refuses to start | config | `config.go:29` | verified (L1) |
+| CFG-02 | `prod` refuses to start without TLS cert and key, HMAC secret and credential-hash secret, or with allow-all | config | `config.go:98` | verified (L1, L3) |
+| CFG-03 | Without a credential-hash secret the server refuses to start unless `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true` | config | `main.go:98` | verified (L4) |
+| CFG-04 | `ci` requires the gRPC listener and uses an ephemeral self-signed cert when none is given | config | `config.go:113`, `main.go:202` | verified (L4) |
+| CFG-05 | Only `local` seeds dev data; gRPC reflection is on except in `prod` | config | `main.go:59,298` | verified (L3) |
+| CFG-06 | Secret quality (length, the two secrets differing) is not checked | none | L2, SRV-CFG-02 | observed |
 
 ## Open questions
 
@@ -138,3 +190,14 @@ These need your call before the rules above can be marked `confirmed`.
   job from `log_archive_plan.md`? What retention period?
 - **Q9 (AUD-02).** Should the database itself forbid changes to evidence tables, and
   do you want tamper evidence (hash chain)?
+- **Q10 (AUD-04, ACCT-11).** Should sign-ins, failed sign-ins, lockouts and the
+  first-run admin creation be audited? (Recommended: yes.)
+- **Q11 (PEU-04).** Should any active member be able to bring back any member that
+  lapsed from inactivity, with its doors, at a PEU? Or only a sponsor who holds those
+  doors, or the member's original sponsor?
+- **Q12 (RBAC-07).** Should a held-scope grant end no later than the grantor's own
+  grant on that door? Should `revoke_held` reach grants made by `_any` accounts?
+- **Q13 (RBAC-08).** Should password reset be its own permission, and may one `admin`
+  reset another `admin`, or only the host CLI?
+- **Q14 (AUD-05).** Should an admin change fail when its audit entry cannot be
+  written (fail closed for admin actions, availability first for doors)?

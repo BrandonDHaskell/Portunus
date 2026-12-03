@@ -55,27 +55,27 @@ Probe results (P1 to P6), all on an in-memory database with production migration
 
 | ID | Severity | Finding |
 |----|----------|---------|
-| [DB-BL-01](#db-bl-01) | high | Member hard expiry and inactivity limit are not checked at decision time; access continues until the next expiry sweep (default up to 60 min) |
-| [DB-REC-01](#db-rec-01) | medium | `audit_log` and `access_events` are append-only by convention only; the database allows update and delete, and there is no tamper evidence |
-| [DB-BL-02](#db-bl-02) | medium | Archiving an already-archived member is accepted and silently destroys what a restore would give back |
-| [DB-SEC-01](#db-sec-01) | medium | Session tokens are stored in plaintext; anyone who reads the DB file, WAL or a backup can take over a live console session |
-| [DB-SEC-02](#db-sec-02) | medium | Any request naming an unknown module ID creates a permanent, undeletable `modules` row with no length limit |
-| [DB-BL-03](#db-bl-03) | medium | Last-administrator protection counts admins outside the write transaction (check-then-act race) |
-| [DB-OPS-01](#db-ops-01) | medium | The access decision's grant lookup is a full table scan plus sort on `door_authorizations` |
-| [DB-OPS-02](#db-ops-02) | medium | One connection serves every read and write: admin list pages and sweeps queue door decisions behind them |
-| [DB-INT-01](#db-int-01) | medium | Member lifecycle transitions and state invariants are enforced only in Go |
-| [DB-INT-02](#db-int-02) | medium | Credential binding rules are incomplete: silent card replacement, attach to archived members, archived cards locked forever |
-| [DB-INT-03](#db-int-03) | low | Deletes of members, accounts and grants are not blocked by the database, unlike modules, doors and roles |
-| [DB-INT-04](#db-int-04) | low | State checks for grants, commissioning and role changes run before the write transaction (TOCTOU); outcomes fail closed |
-| [DB-INT-05](#db-int-05) | low | RBAC data has no DB-level guard: permission strings are free text, admin-role immutability is Go-only, and replacing a role's permissions re-stamps every `granted_at_ms` |
-| [DB-REC-02](#db-rec-02) | low | Access events and audit entries grow without bound; the archive job is designed but not implemented |
-| [DB-REC-03](#db-rec-03) | low | Audit `details` has no enforced shape; before/after values exist for some actions only |
-| [DB-OPS-03](#db-ops-03) | low | `synchronous=NORMAL` can lose the last committed access events and audit entries on power loss |
-| [DB-SEC-03](#db-sec-03) | low | `secure_delete` is off: deleted session tokens and pruned telemetry stay in free pages |
-| [DB-OPS-04](#db-ops-04) | low | Migration runner does not checksum applied migrations |
-| [DB-OPS-05](#db-ops-05) | low | Backups are manual, undocumented as to retention, and carry live session tokens |
-| [DB-INT-06](#db-int-06) | info | Dead columns: `member_access.status`, `provisioning_status`, `promoted_from_uuid` |
-| [DB-SEC-04](#db-sec-04) | info | Positive controls confirmed: no SQL injection surface, extensions disabled, file modes 0700/0600, credential hashes keyed |
+| [DB-BL-01](#db-bl-01-high-member-expiry-is-not-enforced-at-decision-time) | high | Member hard expiry and inactivity limit are not checked at decision time; access continues until the next expiry sweep (default up to 60 min) |
+| [DB-REC-01](#db-rec-01-medium-evidence-tables-are-mutable) | medium | `audit_log` and `access_events` are append-only by convention only; the database allows update and delete, and there is no tamper evidence |
+| [DB-BL-02](#db-bl-02-medium-re-archiving-destroys-restorable-grants) | medium | Archiving an already-archived member is accepted and silently destroys what a restore would give back |
+| [DB-SEC-01](#db-sec-01-medium-session-tokens-stored-in-plaintext) | medium | Session tokens are stored in plaintext; anyone who reads the DB file, WAL or a backup can take over a live console session |
+| [DB-SEC-02](#db-sec-02-medium-unknown-module-ids-create-permanent-rows) | medium | Any request naming an unknown module ID creates a permanent, undeletable `modules` row with no length limit |
+| [DB-BL-03](#db-bl-03-medium-last-admin-guard-is-check-then-act) | medium | Last-administrator protection counts admins outside the write transaction (check-then-act race) |
+| [DB-OPS-01](#db-ops-01-medium-door-decision-scans-all-grants) | medium | The access decision's grant lookup is a full table scan plus sort on `door_authorizations` |
+| [DB-OPS-02](#db-ops-02-medium-single-connection-couples-door-latency-to-console-load) | medium | One connection serves every read and write: admin list pages and sweeps queue door decisions behind them |
+| [DB-INT-01](#db-int-01-medium-lifecycle-rules-live-only-in-go) | medium | Member lifecycle transitions and state invariants are enforced only in Go |
+| [DB-INT-02](#db-int-02-medium-credential-binding-rules-are-incomplete) | medium | Credential binding rules are incomplete: silent card replacement, attach to archived members, archived cards locked forever |
+| [DB-INT-03](#db-int-03-low-no-delete-guard-on-members-accounts-and-grants) | low | Deletes of members, accounts and grants are not blocked by the database, unlike modules, doors and roles |
+| [DB-INT-04](#db-int-04-low-pre-transaction-checks-toctou) | low | State checks for grants, commissioning and role changes run before the write transaction (TOCTOU); outcomes fail closed |
+| [DB-INT-05](#db-int-05-low-rbac-data-has-no-db-guard) | low | RBAC data has no DB-level guard: permission strings are free text, admin-role immutability is Go-only, and replacing a role's permissions re-stamps every `granted_at_ms` |
+| [DB-REC-02](#db-rec-02-low-evidence-grows-without-bound) | low | Access events and audit entries grow without bound; the archive job is designed but not implemented |
+| [DB-REC-03](#db-rec-03-low-audit-details-have-no-contract) | low | Audit `details` has no enforced shape; before/after values exist for some actions only |
+| [DB-OPS-03](#db-ops-03-low-durability-on-power-loss) | low | `synchronous=NORMAL` can lose the last committed access events and audit entries on power loss |
+| [DB-SEC-03](#db-sec-03-low-secure_delete-off) | low | `secure_delete` is off: deleted session tokens and pruned telemetry stay in free pages |
+| [DB-OPS-04](#db-ops-04-low-applied-migrations-are-not-checksummed) | low | Migration runner does not checksum applied migrations |
+| [DB-OPS-05](#db-ops-05-low-backup-story) | low | Backups are manual, undocumented as to retention, and carry live session tokens |
+| [DB-INT-06](#db-int-06-info-dead-columns) | info | Dead columns: `member_access.status`, `provisioning_status`, `promoted_from_uuid` |
+| [DB-SEC-04](#db-sec-04-info-controls-confirmed-working) | info | Positive controls confirmed: no SQL injection surface, extensions disabled, file modes 0700/0600, credential hashes keyed |
 
 ---
 
@@ -169,7 +169,6 @@ constraint or trigger; "Go" means service or store code; "none" means nothing.
 
 ### Findings
 
-<a id="db-bl-01"></a>
 #### DB-BL-01 (high): Member expiry is not enforced at decision time
 
 `decideMemberAccess` (`service/access_service.go:323-366`) checks `lifecycle_state`,
@@ -187,7 +186,6 @@ inactivity window has lapsed (same arithmetic as `InactivateByInactivity`), with
 reasons `member_expired` / `member_inactive`. Keep the worker for state bookkeeping
 and audit. Add a test mirroring P1.
 
-<a id="db-bl-02"></a>
 #### DB-BL-02 (medium): Re-archiving destroys restorable grants
 
 `ArchiveMember` (`member_access_store.go:213`) updates any member regardless of state
@@ -200,7 +198,6 @@ adds no state guard, and the docs describe "Any state to archived" as allowed.
 Recommendation: reject archive of an already-archived member (`ErrMemberAlreadyArchived`)
 in the store transaction, or keep `archived_at_ms` when already archived.
 
-<a id="db-bl-03"></a>
 #### DB-BL-03 (medium): Last-admin guard is check-then-act
 
 `AdminUserService.SetEnabled`, `AssignRole`, and `SetExpiry`
@@ -214,7 +211,6 @@ Recommendation: move the count into the same `writer.Do` transaction as the upda
 (a store method such as `SetAdminUserEnabledGuarded`), or add a trigger that aborts an
 update leaving zero enabled, unexpired `admin` holders.
 
-<a id="db-int-01"></a>
 #### DB-INT-01 (medium): Lifecycle rules live only in Go
 
 The `lifecycle_state` CHECK lists values, not transitions. Nothing in the database
@@ -230,7 +226,6 @@ Recommendation: add a CHECK pairing `inactive_reason` with `inactive`, and a
 [business_rules.md](business_rules.md) (MBR rules). Decide whether `enabled` should
 remain separate from lifecycle (see open question Q4).
 
-<a id="db-int-02"></a>
 #### DB-INT-02 (medium): Credential binding rules are incomplete
 
 - **Silent replacement.** `AttachCredential` overwrites an existing card hash
@@ -247,7 +242,6 @@ Recommendation: decide the rules (Q1 to Q3), then enforce them in the store
 transaction. At minimum, audit replacement with a marker (`replaced_previous: true`,
 never the hash).
 
-<a id="db-int-03"></a>
 #### DB-INT-03 (low): No delete guard on members, accounts and grants
 
 Modules, doors and roles have `BEFORE DELETE` triggers. `member_access`,
@@ -260,7 +254,6 @@ the gap matters for future code and for anyone with SQL access.
 Recommendation: add `*_no_delete` triggers on `member_access`, `admin_users`,
 `door_authorizations` to match the no-deletes policy.
 
-<a id="db-int-04"></a>
 #### DB-INT-04 (low): Pre-transaction checks (TOCTOU)
 
 Several guards read state through the pool and then write in a separate transaction:
@@ -273,7 +266,6 @@ member is denied), so this is integrity drift, not an open door.
 Recommendation: repeat the guard inside the store transaction, as `ReplaceModule`
 and `RetireDoor` already do.
 
-<a id="db-int-05"></a>
 #### DB-INT-05 (low): RBAC data has no DB guard
 
 `role_permissions.permission` is free text; P5 inserted `root.everything`. The
@@ -285,7 +277,6 @@ Recommendation: a `permissions` catalog table with FK, or a CHECK generated from
 `internal/portunus/permissions`; a trigger blocking changes to `role_id='admin'` rows;
 diff-based updates that keep existing rows.
 
-<a id="db-int-06"></a>
 #### DB-INT-06 (info): Dead columns
 
 `member_access.status` and `provisioning_status` are frozen by trigger and unread.
@@ -312,7 +303,6 @@ table rebuild.
 
 ### Findings
 
-<a id="db-rec-01"></a>
 #### DB-REC-01 (medium): Evidence tables are mutable
 
 `audit_log` and `access_events` have no update or delete triggers and no integrity
@@ -328,7 +318,6 @@ table). For tamper evidence, add a per-row hash chain
 (`prev_hash`, `row_hash = SHA-256(prev_hash || canonical row)`) verified by an offline
 tool. Triggers stop accidents and bugs; the chain detects deliberate edits.
 
-<a id="db-rec-02"></a>
 #### DB-REC-02 (low): Evidence grows without bound
 
 There is no retention or archival code for `access_events` or `audit_log`. The nightly
@@ -339,7 +328,6 @@ handles this, but unpaged admin views and backups grow with it.
 Recommendation: implement the archive plan, or record an explicit "keep forever"
 decision (Q8).
 
-<a id="db-rec-03"></a>
 #### DB-REC-03 (low): Audit details have no contract
 
 `details` is free text (usually JSON). Some actions record before and after
@@ -358,7 +346,6 @@ constant writes its fields.
 
 ### Findings
 
-<a id="db-sec-01"></a>
 #### DB-SEC-01 (medium): Session tokens stored in plaintext
 
 `generateSessionID` (`auth_service.go:337`) makes a 256-bit random token, and
@@ -372,7 +359,6 @@ Recommendation: store `SHA-256(token)` as the key and look up by hashing the coo
 No schema change beyond what the column holds; existing sessions would be invalidated
 once at upgrade.
 
-<a id="db-sec-02"></a>
 #### DB-SEC-02 (medium): Unknown module IDs create permanent rows
 
 Both `HeartbeatService.Record` and `AccessService.Decide` call `NoteSeen` before
@@ -390,7 +376,6 @@ the service boundary before `NoteSeen`; add `CHECK (length(module_id) <= 64)`; c
 recording unknown modules in a separate, prunable `module_sightings` table instead of
 `modules`.
 
-<a id="db-sec-03"></a>
 #### DB-SEC-03 (low): secure_delete off
 
 In-process `PRAGMA secure_delete` is `0` (the system `sqlite3` CLI shows `1`, which is
@@ -400,7 +385,6 @@ frames until overwritten.
 Recommendation: add `_pragma=secure_delete(1)` to the DSN in `db/open.go`; cost is
 negligible at this write volume.
 
-<a id="db-sec-04"></a>
 #### DB-SEC-04 (info): Controls confirmed working
 
 - **No injection surface.** All values are bound parameters. The three dynamic
@@ -469,7 +453,6 @@ close (`worker.go:186-247`). The race suite passes.
 
 ### Findings
 
-<a id="db-ops-01"></a>
 #### DB-OPS-01 (medium): Door decision scans all grants
 
 The three `door_authorizations` indexes are partial (`WHERE revoked_at_ms IS NULL`).
@@ -482,7 +465,6 @@ Recommendation: add `CREATE INDEX idx_door_auth_member_door_time ON
 door_authorizations(member_uuid, door_id, granted_at_ms DESC, authorization_id DESC)`;
 it also serves `ListByMember`. Add `(door_id, granted_at_ms DESC)` for `ListByDoor`.
 
-<a id="db-ops-02"></a>
 #### DB-OPS-02 (medium): Single connection couples door latency to console load
 
 Because reads also hold the only connection, a slow read (unpaged `ListMembers`, an
@@ -493,7 +475,6 @@ Recommendation: open a second `*sql.DB` for reads (`MaxOpenConns` 2 to 4,
 `_pragma=query_only(1)`), keep the single writer connection for the worker. Measure on
 the Pi with a seeded large log before and after.
 
-<a id="db-ops-03"></a>
 #### DB-OPS-03 (low): Durability on power loss
 
 WAL with `synchronous=NORMAL` never corrupts the database, but a power cut can roll
@@ -505,7 +486,6 @@ volume is low, so `FULL` costs little.
 Recommendation: `synchronous=FULL` for the main DB, or document the accepted loss
 window.
 
-<a id="db-ops-04"></a>
 #### DB-OPS-04 (low): Applied migrations are not checksummed
 
 `schema_migrations` records version and time only. Editing an already-applied
@@ -515,7 +495,6 @@ two deployments can claim the same version with different schemas.
 Recommendation: store a SHA-256 of each migration's SQL and refuse to start on
 mismatch (or a CI check that migration files are immutable once merged).
 
-<a id="db-ops-05"></a>
 #### DB-OPS-05 (low): Backup story
 
 The only backup guidance is manual (`docs/setup_server.md:173-184`): `cp` while
