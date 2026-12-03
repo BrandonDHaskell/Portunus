@@ -1,0 +1,6 @@
+# DEV-SIGNED: layered after sdkconfig.defaults.dev by firmware:build:dev-signed.
+# A dev image (INFO logs, TLS not verified, NVS fallback) that still signs its
+# requests with the NVS hmac_secret, so a prod-profile server accepts it.
+# For bench debugging against a real server only: it accepts any server
+# certificate, so it is not a deployable image. Holds no secrets.
+CONFIG_PORTUNUS_HMAC_ENABLED=y

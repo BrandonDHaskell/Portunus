@@ -235,7 +235,7 @@ See [Register an access module](setup_server.md#register-an-access-module). In d
 
 The server has `PORTUNUS_HMAC_SECRET` set but the device request is missing or has an invalid `X-Portunus-Sig` header. Check:
 
-1. The firmware was built with `task firmware:build:prod` (which requires `PORTUNUS_HMAC_ENABLED`).
+1. The firmware was built with `task firmware:build:prod` (which requires `PORTUNUS_HMAC_ENABLED`), or `task firmware:build:dev-signed` for bench debugging. A plain `firmware:build:dev` image does not sign its requests.
 2. The module's NVS `hmac_secret` exactly matches `PORTUNUS_HMAC_SECRET` on the server, including case and with no leading or trailing whitespace. Compare SHA-256 fingerprints of the two values rather than printing them.
 3. NVS was rewritten after the last secret change (`task firmware:nvs:gen` + `task firmware:nvs:flash`). Flashing the app alone does not update it.
 
