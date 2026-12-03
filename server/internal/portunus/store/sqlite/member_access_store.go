@@ -412,6 +412,41 @@ UPDATE member_access
 	})
 }
 
+func (s *MemberAccessStore) ActivateMember(ctx context.Context, uuid string, now time.Time) error {
+	nowMs := now.UTC().UnixMilli()
+	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		var state string
+		var doors int
+		err := tx.QueryRowContext(ctx, `
+SELECT m.lifecycle_state,
+       (SELECT COUNT(*) FROM door_authorizations a
+         WHERE a.member_uuid = m.uuid AND a.revoked_at_ms IS NULL
+           AND (a.expires_at_ms IS NULL OR a.expires_at_ms > ?))
+  FROM member_access m WHERE m.uuid = ?;`, nowMs, uuid).Scan(&state, &doors)
+		if err == sql.ErrNoRows {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("ActivateMember: %w", err)
+		}
+		if state != string(store.MemberStatePendingPermission) {
+			return store.ErrMemberNotPending
+		}
+		if doors == 0 {
+			return store.ErrMemberNoActiveDoor
+		}
+		if _, err := tx.ExecContext(ctx, `
+UPDATE member_access
+   SET lifecycle_state = 'active', state_changed_at_ms = ?,
+       activated_at_ms = COALESCE(activated_at_ms, ?)
+ WHERE uuid = ? AND lifecycle_state = 'pending_permission_assignment';
+`, nowMs, nowMs, uuid); err != nil {
+			return fmt.Errorf("ActivateMember: %w", err)
+		}
+		return nil
+	})
+}
+
 func (s *MemberAccessStore) RestoreMember(ctx context.Context, uuid, restoredByUUID string) (store.RestoreResult, error) {
 	nowMs := time.Now().UTC().UnixMilli()
 	var res store.RestoreResult

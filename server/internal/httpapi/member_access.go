@@ -101,10 +101,11 @@ func (s *Server) handleAdminProvisionMember(w http.ResponseWriter, r *http.Reque
 // handleAdminApprovePending answers the retired approve route. Approval was
 // replaced by the member lifecycle (migration 0038): granting a member its
 // first door moves it to pending_permission_assignment, and its first
-// successful scan makes it active.
+// successful scan, or POST /admin/v1/members/{member_uuid}/activate, makes it
+// active.
 func (s *Server) handleAdminApprovePending(w http.ResponseWriter, _ *http.Request) {
 	writeError(w, http.StatusGone, "approval_retired",
-		"members are no longer approved: grant the member a door with POST /admin/v1/doors/{door_id}/authorizations")
+		"members are no longer approved: grant the member a door with POST /admin/v1/doors/{door_id}/authorizations, then it is active at its first scan, or activate it with POST /admin/v1/members/{member_uuid}/activate")
 }
 
 func (s *Server) handleAdminAttachCredential(w http.ResponseWriter, r *http.Request) {
@@ -338,7 +339,23 @@ func (s *Server) handleAdminRestoreMember(w http.ResponseWriter, r *http.Request
 	})
 }
 
-// writeMemberLifecycleError maps a reactivate or restore error to its REST status.
+// handleAdminActivateMember handles POST /admin/v1/members/{member_uuid}/activate.
+func (s *Server) handleAdminActivateMember(w http.ResponseWriter, r *http.Request) {
+	memberUUID := r.PathValue("member_uuid")
+	if err := s.memberAccessService.Activate(r.Context(), memberUUID, actorOf(r)); err != nil {
+		writeMemberLifecycleError(w, s, "activate member", err)
+		return
+	}
+	rec, err := s.memberAccessService.GetMember(r.Context(), memberUUID)
+	if err != nil {
+		s.logger.Printf("admin activate member: reload: %v", err)
+		writeError(w, http.StatusInternalServerError, "internal_error", "member activated but could not be reloaded")
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "member": memberRecordToInfo(rec)})
+}
+
+// writeMemberLifecycleError maps an activate, reactivate or restore error to its REST status.
 func writeMemberLifecycleError(w http.ResponseWriter, s *Server, op string, err error) {
 	switch {
 	case errors.Is(err, service.ErrMemberNotFound), errors.Is(err, service.ErrMemberUUIDRequired):
@@ -347,6 +364,10 @@ func writeMemberLifecycleError(w http.ResponseWriter, s *Server, op string, err 
 		writeError(w, http.StatusConflict, "member_not_inactive", err.Error())
 	case errors.Is(err, service.ErrMemberNotArchived):
 		writeError(w, http.StatusConflict, "member_not_archived", err.Error())
+	case errors.Is(err, service.ErrMemberNotPending):
+		writeError(w, http.StatusConflict, "member_not_pending", err.Error())
+	case errors.Is(err, service.ErrMemberNoActiveDoor):
+		writeError(w, http.StatusConflict, "member_no_active_door", err.Error())
 	case errors.Is(err, service.ErrNewExpiryRequired):
 		writeError(w, http.StatusBadRequest, "new_expiry_required", err.Error())
 	case errors.Is(err, service.ErrExpiryInPast):

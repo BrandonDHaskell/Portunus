@@ -44,6 +44,9 @@ const (
 	// MemberRestore brings an archived member back with the doors its last
 	// archiving revoked.
 	MemberRestore = "member.restore"
+	// MemberActivate makes a pending_permission_assignment member that holds
+	// a door active without waiting for its first scan, so it can sponsor.
+	MemberActivate = "member.activate"
 
 	// Door authorization management
 	// _held: actor may only grant/revoke modules their linked member currently holds.
@@ -71,7 +74,7 @@ func All() []string {
 		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserDisable,
 		RoleList, RoleCreate, RoleEdit, RoleArchive, RoleAssignPermission,
 		MemberEnroll, MemberList, MemberView, MemberEdit, MemberDisable, MemberArchive,
-		MemberReactivate, MemberRestore,
+		MemberReactivate, MemberRestore, MemberActivate,
 		DoorAuthGrantHeld, DoorAuthGrantAny, DoorAuthRevokeHeld, DoorAuthRevokeAny, DoorAuthList,
 		AuditLogList, AccessLogList,
 	}

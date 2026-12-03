@@ -235,7 +235,7 @@ Maps roles to named permission constants. Added in migration `0005`.
 | `permission` | TEXT | NOT NULL | Named permission constant |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 
-Primary key is `(role_id, permission)`. The `admin` role holds 32 permissions, `operator` 14 and `viewer` 8 (seeded by migration `0010`; updated by migrations `0016`, `0019`, `0022`, `0023`, `0026`, `0027`, `0028`, `0032`, `0037` and `0039`). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
+Primary key is `(role_id, permission)`. The `admin` role holds 33 permissions, `operator` 15 and `viewer` 8 (seeded by migration `0010`; updated by migrations `0016`, `0019`, `0022`, `0023`, `0026`, `0027`, `0028`, `0032`, `0037`, `0039` and `0040`). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
 
 Saving a role's permissions replaces its rows: `SetRolePermissions` deletes the role's rows and inserts the new set in one transaction, so `granted_at_ms` is reset for every permission kept. The change itself, with the permissions added and removed, is in the audit log (`role.permissions_set`). This is one of the delete paths listed under [Records are kept](#records-are-kept).
 
@@ -284,7 +284,7 @@ How a member moves between states:
 
 - **Created to pending:** the first door grant, in the same write as the grant.
 - **Pending back to created:** revoking a pending member's last door (by an account, or by retiring the door).
-- **Pending to active:** the member's first successful scan, written after the decision.
+- **Pending to active:** the member's first successful scan, written after the decision; or an account with `member.activate` activating it, which needs at least one active, unexpired door grant. Either way `activated_at_ms` keeps the first activation and the inactivity clock starts again. This is how a new database gets its first sponsor without a scan at a door.
 - **Active or pending to inactive:** the expiry worker, when the hard expiry or the inactivity limit passes. The inactivity limit counts from the later of the last scan and entering the state.
 - **Inactive to archived:** the expiry worker, after the archive threshold.
 - **Created to archived:** the expiry worker, after the stale threshold.
@@ -292,7 +292,7 @@ How a member moves between states:
 - **Inactive to pending:** an account with `member.reactivate` reactivating the member. Its grants were kept while it was inactive, and the inactivity clock starts again. If its expiry has passed (always after a hard expiry), the account must choose a new future expiry date, or no expiry.
 - **Archived to pending, or to created:** an account with `member.restore` restoring the member. This grants again, as new rows, the doors its most recent archiving revoked: grants with `revoked_reason = 'member_archived'` whose `revoked_at_ms` equals the member's `archived_at_ms`. Retired doors, grants past their own expiry and doors it already holds are skipped. With no door given back, the member returns to `created`. A label cleared at archiving is not recovered.
 
-Each change is in the audit log: `member.state`, `member.expire`, `member.archive`, `member.reactivate` or `member.restore`, and a `door_auth.granted` entry per door a restore gives back. An inactive or archived member cannot be given a door; it is reactivated or restored first. At a PEU, an `active` member can also sponsor: enrolling a new card (to `created`), or bringing back a member inactive from no recent scans (to `pending_permission_assignment`), audited as `member.sponsor_enroll` or `member.sponsor_reactivate` (see [API: provision_credential](api.md#post-v1provision_credential)).
+Each change is in the audit log: `member.state`, `member.expire`, `member.archive`, `member.activate`, `member.reactivate` or `member.restore`, and a `door_auth.granted` entry per door a restore gives back. An inactive or archived member cannot be given a door; it is reactivated or restored first. At a PEU, an `active` member can also sponsor: enrolling a new card (to `created`), or bringing back a member inactive from no recent scans (to `pending_permission_assignment`), audited as `member.sponsor_enroll` or `member.sponsor_reactivate` (see [API: provision_credential](api.md#post-v1provision_credential)).
 
 Migration `0038` mapped existing members:
 - `archived` stayed `archived`;
@@ -633,6 +633,7 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 | `0037` | `0037_role_archive.sql` | Roles are archived, never deleted: adds `roles.archived_at_ms`, `archived_by_uuid`, `restored_at_ms` and `restored_by_uuid`, the role triggers, and renames `role.delete` to `role.archive` in `role_permissions` in place (no row removed, counts unchanged) |
 | `0038` | `0038_member_lifecycle.sql` | Member lifecycle states: adds `member_access.lifecycle_state`, `inactive_reason`, `state_changed_at_ms`, `sponsored_by_uuid`, `enrolled_at_module_id` and `door_authorizations.revoked_reason`, maps every member to a state (see [Member lifecycle states](#member-lifecycle-states)), retires `status` and `provisioning_status` with triggers that refuse writes, and replaces their partial indexes. Adds columns rather than rebuilding `member_access`, which other tables reference (see `0024`/`0027`); no row is removed |
 | `0039` | `0039_member_restore.sql` | Adds `member_access.restored_at_ms` and `restored_by_uuid`, and seeds `member.reactivate` (admin and operator) and `member.restore` (admin only), bringing admin to 32 permissions and operator to 14 |
+| `0040` | `0040_member_activate.sql` | Seeds `member.activate` (admin and operator), bringing admin to 33 permissions and operator to 15. No schema change |
 
 ### Current compatibility note
 

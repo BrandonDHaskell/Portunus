@@ -58,6 +58,7 @@ A member in `pending_permission_assignment` must be let in at a door it holds, b
 | `created` | `pending_permission_assignment` | First active door grant | account | `door_auth.granted` + `member.state` |
 | `pending_permission_assignment` | `created` | Its last active grant revoked | account | `door_auth.revoked` + `member.state` |
 | `pending_permission_assignment` | `active` | Successful scan at a door it holds | system (decision) | `member.state` |
+| `pending_permission_assignment` (with an active door grant) | `active` | Activated in the web UI, for example to make the first sponsor on a new database | account (`member.activate`) | `member.activate` |
 | `active`, `pending_permission_assignment` | `inactive` | Hard expiry passed, or no successful scan within the inactivity limit | system (expiry worker) | `member.expire` (with the reason) |
 | `inactive` (inactivity) | `pending_permission_assignment` | Sponsored at a PEU | sponsor | `member.sponsor_reactivate` |
 | `inactive` (any reason) | `pending_permission_assignment` | Reactivated in the web UI; a hard expiry also needs a new date | account (`member.reactivate`) | `member.reactivate` |
@@ -158,9 +159,10 @@ Once Phase 3 ships, a request without a sponsor is refused (`UNAUTHORIZED`). PEU
 ### 4.7 Web UI and REST
 
 - **Members list and page:** show the state, `inactive_reason`, and for a sponsored member the sponsor and PEU. Filters by state replace the status filter.
+- **Activate** (pending members that hold a door, permission `member.activate`, admin and operator, migration 0040): makes the member active without waiting for its first scan, so it can sponsor at once. Added after Phase 3, when a fresh database had no active member to sponsor the first one.
 - **Reactivate** (inactive members, permission `member.reactivate`, admin and operator): for a hard expiry it requires a new expiry date or "no expiry".
 - **Restore** (archived members, permission `member.restore`, admin only): lists the doors archiving revoked and grants them again as new grant rows. Revoked rows stay as they are. Grants whose own expiry has passed are not restored, and the page says which.
-- **Approve** goes away: assigning the first door (with the expiry and inactivity settings approval used to collect) is what moves `created` to `pending_permission_assignment`. The approve route stays for one release, returning `410 Gone` with a pointer to the door grant.
+- **Approve** goes away: assigning the first door (with the expiry and inactivity settings approval used to collect) is what moves `created` to `pending_permission_assignment`. The approve route stays for one release, returning `410 Gone` with a pointer to the door grant and to Activate.
 - New permissions and the default inactivity limit are seeded by migration. REST routes mirror the UI: `POST /admin/v1/members/{uuid}/reactivate` and `/restore`.
 
 ## 5. Phases

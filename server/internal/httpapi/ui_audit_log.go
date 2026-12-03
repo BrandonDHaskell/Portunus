@@ -34,6 +34,7 @@ var auditActionTexts = map[string]string{
 	service.ActionMemberExpire:            "Member became inactive automatically",
 	service.ActionMemberState:             "Member state changed",
 	service.ActionMemberReactivate:        "Reactivated member",
+	service.ActionMemberActivate:          "Activated member",
 	service.ActionMemberRestore:           "Restored member",
 	service.ActionMemberSponsorEnroll:     "Enrolled at a PEU by a sponsor",
 	service.ActionMemberSponsorReactivate: "Reactivated at a PEU by a sponsor",
