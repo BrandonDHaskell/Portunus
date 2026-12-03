@@ -296,11 +296,25 @@ The root `Taskfile.yml` defines:
 
 - `task firmware:build:dev`: `sdkconfig.defaults` + your saved hardware settings (`sdkconfig.defaults.local`) + `sdkconfig.defaults.dev`
 - `task firmware:build:prod`: `sdkconfig.defaults` + `sdkconfig.defaults.local` + `sdkconfig.defaults.prod`, then `scripts/assert_secure_build.sh --prod` checks the compiled `build/config/sdkconfig.h` and fails if the image is not deployable (dev mode, skipped cert verification, TLS or HMAC off, CA not pinned)
+- `task firmware:build:dev-signed`: the dev build plus `sdkconfig.defaults.dev-signed`, which turns HMAC signing back on. Built in `build/dev-signed` with its own `sdkconfig`, so the working `build/` and `sdkconfig` are untouched; flash it with `task firmware:flash-monitor:dev-signed`. See [Debugging against a prod server](#debugging-against-a-prod-server)
 - `task firmware:build`: plain build of whatever `sdkconfig` is in the tree; refuses an insecure config unless `ALLOW_INSECURE=1`
 
 Both profile builds delete `sdkconfig` first so the overlay always wins, after saving your per-device hardware settings (pins, polarity, module type, feature switches, timing) into `sdkconfig.defaults.local` (gitignored). No clean is needed when switching profiles.
 
-The overlay files (`sdkconfig.defaults`, `.dev`, `.prod`, `.ci`) are committed in `access_module/`. None of them, and no build, contains a secret: device identity and secrets live in NVS (next section).
+The overlay files (`sdkconfig.defaults`, `.dev`, `.dev-signed`, `.prod`, `.ci`) are committed in `access_module/`. None of them, and no build, contains a secret: device identity and secrets live in NVS (next section).
+
+### Debugging against a prod server
+
+A prod-profile server (`PORTUNUS_ENV=prod`) rejects unsigned device requests, so a plain dev image never shows up there (`missing_signature`), and a prod image logs only warnings. To watch a module's INFO logs against such a server, build the signed dev image:
+
+```bash
+task firmware:build:dev-signed
+task firmware:flash-monitor:dev-signed
+```
+
+The module signs with the `hmac_secret` in its NVS, so NVS must already point at that server and hold its secret (`task firmware:nvs:gen` and `task firmware:nvs:flash`). Its module ID does not change, so a commissioned module stays commissioned.
+
+This image is for the bench only. Like every dev image it accepts any server certificate and logs an insecure-build warning at boot. Put the module back on a deployable image with `task firmware:build:prod` and `task firmware:flash-monitor`.
 
 ### Device configuration and secrets (NVS)
 

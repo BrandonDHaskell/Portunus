@@ -374,6 +374,48 @@ tasks:
         bash ../scripts/assert_secure_build.sh --prod build/config/sdkconfig.h
         idf.py -D SDKCONFIG_DEFAULTS="$DEFAULTS" reconfigure > /dev/null 2>&1 || true
 
+  # Dev image with HMAC signing on, for debugging a module against a
+  # prod-profile server (which rejects unsigned requests). Built in its own
+  # directory with its own sdkconfig, so the working build/ and sdkconfig are
+  # untouched. Device settings come from sdkconfig.defaults.local, as for the
+  # other builds. Not deployable: TLS is not verified.
+  firmware:build:dev-signed:
+    desc: Build a dev image that signs requests (INFO logs, HMAC on, TLS unverified) in build/dev-signed; bench use against a prod server only
+    dir: "{{.FIRMWARE_DIR}}"
+    env:
+      IDF_PATH: "{{.IDF_PATH}}"
+    cmds:
+      - task: firmware:_save-device-config
+      - |
+        eval "$({{.IDF_PYTHON}} {{.IDF_PATH}}/tools/idf_tools.py export 2>/dev/null)"
+        B="$PWD/build/dev-signed"
+        rm -f "$B/sdkconfig"
+        DEFAULTS="sdkconfig.defaults"
+        [ -f sdkconfig.defaults.local ] && DEFAULTS="${DEFAULTS};sdkconfig.defaults.local"
+        DEFAULTS="${DEFAULTS};sdkconfig.defaults.dev;sdkconfig.defaults.dev-signed"
+        idf.py -B "$B" -D SDKCONFIG="$B/sdkconfig" -D SDKCONFIG_DEFAULTS="${DEFAULTS}" build
+        # The whole point of this image is signing: refuse one that would not sign.
+        if ! grep -q '^#define CONFIG_PORTUNUS_HMAC_ENABLED 1' "$B/config/sdkconfig.h"; then
+          echo "ERROR: build/dev-signed was built without HMAC signing." >&2
+          exit 1
+        fi
+        echo "Built build/dev-signed (dev, HMAC on, TLS NOT verified: bench use only)."
+        echo "Flash with: task firmware:flash-monitor:dev-signed"
+
+  firmware:flash-monitor:dev-signed:
+    desc: Flash the build/dev-signed image and open the serial monitor
+    dir: "{{.FIRMWARE_DIR}}"
+    env:
+      IDF_PATH: "{{.IDF_PATH}}"
+    cmds:
+      - |
+        if [ ! -f build/dev-signed/config/sdkconfig.h ]; then
+          echo "ERROR: no build/dev-signed image. Run: task firmware:build:dev-signed" >&2
+          exit 1
+        fi
+        eval "$({{.IDF_PYTHON}} {{.IDF_PATH}}/tools/idf_tools.py export 2>/dev/null)"
+        idf.py -B build/dev-signed flash monitor
+
   # Compile-only checks in their own build directories, so they never touch
   # the working sdkconfig or build/. Their sdkconfig is regenerated every run:
   # IDF applies defaults only to symbols an existing sdkconfig lacks.
