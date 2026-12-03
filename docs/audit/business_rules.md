@@ -1,8 +1,8 @@
 # Portunus business rules (derived from code)
 
 Status: from [Audit 01: Database](01_database.md) (2026-12-02) and
-[Audit 02: Server](02_server.md) and [Audit 03: Firmware](03_firmware.md) (2026-12-03).
-The gRPC audit adds and refines rows.
+[Audit 02: Server](02_server.md), [Audit 03: Firmware](03_firmware.md) and
+[Audit 04: gRPC](04_grpc.md) (2026-12-03).
 
 Each rule states what the system does today, read from code and verified where noted.
 It is not a statement of what it should do until its status says `confirmed`.
@@ -114,7 +114,7 @@ audit), `needs decision` (behavior exists but may not be intended, see open ques
 |----|------|-------------|----------|--------|
 | DOOR-05 | Every unlock needs a live server grant; with the server or network down every card is denied after the decision timeout (fail-secure, no offline list) | firmware | `server_comm.cpp:924-944`, `system_fsm.cpp:577` | observed |
 | DOOR-06 | A grant energizes the strike for `UNLOCK_HOLD_MS` (default 5 s); the door closing after opening re-locks at once; a failed lock is retried every 100 ms and reported as a strike fault | firmware | `system_fsm.cpp:633-784` | observed (component tests) |
-| DOOR-07 | A grant is acted on only while a card read is pending; after the 16 s decision timeout the user is shown a deny | firmware | `system_fsm.cpp:549-591` | verified: a late grant still opens for the next pending card (F1, FW-LOG-01) |
+| DOOR-07 | A grant is acted on only while a card read is pending; after the 16 s decision timeout the user is shown a deny | firmware | `system_fsm.cpp:549-591` | verified on hardware: a late grant opened the strike for the next, unauthorized card (B2, GRPC-LOG-01); with nothing pending it is ignored (B3) |
 | DOOR-08 | The module acts on a grant only if the server's signature over its own nonce verifies (prod) | firmware | `server_comm.cpp:700-710` | observed (component tests) |
 | DOOR-09 | A door opened without a grant, or held open, is not detected or reported | none | FW-LOG-02 | needs decision (Q15) |
 | DOOR-10 | A prod module with no NVS config halts; dev falls back to compile-time defaults with HMAC off | firmware | `main.cpp:174-196` | observed |
@@ -171,7 +171,10 @@ audit), `needs decision` (behavior exists but may not be intended, see open ques
 | DEV-02 | Access and provision calls must carry a nonce and an RFC 3339 `requested_at` within 60 s of server time; a nonce is single-use per module, shared across both transports | transport | `replay.go`, `main.go:159` | verified: nonce forgotten early when the module clock is ahead (S1, SRV-DEV-02) |
 | DEV-03 | Heartbeats have no replay protection | none | S5, SRV-DEV-03 | observed |
 | DEV-04 | A module's identity is the `module_id` it claims; there is no per-module key or certificate | none | SRV-DEV-01 | observed |
-| DEV-05 | Device bodies are limited to 4 KiB on HTTP; gRPC uses the 4 MiB default | transport | `proto.go:13` | observed |
+| DEV-05 | Device bodies are limited to 4 KiB on HTTP; gRPC uses the 4 MiB default, read before the signature is checked | transport | `proto.go:13` | verified (G3, G4, GRPC-SEC-01) |
+| DEV-06 | Device traffic is TLS end to end; the module pins the CA and checks the hostname; a wrong CA fails closed and recovers | transport + firmware | `grpc_client.cpp:526-536` | verified on hardware (B4) and on the wire (W1) |
+| DEV-07 | Only the projection fields are signed on gRPC: heartbeat health fields and `door_closed` are not | none | GRPC-INT-01 | verified (G1, G2) |
+| DEV-08 | No deadline crosses the link; the server decides and logs a grant even after the module gave up | none | GRPC-AUD-01 | verified (B1) |
 
 ## Configuration
 
