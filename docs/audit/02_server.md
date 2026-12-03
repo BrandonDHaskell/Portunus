@@ -1,3 +1,4 @@
+
 # Audit 02: Server
 
 Status: draft for review, 2026-12-03. Branch `docs/system-audit`, base `main` at `59e2691`.

@@ -1,7 +1,8 @@
 # Portunus business rules (derived from code)
 
 Status: from [Audit 01: Database](01_database.md) (2026-12-02) and
-[Audit 02: Server](02_server.md) (2026-12-03). Firmware and gRPC audits add and refine rows.
+[Audit 02: Server](02_server.md) and [Audit 03: Firmware](03_firmware.md) (2026-12-03).
+The gRPC audit adds and refines rows.
 
 Each rule states what the system does today, read from code and verified where noted.
 It is not a statement of what it should do until its status says `confirmed`.
@@ -9,7 +10,7 @@ It is not a statement of what it should do until its status says `confirmed`.
 **Enforced by:** `DB` (constraint or trigger), `store` (inside the write transaction),
 `service` (Go, outside the write transaction unless noted), `sweep` (background worker),
 `route` (HTTP guard), `transport` (HMAC middleware or gRPC interceptor), `config`
-(startup validation), `none`.
+(startup validation), `firmware` (access module), `none`.
 **Status:** `observed` (read from code), `verified` (exercised by a probe or test in the
 audit), `needs decision` (behavior exists but may not be intended, see open questions),
 `confirmed` (you agreed it is the rule).
@@ -105,6 +106,19 @@ audit), `needs decision` (behavior exists but may not be intended, see open ques
 | PEU-04 | A member card of a member `inactive` by inactivity (not by hard expiry, expiry not passed, enabled) is reactivated to `pending` with its doors, by any active sponsor | store | `provision_service.go:185-203` | needs decision (Q11) |
 | PEU-05 | Any other known card is refused with a duplicate status; every outcome is audited with the sponsor as a `member` actor | service | `provision_service.go:207,248` | observed |
 | PEU-06 | The sponsor's own hard expiry is not checked (same gap as DEC-08) | none | `provision_service.go:153` | needs decision (Q7) |
+| PEU-07 | At the PEU, the sponsor scans, the member scans, the sponsor scans again to confirm; any other card at confirm cancels; each step times out after 30 s and forgets the cards. Sponsor presence is proven only by the card UID | firmware | `provisioning_fsm.hpp`, `provisioning_fsm.cpp:477-517` | needs decision (Q16) |
+
+## Door behavior at the module
+
+| ID | Rule | Enforced by | Evidence | Status |
+|----|------|-------------|----------|--------|
+| DOOR-05 | Every unlock needs a live server grant; with the server or network down every card is denied after the decision timeout (fail-secure, no offline list) | firmware | `server_comm.cpp:924-944`, `system_fsm.cpp:577` | observed |
+| DOOR-06 | A grant energizes the strike for `UNLOCK_HOLD_MS` (default 5 s); the door closing after opening re-locks at once; a failed lock is retried every 100 ms and reported as a strike fault | firmware | `system_fsm.cpp:633-784` | observed (component tests) |
+| DOOR-07 | A grant is acted on only while a card read is pending; after the 16 s decision timeout the user is shown a deny | firmware | `system_fsm.cpp:549-591` | verified: a late grant still opens for the next pending card (F1, FW-LOG-01) |
+| DOOR-08 | The module acts on a grant only if the server's signature over its own nonce verifies (prod) | firmware | `server_comm.cpp:700-710` | observed (component tests) |
+| DOOR-09 | A door opened without a grant, or held open, is not detected or reported | none | FW-LOG-02 | needs decision (Q15) |
+| DOOR-10 | A prod module with no NVS config halts; dev falls back to compile-time defaults with HMAC off | firmware | `main.cpp:174-196` | observed |
+| DOOR-11 | A module's ID is fixed by its chip MAC and variant; NVS and Kconfig cannot set it | firmware | `portunus_nvs.cpp`, `module_id.cpp` | observed (unit tests against shared vectors) |
 
 ## Accounts, roles, sessions
 
@@ -201,3 +215,8 @@ These need your call before the rules above can be marked `confirmed`.
   reset another `admin`, or only the host CLI?
 - **Q14 (AUD-05).** Should an admin change fail when its audit entry cannot be
   written (fail closed for admin actions, availability first for doors)?
+- **Q15 (DOOR-09).** Should a door opened without a grant (forced) or left open past
+  a limit raise an alarm event? What limit?
+- **Q16 (PEU-07).** Is a sponsor's card UID enough proof of the sponsor's presence, or
+  should sponsoring need something a cloned UID cannot supply (a PIN, a console
+  approval, or a sponsor-capable card type)?
