@@ -567,6 +567,14 @@ Optional query parameter `clear_label=true` also clears the member's `label` in 
 { "ok": true, "member_uuid": "550e8400-...", "status": "archived", "revoked_grants": 2, "revoked_doors": ["front", "lab"] }
 ```
 
+#### POST /admin/v1/members/{member_uuid}/activate
+
+Make a `pending_permission_assignment` member `active` now, as its first successful scan would. An active member can sponsor at a PEU, so this is how the first sponsor on a new database is made: create the member with its card's UID, grant it a door, then activate it. The member must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `member.activate` (admin and operator). A disabled member stays disabled. No request body.
+
+**Response (200):** `{"ok": true, "member": {...}}` with the member as `GET /admin/v1/members/{member_uuid}` returns it.
+
+**Response (404):** `not_found`. **Response (409):** `member_not_pending` (any other state; a `created` member needs a door first) or `member_no_active_door` (its grants have all expired). Audited as `member.activate`, refusals included.
+
 #### POST /admin/v1/members/{member_uuid}/reactivate
 
 Bring an `inactive` member back to `pending_permission_assignment`, with the doors it kept while inactive. It is let in again at once; its next successful scan makes it `active`, and the inactivity clock starts again. Requires `member.reactivate` (admin and operator). A disabled member stays disabled.

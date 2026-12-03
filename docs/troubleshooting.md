@@ -280,6 +280,16 @@ Work through these in order:
 
 ---
 
+### The PEU refuses every sponsor (`SPONSOR_NOT_ACTIVE`)
+
+Only an `active` member can sponsor at a PEU, and a member becomes active at its first successful scan at a door. On a new database no member is active yet, so the first sponsor has to come from the console:
+
+1. Create the member in the web UI (**Members**, then **+ Provision Member**) and attach its card's UID.
+2. Grant it a door on its page. It is now `pending_permission_assignment`.
+3. Press **Activate** on its page (or `POST /admin/v1/members/{member_uuid}/activate`; needs `member.activate`, held by admin and operator).
+
+The member can sponsor at once. A scan at its door would also activate it. The PEU shows `PEU_RESULT_UNAUTHORIZED` for this refusal; the server's audit log names it (`member.sponsor_enroll` with `sponsor_not_active`).
+
 ### `unknown_module` in access responses
 
 The module (identified by its chip-derived `ac-…` ID) is not commissioned, or was revoked. This is the same root cause as `"known": false` — see [Heartbeat shows `"known": false`](#heartbeat-shows-known-false).
