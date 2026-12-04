@@ -183,7 +183,7 @@ func (s *DoorGrantStore) DoorRetired(ctx context.Context, doorID string) (bool, 
 
 var doorGrantSelectSQL = `
 SELECT grant_id, credential_id, door_id,
-       granted_at_ms, COALESCE(granted_by_uuid,''),
+       granted_at_ms, COALESCE(granted_by_uuid,''), COALESCE(granted_by_credential_id,''),
        expires_at_ms, revoked_at_ms, COALESCE(revoked_by_uuid,''),
        COALESCE(revoked_reason,''), ` + scheduleColumns + `
 FROM door_grants`
@@ -194,6 +194,7 @@ func scanDoorGrantRow(row rowScanner) (*store.DoorGrantRecord, error) {
 		credentialID, doorID string
 		grantedMs            int64
 		grantedBy, revokedBy string
+		grantedByCredential  string
 		revokedReason        string
 		expiresMs, revokedMs sql.NullInt64
 	)
@@ -206,7 +207,7 @@ func scanDoorGrantRow(row rowScanner) (*store.DoorGrantRecord, error) {
 	)
 	dest := []any{
 		&id, &credentialID, &doorID,
-		&grantedMs, &grantedBy,
+		&grantedMs, &grantedBy, &grantedByCredential,
 		&expiresMs, &revokedMs, &revokedBy, &revokedReason,
 		&applies,
 	}
@@ -218,13 +219,14 @@ func scanDoorGrantRow(row rowScanner) (*store.DoorGrantRecord, error) {
 	}
 
 	rec := &store.DoorGrantRecord{
-		GrantID:       id,
-		CredentialID:  credentialID,
-		DoorID:        doorID,
-		GrantedAt:     time.UnixMilli(grantedMs).UTC(),
-		GrantedByUUID: grantedBy,
-		RevokedByUUID: revokedBy,
-		RevokedReason: store.RevokedReason(revokedReason),
+		GrantID:               id,
+		CredentialID:          credentialID,
+		DoorID:                doorID,
+		GrantedAt:             time.UnixMilli(grantedMs).UTC(),
+		GrantedByUUID:         grantedBy,
+		GrantedByCredentialID: grantedByCredential,
+		RevokedByUUID:         revokedBy,
+		RevokedReason:         store.RevokedReason(revokedReason),
 	}
 	if expiresMs.Valid {
 		t := time.UnixMilli(expiresMs.Int64).UTC()
@@ -263,6 +265,15 @@ VALUES (?, ?, ?, ?, ?, ` + scheduleParams + `);`
 UPDATE door_grants SET (` + scheduleColumns + `) = (` + scheduleParams + `)
  WHERE credential_id = ? AND door_id = ? AND revoked_at_ms IS NULL;`
 )
+
+// scheduleColumnsOf is scheduleColumns qualified by a table alias.
+func scheduleColumnsOf(alias string) string {
+	cols := strings.Split(scheduleColumns, ", ")
+	for i, c := range cols {
+		cols[i] = alias + "." + c
+	}
+	return strings.Join(cols, ", ")
+}
 
 func scheduleArgs(s schedule.Schedule) []any {
 	args := []any{boolInt(s.Applies)}

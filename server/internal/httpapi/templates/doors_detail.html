@@ -81,7 +81,7 @@
         <td><a class="font-mono text-xs" href="/admin/ui/credentials/{{.CredentialID}}">{{.CredentialID}}</a></td>
         <td class="text-muted text-sm">{{.GrantedAt}}</td>
         <td class="font-mono text-muted text-xs">
-          {{if .GrantedByUUID}}{{.GrantedByUUID}}{{else}}<em>system</em>{{end}}
+          {{if .GrantedByUUID}}{{.GrantedByUUID}}{{else if .GrantedByCredentialID}}sponsor <a href="/admin/ui/credentials/{{.GrantedByCredentialID}}">{{.GrantedByCredentialID}}</a>{{else}}<em>system</em>{{end}}
         </td>
         <td class="text-muted text-sm">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}—{{end}}</td>
         <td class="text-sm">{{.Schedule.Summary}}</td>

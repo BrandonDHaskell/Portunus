@@ -73,16 +73,18 @@ type ScheduleDay struct {
 }
 
 type DoorGrantInfo struct {
-	GrantID       int64    `json:"grant_id"`
-	CredentialID  string   `json:"credential_id"`
-	DoorID        string   `json:"door_id"`
-	GrantedAt     string   `json:"granted_at"`
-	GrantedByUUID string   `json:"granted_by_uuid,omitempty"`
-	ExpiresAt     string   `json:"expires_at,omitempty"`
-	RevokedAt     string   `json:"revoked_at,omitempty"`
-	RevokedByUUID string   `json:"revoked_by_uuid,omitempty"`
-	RevokedReason string   `json:"revoked_reason,omitempty"` // account, credential_archived or door_retired
-	Schedule      Schedule `json:"schedule"`
+	GrantID       int64  `json:"grant_id"`
+	CredentialID  string `json:"credential_id"`
+	DoorID        string `json:"door_id"`
+	GrantedAt     string `json:"granted_at"`
+	GrantedByUUID string `json:"granted_by_uuid,omitempty"`
+	// GrantedByCredentialID is the sponsor whose grant this copied at a PEU.
+	GrantedByCredentialID string   `json:"granted_by_credential_id,omitempty"`
+	ExpiresAt             string   `json:"expires_at,omitempty"`
+	RevokedAt             string   `json:"revoked_at,omitempty"`
+	RevokedByUUID         string   `json:"revoked_by_uuid,omitempty"`
+	RevokedReason         string   `json:"revoked_reason,omitempty"` // account, credential_archived or door_retired
+	Schedule              Schedule `json:"schedule"`
 }
 
 type ListDoorGrantsResponse struct {

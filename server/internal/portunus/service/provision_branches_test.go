@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"testing"
 	"time"
 
@@ -156,9 +157,10 @@ func TestProvision_UnknownModule_CreatesNothing(t *testing.T) {
 	}
 }
 
-// An active sponsor enrolls a new card: a credential in created, with the
-// canonical hash of the raw UID (hazard #1), the sponsor and the PEU
-// recorded, audited with the sponsor as the actor.
+// An active sponsor enrolls a new card: a credential with the canonical hash
+// of the raw UID (hazard #1), the sponsor and the PEU recorded, and the
+// sponsor's door, so it waits for its first scan; audited with the sponsor
+// as the actor.
 func TestProvision_SponsorEnrollsNewCard(t *testing.T) {
 	f := newProvFixture(t)
 	resp := f.provision(t, sponsorReq(sponsorUID, provUID))
@@ -172,7 +174,7 @@ func TestProvision_SponsorEnrollsNewCard(t *testing.T) {
 	if !bytes.Equal(rec.CredentialHash, service.HashCardUID(provUID, testSecret)) {
 		t.Fatal("stored hash is not HashCardUID(rawUID, secret)")
 	}
-	if rec.State != store.CredentialStateCreated || rec.SponsoredByCredentialID != sponsorCredential || rec.EnrolledAtModuleID != testModuleID {
+	if rec.State != store.CredentialStatePendingPermission || rec.SponsoredByCredentialID != sponsorCredential || rec.EnrolledAtModuleID != testModuleID {
 		t.Fatalf("enrolled credential = %+v", rec)
 	}
 	e, d := f.lastAudit(t)
@@ -332,5 +334,82 @@ func TestProvision_SponsorEnrolledCard_IsGrantedAtTheDoor(t *testing.T) {
 	got, err := access.Decide(ctx, types.AccessRequest{ModuleID: testModuleID, CardUID: "04:A3:2B:1C"})
 	if err != nil || !got.Granted {
 		t.Fatalf("door decision for the sponsored card = %+v, %v; want granted", got, err)
+	}
+}
+
+// A sponsored card gets a copy of each of the sponsor's active, unexpired
+// grants on a door in service, with the sponsor's schedule and expiry, and
+// nothing more: a sponsor never hands out more than it holds.
+func TestProvision_SponsorCopiesOnlyItsOwnLiveDoors(t *testing.T) {
+	f := newProvFixture(t)
+	ctx := context.Background()
+	for _, d := range []string{"lab", "old-lab", "shop", "closet"} {
+		seedDoor(t, f.conn, d)
+	}
+	start, dur := 18*60, 240
+	evenings := schedule.Schedule{Applies: true}
+	evenings.Days[2] = schedule.Day{On: true, StartMinute: &start, DurationMinutes: &dur}
+	later := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Millisecond)
+	past := time.Now().Add(-time.Hour)
+	// The sponsor holds "front" (fixture, 24/7) and "lab" (evenings, until
+	// later); its "old-lab" grant expired, "shop" was revoked, and "closet"
+	// is a retired door.
+	for _, g := range []struct {
+		door  string
+		exp   *time.Time
+		sched schedule.Schedule
+	}{{"lab", &later, evenings}, {"old-lab", &past, schedule.Schedule{}}, {"shop", nil, schedule.Schedule{}}, {"closet", nil, schedule.Schedule{}}} {
+		if _, err := f.doors.GrantAuthorization(ctx, sponsorCredential, g.door, "adm", g.exp, g.sched); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := f.doors.RevokeAuthorization(ctx, sponsorCredential, "shop", "adm"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.conn.Exec(`UPDATE doors SET retired_at_ms = 1 WHERE door_id = 'closet'`); err != nil {
+		t.Fatal(err)
+	}
+
+	resp := f.provision(t, sponsorReq(sponsorUID, provUID))
+	if resp.Status != types.ProvisionStatusEnrolled {
+		t.Fatalf("enroll = %+v", resp)
+	}
+	grants, err := f.doors.ListByCredential(ctx, resp.CredentialID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	got := map[string]store.DoorGrantRecord{}
+	for _, g := range grants {
+		got[g.DoorID] = g
+	}
+	if len(got) != 2 || got["front"].DoorID == "" || got["lab"].DoorID == "" {
+		t.Fatalf("copied doors = %v, want front and lab only", got)
+	}
+	lab := got["lab"]
+	if lab.Schedule.String() != evenings.String() || lab.ExpiresAt == nil || !lab.ExpiresAt.Equal(later) {
+		t.Errorf("lab copy: schedule %q expiry %v; want the sponsor's %q and %v", lab.Schedule, lab.ExpiresAt, evenings, later)
+	}
+	if lab.GrantedByCredentialID != sponsorCredential || lab.GrantedByUUID != "" {
+		t.Errorf("lab copy granted by account %q / credential %q, want the sponsor", lab.GrantedByUUID, lab.GrantedByCredentialID)
+	}
+	if got["front"].Schedule.Applies {
+		t.Error("front copy gained a schedule the sponsor does not have")
+	}
+
+	entries := auditTrail(t, f.audit)
+	var copies int
+	var doors any
+	for _, e := range entries {
+		if e.Action == service.ActionDoorGrantGranted && e.ActorUUID == sponsorCredential {
+			copies++
+		}
+		if e.Action == service.ActionCredentialSponsorEnroll && e.Result == "success" {
+			var d map[string]any
+			_ = json.Unmarshal([]byte(e.Details), &d)
+			doors = d["doors"]
+		}
+	}
+	if copies != 2 || fmt.Sprint(doors) != "[front lab]" {
+		t.Errorf("audit: %d door_grant.granted by the sponsor, sponsor_enroll doors %v; want 2 and [front lab]", copies, doors)
 	}
 }

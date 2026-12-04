@@ -6,6 +6,7 @@ import (
 	"errors"
 	"fmt"
 	"slices"
+	"sort"
 	"time"
 
 	dbpkg "github.com/BrandonDHaskell/Portunus/server/internal/db"
@@ -68,12 +69,14 @@ func credentialFree(ctx context.Context, tx *sql.Tx, credentialHash []byte) erro
 	}
 }
 
-func (s *CredentialStore) CreateSponsoredCredential(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string) error {
+func (s *CredentialStore) CreateSponsoredCredential(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string) ([]string, error) {
 	if len(credentialHash) != 32 {
-		return fmt.Errorf("credential_hash must be 32 bytes, got %d", len(credentialHash))
+		return nil, fmt.Errorf("credential_hash must be 32 bytes, got %d", len(credentialHash))
 	}
 	now := time.Now().UTC().UnixMilli()
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+	var doors []string
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		doors = nil
 		if err := credentialFree(ctx, tx, credentialHash); err != nil {
 			return err
 		}
@@ -85,9 +88,48 @@ VALUES (?, ?, 1, ?, 'created', ?, ?, ?);
 `, uuid, credentialHash, now, now, nullIfEmpty(sponsorUUID), nullIfEmpty(moduleID)); err != nil {
 			return fmt.Errorf("CreateSponsoredCredential: %w", err)
 		}
+		rows, err := tx.QueryContext(ctx, copySponsorGrantsSQL, uuid, now, sponsorUUID, sponsorUUID, now)
+		if err != nil {
+			return fmt.Errorf("CreateSponsoredCredential copy doors: %w", err)
+		}
+		for rows.Next() {
+			var door string
+			if err := rows.Scan(&door); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("CreateSponsoredCredential copy doors: %w", err)
+			}
+			doors = append(doors, door)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("CreateSponsoredCredential copy doors: %w", err)
+		}
+		if len(doors) > 0 {
+			if _, err := promoteCreated(ctx, tx, uuid, now); err != nil {
+				return err
+			}
+		}
 		return nil
 	})
+	if err != nil {
+		return nil, err
+	}
+	sort.Strings(doors)
+	return doors, nil
 }
+
+// copySponsorGrantsSQL copies a sponsor's active, unexpired grants on doors
+// in service to a new credential, schedule and expiry included, and returns
+// each copied door. Arguments: new credential, now, sponsor (as granter),
+// sponsor (as holder), now.
+//
+//nolint:gosec // G202: scheduleColumns is fixed text; values are bound
+var copySponsorGrantsSQL = `
+INSERT INTO door_grants(credential_id, door_id, granted_at_ms, granted_by_credential_id, expires_at_ms, ` + scheduleColumns + `)
+SELECT ?, g.door_id, ?, ?, g.expires_at_ms, ` + scheduleColumnsOf("g") + `
+  FROM door_grants g JOIN doors d ON d.door_id = g.door_id
+ WHERE g.credential_id = ? AND g.revoked_at_ms IS NULL AND d.retired_at_ms IS NULL
+   AND (g.expires_at_ms IS NULL OR g.expires_at_ms > ?)
+RETURNING door_id;`
 
 func (s *CredentialStore) GetCredential(ctx context.Context, uuid string) (*store.CredentialRecord, error) {
 	row := s.db.QueryRowContext(ctx, credentialSelectSQL+` WHERE credential_id = ?;`, uuid)

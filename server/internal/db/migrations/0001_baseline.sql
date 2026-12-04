@@ -49,7 +49,8 @@ CREATE TABLE door_grants (
   credential_id          TEXT    NOT NULL REFERENCES credentials(credential_id) ON DELETE CASCADE,
   door_id                TEXT    NOT NULL REFERENCES doors(door_id),
   granted_at_ms          INTEGER NOT NULL,
-  granted_by_uuid        TEXT,
+  granted_by_uuid        TEXT,    -- the account that granted it
+  granted_by_credential_id TEXT,  -- or the sponsor whose grant it copied at a PEU
   expires_at_ms          INTEGER,
   revoked_at_ms          INTEGER,
   revoked_by_uuid        TEXT,

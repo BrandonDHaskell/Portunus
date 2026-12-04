@@ -19,11 +19,14 @@ type DoorGrantRecord struct {
 	DoorID        string
 	GrantedAt     time.Time
 	GrantedByUUID string
-	ExpiresAt     *time.Time
-	RevokedAt     *time.Time
-	RevokedByUUID string
-	RevokedReason RevokedReason // empty for grants revoked before migration 0038
-	Schedule      schedule.Schedule
+	// GrantedByCredentialID is the sponsor whose grant this copied at a PEU;
+	// "" when an account granted it.
+	GrantedByCredentialID string
+	ExpiresAt             *time.Time
+	RevokedAt             *time.Time
+	RevokedByUUID         string
+	RevokedReason         RevokedReason // empty for grants revoked before migration 0038
+	Schedule              schedule.Schedule
 }
 
 // RevokedReason says why a door grant was revoked, so restoring an archived

@@ -437,7 +437,7 @@ func TestProvision_SponsorShownOnCredential(t *testing.T) {
 		Credential types.CredentialInfo `json:"credential"`
 	}
 	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/credentials/"+got.GetCredentialId(), nil, h.Admin), &m)
-	if m.Credential.SponsoredByCredentialID != sponsor || m.Credential.EnrolledAtModuleID != "pm-0000000000c1" || m.Credential.State != "created" {
+	if m.Credential.SponsoredByCredentialID != sponsor || m.Credential.EnrolledAtModuleID != "pm-0000000000c1" || m.Credential.State != "pending_permission_assignment" { // it holds the sponsor's door
 		t.Fatalf("credential = %+v", m.Credential)
 	}
 	if _, body := h.getPage("/admin/ui/credentials/"+got.GetCredentialId(), h.Admin); !strings.Contains(body, `id="credential-sponsor"`) || !strings.Contains(body, sponsor) {

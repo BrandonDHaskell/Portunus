@@ -170,14 +170,15 @@ func doorGrantInfos(recs []store.DoorGrantRecord) []types.DoorGrantInfo {
 
 func doorGrantRecordToInfo(rec *store.DoorGrantRecord) types.DoorGrantInfo {
 	info := types.DoorGrantInfo{
-		GrantID:       rec.GrantID,
-		CredentialID:  rec.CredentialID,
-		DoorID:        rec.DoorID,
-		GrantedAt:     rec.GrantedAt.Format(time.RFC3339),
-		GrantedByUUID: rec.GrantedByUUID,
-		RevokedByUUID: rec.RevokedByUUID,
-		RevokedReason: string(rec.RevokedReason),
-		Schedule:      scheduleToAPI(rec.Schedule),
+		GrantID:               rec.GrantID,
+		CredentialID:          rec.CredentialID,
+		DoorID:                rec.DoorID,
+		GrantedAt:             rec.GrantedAt.Format(time.RFC3339),
+		GrantedByUUID:         rec.GrantedByUUID,
+		GrantedByCredentialID: rec.GrantedByCredentialID,
+		RevokedByUUID:         rec.RevokedByUUID,
+		RevokedReason:         string(rec.RevokedReason),
+		Schedule:              scheduleToAPI(rec.Schedule),
 	}
 	if rec.ExpiresAt != nil {
 		info.ExpiresAt = rec.ExpiresAt.Format(time.RFC3339)

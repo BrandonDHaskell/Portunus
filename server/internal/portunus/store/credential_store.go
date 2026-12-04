@@ -109,11 +109,15 @@ type CredentialStore interface {
 	CreateCredential(ctx context.Context, uuid, createdByUUID string, credentialHash []byte,
 		expiresAt *time.Time, inactivityLimitDays *int) error
 
-	// CreateSponsoredCredential creates a credential in the created state with its
-	// credential hash, the sponsoring credential and the PEU it was enrolled at,
-	// all in one write, so no credential is left without its card. Returns
+	// CreateSponsoredCredential creates a credential with its credential
+	// hash, the sponsoring credential and the PEU it was enrolled at, and
+	// copies the sponsor's doors, all in one write. Each of the sponsor's
+	// active, unexpired grants on a door in service is copied with its
+	// schedule and expiry, so a sponsor never hands out more than it holds.
+	// With a door the credential starts pending_permission_assignment,
+	// otherwise created. It returns the copied doors, sorted. Returns
 	// ErrCredentialConflict if the hash already belongs to a credential.
-	CreateSponsoredCredential(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string) error
+	CreateSponsoredCredential(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string) (doors []string, err error)
 
 	// GetCredential returns the credential with the given UUID, or ErrNotFound.
 	GetCredential(ctx context.Context, uuid string) (*CredentialRecord, error)

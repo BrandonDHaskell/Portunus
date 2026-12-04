@@ -313,7 +313,8 @@ Records which credentials may open which physical doors. Access is granted to th
 | `credential_id` | TEXT | NOT NULL, FK → `credentials(credential_id)` ON DELETE CASCADE | Authorized credential |
 | `door_id` | TEXT | NOT NULL, FK → `doors(door_id)` | Target door (doors are never deleted) |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
-| `granted_by_uuid` | TEXT | nullable | Admin UUID who created the grant |
+| `granted_by_uuid` | TEXT | nullable | The account that created the grant |
+| `granted_by_credential_id` | TEXT | nullable | The sponsor whose grant this copied when it enrolled the credential at a PEU; null when an account granted it |
 | `expires_at_ms` | INTEGER | nullable | Authorization-level expiry; null means no expiry |
 | `revoked_at_ms` | INTEGER | nullable | Set on revocation; null means active |
 | `revoked_by_uuid` | TEXT | nullable | Admin UUID who revoked the grant |

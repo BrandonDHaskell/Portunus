@@ -104,7 +104,8 @@ type sponsorEvent struct {
 	credentialID string // "" when the credential card matched no credential and none was made
 	moduleID     string
 	status       types.ProvisionStatus
-	refusal      string // "" on success
+	refusal      string   // "" on success
+	doors        []string // doors copied from the sponsor at enrollment
 }
 
 func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsorUID, credHash []byte) (types.ProvisionCredentialResponse, error) {
@@ -168,7 +169,8 @@ func (s *ProvisionService) enroll(ctx context.Context, ev *sponsorEvent, credHas
 	respond func(types.ProvisionStatus, string, string) (types.ProvisionCredentialResponse, error),
 ) (types.ProvisionCredentialResponse, error) {
 	id := uuid.New().String()
-	if err := s.credentialStore.CreateSponsoredCredential(ctx, id, credHash, ev.sponsorUUID, ev.moduleID); err != nil {
+	doors, err := s.credentialStore.CreateSponsoredCredential(ctx, id, credHash, ev.sponsorUUID, ev.moduleID)
+	if err != nil {
 		if errors.Is(err, store.ErrCredentialConflict) {
 			// Raced with another enrollment of the same card.
 			return respond(types.ProvisionStatusDuplicatePending, "duplicate_pending", "credential enrolled concurrently")
@@ -176,6 +178,20 @@ func (s *ProvisionService) enroll(ctx context.Context, ev *sponsorEvent, credHas
 		return types.ProvisionCredentialResponse{}, fmt.Errorf("enroll credential: %w", err)
 	}
 	ev.credentialID = id
+	ev.doors = doors
+	// One entry per copied grant, against its door, so each door's History
+	// shows who brought the new credential in.
+	for _, door := range doors {
+		s.recordAudit(ctx, store.AuditEntry{
+			ActorUUID:    ev.sponsorUUID,
+			ActorType:    store.ActorTypeCredential,
+			Action:       ActionDoorGrantGranted,
+			ResourceType: "door_grant",
+			ResourceID:   door,
+			Result:       "success",
+			Details:      auditDetails(map[string]any{"credential_id": id, "door_id": door, "via": "sponsor", "module_id": ev.moduleID}),
+		})
+	}
 	return respond(types.ProvisionStatusEnrolled, "", "")
 }
 
@@ -212,6 +228,9 @@ func (s *ProvisionService) auditSponsor(ctx context.Context, ev sponsorEvent) {
 	}
 	if ev.sponsorUUID != "" {
 		d["sponsor_uuid"] = ev.sponsorUUID
+	}
+	if ev.action == ActionCredentialSponsorEnroll && ev.refusal == "" {
+		d["doors"] = append([]string{}, ev.doors...) // the sponsor's doors it copied; [] for none
 	}
 	s.recordAudit(ctx, store.AuditEntry{
 		ActorUUID:    ev.sponsorUUID,
