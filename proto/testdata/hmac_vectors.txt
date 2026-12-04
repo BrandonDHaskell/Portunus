@@ -11,9 +11,9 @@
 # lowercase hex HMAC-SHA256 under the key.
 #
 #   heartbeat   module_id sequence
-#   access      module_id credential_id nonce_hex requested_at
+#   access      module_id card_uid nonce_hex requested_at
 #   provision   module_id sponsor_uid_hex uid_hex nonce_hex requested_at
-#   access_resp module_id credential_id nonce_hex granted(0|1)
+#   access_resp module_id card_uid nonce_hex granted(0|1)
 key portunus-test-vector-key-not-a-secret
 heartbeat door-001 0 heartbeat|door-001|0 8467902e331333f6e91f90cb049a2470ffb44f43a349703cdbfa3a7e0139bd56
 heartbeat door-001 4294967295 heartbeat|door-001|4294967295 822e2907565591ff4b16de904b12f485994c164dfd9d0408d02666a92acb695d

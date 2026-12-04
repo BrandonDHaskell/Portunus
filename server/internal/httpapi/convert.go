@@ -25,10 +25,10 @@ func heartbeatResponseToProto(r types.HeartbeatResponse) *pb.HeartbeatResponse {
 
 func accessRequestFromProto(p *pb.AccessRequest) types.AccessRequest {
 	req := types.AccessRequest{
-		ModuleID:     p.GetModuleId(),
-		CredentialID: p.GetCredentialId(),
-		RequestedAt:  p.GetRequestedAt(),
-		Nonce:        p.GetNonce(),
+		ModuleID:    p.GetModuleId(),
+		CardUID:     p.GetCardUid(),
+		RequestedAt: p.GetRequestedAt(),
+		Nonce:       p.GetNonce(),
 	}
 
 	if p.DoorClosed != nil {
@@ -58,8 +58,8 @@ func provisionRequestFromProto(p *pb.ProvisionCredentialRequest) types.Provision
 
 func provisionResponseToProto(r types.ProvisionCredentialResponse) *pb.ProvisionCredentialResponse {
 	return &pb.ProvisionCredentialResponse{
-		MemberUuid: r.MemberUUID,
-		Status:     pbconvert.DomainProvisionStatusToProto(r.Status),
-		Detail:     r.Detail,
+		CredentialId: r.MemberUUID,
+		Status:       pbconvert.DomainProvisionStatusToProto(r.Status),
+		Detail:       r.Detail,
 	}
 }

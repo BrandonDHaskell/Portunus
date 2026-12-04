@@ -100,8 +100,10 @@ typedef PB_BYTES_ARRAY_T(16) portunus_v1_AccessRequest_nonce_t;
 typedef struct _portunus_v1_AccessRequest {
     /* Unique identifier for the access module (required). */
     char module_id[33];
-    /* Hex-encoded credential UID, e.g. "04:A3:2B:1C" (required). */
-    char credential_id[30];
+    /* The card's raw UID, hex-encoded, e.g. "04:A3:2B:1C" (required). Renamed
+ from credential_id, keeping its number: "credential ID" now names the
+ server's opaque credential record ID, which a device never sees. */
+    char card_uid[30];
     /* Reed-switch state at the moment of the read. */
     bool has_door_closed;
     bool door_closed;
@@ -178,8 +180,9 @@ typedef struct _portunus_v1_ProvisionCredentialRequest {
 
  Server Go equivalent: types.ProvisionCredentialResponse */
 typedef struct _portunus_v1_ProvisionCredentialResponse {
-    /* UUID assigned to the new member record.  Non-empty on PENDING_CREATED. */
-    char member_uuid[37];
+    /* The new or reactivated credential's opaque ID (a UUID), the key an
+ external system uses for it. Renamed from member_uuid, keeping its number. */
+    char credential_id[37];
     portunus_v1_ProvisionStatus status;
     /* Human-readable detail for duplicate/error cases (operator display). */
     char detail[64];
@@ -234,7 +237,7 @@ extern "C" {
 #define portunus_v1_HeartbeatResponse_module_id_tag 3
 #define portunus_v1_HeartbeatResponse_server_time_tag 4
 #define portunus_v1_AccessRequest_module_id_tag  1
-#define portunus_v1_AccessRequest_credential_id_tag 2
+#define portunus_v1_AccessRequest_card_uid_tag   2
 #define portunus_v1_AccessRequest_door_closed_tag 3
 #define portunus_v1_AccessRequest_requested_at_tag 4
 #define portunus_v1_AccessRequest_nonce_tag      5
@@ -249,7 +252,7 @@ extern "C" {
 #define portunus_v1_ProvisionCredentialRequest_sponsor_credential_uid_tag 8
 #define portunus_v1_ProvisionCredentialRequest_nonce_tag 9
 #define portunus_v1_ProvisionCredentialRequest_requested_at_tag 10
-#define portunus_v1_ProvisionCredentialResponse_member_uuid_tag 1
+#define portunus_v1_ProvisionCredentialResponse_credential_id_tag 1
 #define portunus_v1_ProvisionCredentialResponse_status_tag 2
 #define portunus_v1_ProvisionCredentialResponse_detail_tag 3
 
@@ -279,7 +282,7 @@ X(a, STATIC,   SINGULAR, STRING,   server_time,       4)
 
 #define portunus_v1_AccessRequest_FIELDLIST(X, a) \
 X(a, STATIC,   SINGULAR, STRING,   module_id,         1) \
-X(a, STATIC,   SINGULAR, STRING,   credential_id,     2) \
+X(a, STATIC,   SINGULAR, STRING,   card_uid,          2) \
 X(a, STATIC,   OPTIONAL, BOOL,     door_closed,       3) \
 X(a, STATIC,   SINGULAR, STRING,   requested_at,      4) \
 X(a, STATIC,   SINGULAR, BYTES,    nonce,             5)
@@ -306,7 +309,7 @@ X(a, STATIC,   SINGULAR, STRING,   requested_at,     10)
 #define portunus_v1_ProvisionCredentialRequest_DEFAULT NULL
 
 #define portunus_v1_ProvisionCredentialResponse_FIELDLIST(X, a) \
-X(a, STATIC,   SINGULAR, STRING,   member_uuid,       1) \
+X(a, STATIC,   SINGULAR, STRING,   credential_id,     1) \
 X(a, STATIC,   SINGULAR, UENUM,    status,            2) \
 X(a, STATIC,   SINGULAR, STRING,   detail,            3)
 #define portunus_v1_ProvisionCredentialResponse_CALLBACK NULL

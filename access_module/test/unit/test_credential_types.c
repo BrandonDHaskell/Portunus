@@ -125,7 +125,7 @@ void test_log_id_is_lowercase_and_distinct(void) {
 static const uint8_t UID10[] = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77, 0x88, 0x99};
 
 /* CT-11: a 10-byte UID formats to 29 chars, which with the NUL fills the
- * 30-byte AccessRequest.credential_id (COMP-03 asserts the proto side). */
+ * 30-byte AccessRequest.card_uid (COMP-03 asserts the proto side). */
 void test_hex_ten_byte_uid_is_29_chars(void) {
     credential_t c = make(UID10, 10);
     char buf[CREDENTIAL_UID_HEX_STR_LEN];

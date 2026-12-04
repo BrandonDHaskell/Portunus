@@ -32,8 +32,8 @@ func TestDecide_AllowAll_RecordsGrantEvent(t *testing.T) {
 	)
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "door-001",
-		CredentialID: "AABBCCDD",
+		ModuleID: "door-001",
+		CardUID:  "AABBCCDD",
 	})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -68,8 +68,8 @@ func TestDecide_MisconfiguredService_ReturnsError(t *testing.T) {
 	// Neither memberAccessStore nor moduleAuthStore is set — service is misconfigured.
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "door-001",
-		CredentialID: "04:AA:BB:CC",
+		ModuleID: "door-001",
+		CardUID:  "04:AA:BB:CC",
 	})
 	if err == nil {
 		t.Fatal("expected error from misconfigured service, got nil")
@@ -145,8 +145,8 @@ func TestDecide_UnknownModule_RecordsDenyEvent(t *testing.T) {
 	)
 
 	resp, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "rogue-device",
-		CredentialID: "AABBCCDD",
+		ModuleID: "rogue-device",
+		CardUID:  "AABBCCDD",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -178,9 +178,9 @@ func TestDecide_DoorClosedPassedThrough(t *testing.T) {
 
 	closed := true
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "door-001",
-		CredentialID: "AABBCCDD",
-		DoorClosed:   &closed,
+		ModuleID:   "door-001",
+		CardUID:    "AABBCCDD",
+		DoorClosed: &closed,
 	})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -202,9 +202,9 @@ func TestDecide_RequestedAtParsed(t *testing.T) {
 	)
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "door-001",
-		CredentialID: "AABBCCDD",
-		RequestedAt:  "2026-02-15T12:00:00Z",
+		ModuleID:    "door-001",
+		CardUID:     "AABBCCDD",
+		RequestedAt: "2026-02-15T12:00:00Z",
 	})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -231,8 +231,8 @@ func TestDecide_MultipleDecisions_AllRecorded(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		_, _ = svc.Decide(ctx, types.AccessRequest{
-			ModuleID:     "door-001",
-			CredentialID: "AABBCCDD",
+			ModuleID: "door-001",
+			CardUID:  "AABBCCDD",
 		})
 	}
 
@@ -248,7 +248,7 @@ func TestDecide_MissingModuleID_NoEventRecorded(t *testing.T) {
 	svc, es := newTestAccessService(nil, service.AccessPolicy{})
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		CredentialID: "AABBCCDD",
+		CardUID: "AABBCCDD",
 	})
 	if err == nil {
 		t.Fatal("expected error for missing module_id")
@@ -301,7 +301,7 @@ func TestDecide_MissingCredentialID_NoEventRecorded(t *testing.T) {
 		ModuleID: "door-001",
 	})
 	if err == nil {
-		t.Fatal("expected error for missing credential_id")
+		t.Fatal("expected error for missing card_uid")
 	}
 
 	if len(es.Events()) != 0 {

@@ -38,9 +38,9 @@ func TestDecide_RecordsMatchedMember(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, tapDoor1, service.ReasonAuthorizationRevoked, true},
-		{"unknown card", nil, types.AccessRequest{ModuleID: "door-1", CredentialID: "04:00:00:99"}, service.ReasonCredentialNotFound, false},
-		{"unreadable card", nil, types.AccessRequest{ModuleID: "door-1", CredentialID: "nope"}, service.ReasonInvalidCredentialFormat, false},
-		{"unknown module", nil, types.AccessRequest{ModuleID: "door-9", CredentialID: "04:AA:BB:CC"}, service.ReasonUnknownModule, false},
+		{"unknown card", nil, types.AccessRequest{ModuleID: "door-1", CardUID: "04:00:00:99"}, service.ReasonCredentialNotFound, false},
+		{"unreadable card", nil, types.AccessRequest{ModuleID: "door-1", CardUID: "nope"}, service.ReasonInvalidCredentialFormat, false},
+		{"unknown module", nil, types.AccessRequest{ModuleID: "door-9", CardUID: "04:AA:BB:CC"}, service.ReasonUnknownModule, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newBranchFixture(t)

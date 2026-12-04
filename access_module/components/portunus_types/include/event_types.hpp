@@ -88,7 +88,7 @@ typedef struct {
  * the decision without needing to know about protobuf or HTTP.
  */
 typedef struct {
-    char     credential_id[30];        /**< FNV-1a log fingerprint of the credential (never raw UID) */
+    char     card_fingerprint[30]; /**< FNV-1a log fingerprint of the credential (never raw UID) */
     char     reason[33];               /**< Server reason code, e.g. "allow_all" */
     bool     granted;                  /**< true = access granted */
     bool     known;                    /**< true = module is registered on server */
@@ -141,7 +141,7 @@ typedef struct {
  * Published by server_comm after the server responds to ProvisionCredentialRequest.
  */
 typedef struct {
-    char                      member_uuid[37]; /**< Assigned UUID — non-empty on SUCCESS */
+    char                      credential_id[37]; /**< Assigned UUID — non-empty on SUCCESS */
     provision_result_reason_t reason;
     char                      detail[64];      /**< Human-readable detail from server */
 } event_provision_result_t;

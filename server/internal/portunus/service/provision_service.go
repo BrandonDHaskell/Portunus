@@ -68,7 +68,7 @@ func (s *ProvisionService) Provision(
 	}
 
 	// Both cards are hashed the one canonical way (hazard #1).
-	credHash := HashCredentialID(req.CredentialUID, s.credentialHashSecret)
+	credHash := HashCardUID(req.CredentialUID, s.credentialHashSecret)
 
 	known, err := s.registry.IsKnown(ctx, moduleID)
 	if err != nil {
@@ -138,7 +138,7 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 		return respond(types.ProvisionStatusUnauthorized, "sponsor_required",
 			"a sponsor must scan first: update this PEU's firmware")
 	}
-	sponsorHash := HashCredentialID(sponsorUID, s.credentialHashSecret)
+	sponsorHash := HashCardUID(sponsorUID, s.credentialHashSecret)
 	if bytes.Equal(sponsorHash, credHash) {
 		return respond(types.ProvisionStatusUnauthorized, "same_card", "the sponsor and the member cards are the same")
 	}

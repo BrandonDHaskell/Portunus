@@ -23,26 +23,26 @@ func FuzzParseCredentialUID(f *testing.F) {
 	}
 	secret := []byte("fuzz-credential-hash-secret")
 	f.Fuzz(func(t *testing.T, s string) {
-		uid, err := service.ParseCredentialUID(s)
+		uid, err := service.ParseCardUID(s)
 		if err != nil {
 			if uid != nil {
-				t.Fatalf("ParseCredentialUID(%q) returned bytes %x with error %v", s, uid, err)
+				t.Fatalf("ParseCardUID(%q) returned bytes %x with error %v", s, uid, err)
 			}
 			return
 		}
 		if len(uid) < 1 || len(uid) > 10 {
-			t.Fatalf("ParseCredentialUID(%q) accepted %d bytes", s, len(uid))
+			t.Fatalf("ParseCardUID(%q) accepted %d bytes", s, len(uid))
 		}
 		parts := make([]string, len(uid))
 		for i, b := range uid {
 			parts[i] = fmt.Sprintf("%02X", b)
 		}
 		canonical := strings.Join(parts, ":")
-		again, err := service.ParseCredentialUID(canonical)
+		again, err := service.ParseCardUID(canonical)
 		if err != nil || !bytes.Equal(again, uid) {
 			t.Fatalf("canonical form %q of %q re-parsed to %x, %v; want %x", canonical, s, again, err, uid)
 		}
-		if !bytes.Equal(service.HashCredentialID(uid, secret), service.HashCredentialID(again, secret)) {
+		if !bytes.Equal(service.HashCardUID(uid, secret), service.HashCardUID(again, secret)) {
 			t.Fatalf("hash of %q differs from hash of its canonical form %q", s, canonical)
 		}
 	})

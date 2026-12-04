@@ -23,7 +23,7 @@ func TestDeviceAuthFailures_HTTP(t *testing.T) {
 
 	jsonBody := []byte(`{"module_id":"door-stale","uptime_s":1}`)
 	h.device("/v1/heartbeat", "application/json", jsonBody, signBody("old-secret", jsonBody))
-	protoBody := mustProto(t, &pb.AccessRequest{ModuleId: "door-stale", CredentialId: "04:A3:2B:1C"})
+	protoBody := mustProto(t, &pb.AccessRequest{ModuleId: "door-stale", CardUid: "04:A3:2B:1C"})
 	h.device("/v1/access_request", protoCT, protoBody, signBody("old-secret", protoBody))
 	h.device("/v1/heartbeat", "application/json", []byte(`{"module_id":"door-nosig"}`), "")
 	h.device("/v1/heartbeat", "application/json", []byte(`not json`), "bad")

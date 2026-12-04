@@ -108,7 +108,7 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 			UUID string `json:"uuid"`
 		} `json:"member"`
 	}
-	decodeJSON(t, f.rest(http.MethodPost, "/admin/v1/members", map[string]any{"credential_id": "04:44:55:66"}, f.Admin), &created)
+	decodeJSON(t, f.rest(http.MethodPost, "/admin/v1/members", map[string]any{"card_uid": "04:44:55:66"}, f.Admin), &created)
 	m := created.Member.UUID
 	f.rest(http.MethodPost, "/admin/v1/members/"+m+"/disable", nil, f.Admin)
 	f.rest(http.MethodPost, "/admin/v1/members/"+m+"/archive", nil, f.Admin)

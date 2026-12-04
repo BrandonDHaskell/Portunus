@@ -119,8 +119,10 @@ message AccessRequest {
   // Unique identifier for the access module (required).
   string module_id = 1;
 
-  // Hex-encoded credential UID, e.g. "04:A3:2B:1C" (required).
-  string credential_id = 2;
+  // The card's raw UID, hex-encoded, e.g. "04:A3:2B:1C" (required). Renamed
+  // from credential_id, keeping its number: "credential ID" now names the
+  // server's opaque credential record ID, which a device never sees.
+  string card_uid = 2;
 
   // Reed-switch state at the moment of the read.
   optional bool door_closed = 3;
@@ -223,8 +225,9 @@ message ProvisionCredentialRequest {
 //
 // Server Go equivalent: types.ProvisionCredentialResponse
 message ProvisionCredentialResponse {
-  // UUID assigned to the new member record.  Non-empty on PENDING_CREATED.
-  string member_uuid   = 1;
+  // The new or reactivated credential's opaque ID (a UUID), the key an
+  // external system uses for it. Renamed from member_uuid, keeping its number.
+  string credential_id = 1;
 
   ProvisionStatus status = 2;
 

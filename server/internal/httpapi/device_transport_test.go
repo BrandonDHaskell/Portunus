@@ -144,14 +144,14 @@ func TestHTTPAccess_ReplayProtection(t *testing.T) {
 	nonce := bytes.Repeat([]byte{0xAB}, 16)
 
 	t.Run("missing nonce is 401", func(t *testing.T) {
-		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CredentialID: "04:A3:2B:1C", RequestedAt: now})
+		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C", RequestedAt: now})
 		resp := h.device("/v1/access_request", "application/json", b, sig)
 		if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp) != "missing_nonce" {
 			t.Fatalf("got %d, want 401 missing_nonce", resp.StatusCode)
 		}
 	})
 	t.Run("fresh nonce accepted, replay rejected", func(t *testing.T) {
-		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CredentialID: "04:A3:2B:1C", RequestedAt: now, Nonce: nonce})
+		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C", RequestedAt: now, Nonce: nonce})
 		if resp := h.device("/v1/access_request", "application/json", b, sig); resp.StatusCode != http.StatusOK {
 			t.Fatalf("first request: got %d, want 200", resp.StatusCode)
 		}
@@ -162,13 +162,13 @@ func TestHTTPAccess_ReplayProtection(t *testing.T) {
 	})
 	t.Run("stale timestamp rejected", func(t *testing.T) {
 		stale := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
-		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CredentialID: "04:A3:2B:1C", RequestedAt: stale, Nonce: bytes.Repeat([]byte{0x01}, 16)})
+		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C", RequestedAt: stale, Nonce: bytes.Repeat([]byte{0x01}, 16)})
 		if resp := h.device("/v1/access_request", "application/json", b, sig); resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("got %d, want 401", resp.StatusCode)
 		}
 	})
 	t.Run("missing timestamp rejected", func(t *testing.T) {
-		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CredentialID: "04:A3:2B:1C", Nonce: bytes.Repeat([]byte{0x02}, 16)})
+		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C", Nonce: bytes.Repeat([]byte{0x02}, 16)})
 		if resp := h.device("/v1/access_request", "application/json", b, sig); resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("got %d, want 401", resp.StatusCode)
 		}
@@ -178,7 +178,7 @@ func TestHTTPAccess_ReplayProtection(t *testing.T) {
 func TestHTTPAccess_NonceRequiredWithoutReplayStore(t *testing.T) {
 	h := newHarness(t, harnessOptions{HMACSecret: deviceSecret, AllowAll: true})
 	h.seedKnownModule("door-001")
-	b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CredentialID: "04:A3:2B:1C"})
+	b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C"})
 	resp := h.device("/v1/access_request", "application/json", b, sig)
 	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp) != "missing_nonce" {
 		t.Fatalf("got %d, want 401 missing_nonce", resp.StatusCode)
@@ -245,7 +245,7 @@ func TestProtobuf_AccessGrantedAndDoorClosedRecorded(t *testing.T) {
 
 	closed := true
 	resp := h.device("/v1/access_request", protoCT, mustProto(t, &pb.AccessRequest{
-		ModuleId: "door-001", CredentialId: "04:A3:2B:1C", DoorClosed: &closed,
+		ModuleId: "door-001", CardUid: "04:A3:2B:1C", DoorClosed: &closed,
 	}), "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
@@ -267,7 +267,7 @@ func TestProtobuf_AccessGrantedAndDoorClosedRecorded(t *testing.T) {
 
 func TestProtobuf_AccessUnknownModule_403WithProtoBody(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	resp := h.device("/v1/access_request", protoCT, mustProto(t, &pb.AccessRequest{ModuleId: "ghost", CredentialId: "04:A3:2B:1C"}), "")
+	resp := h.device("/v1/access_request", protoCT, mustProto(t, &pb.AccessRequest{ModuleId: "ghost", CardUid: "04:A3:2B:1C"}), "")
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("status %d, want 403", resp.StatusCode)
 	}
@@ -290,7 +290,7 @@ func TestProtobuf_ProvisionCapture(t *testing.T) {
 	}
 	var got pb.ProvisionCredentialResponse
 	readProtoResp(t, resp, &got)
-	if got.GetMemberUuid() == "" || got.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_ENROLLED {
+	if got.GetCredentialId() == "" || got.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_ENROLLED {
 		t.Fatalf("unexpected %+v", &got)
 	}
 }
@@ -363,18 +363,18 @@ func TestTransportParity_AccessDecision(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			// HTTP JSON
 			resp := h.device("/v1/access_request", "application/json",
-				mustJSON(t, types.AccessRequest{ModuleID: tc.module, CredentialID: tc.cred}), "")
+				mustJSON(t, types.AccessRequest{ModuleID: tc.module, CardUID: tc.cred}), "")
 			var js types.AccessResponse
 			if err := json.NewDecoder(resp.Body).Decode(&js); err != nil {
 				t.Fatalf("json decode: %v", err)
 			}
 			// HTTP protobuf
 			resp = h.device("/v1/access_request", protoCT,
-				mustProto(t, &pb.AccessRequest{ModuleId: tc.module, CredentialId: tc.cred}), "")
+				mustProto(t, &pb.AccessRequest{ModuleId: tc.module, CardUid: tc.cred}), "")
 			var pr pb.AccessResponse
 			readProtoResp(t, resp, &pr)
 			// gRPC
-			gr, err := gs.RequestAccess(context.Background(), &pb.AccessRequest{ModuleId: tc.module, CredentialId: tc.cred})
+			gr, err := gs.RequestAccess(context.Background(), &pb.AccessRequest{ModuleId: tc.module, CardUid: tc.cred})
 			if err != nil {
 				t.Fatalf("gRPC: %v", err)
 			}
@@ -436,11 +436,11 @@ func TestProvision_SponsorShownOnMember(t *testing.T) {
 	var m struct {
 		Member types.MemberInfo `json:"member"`
 	}
-	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/members/"+got.GetMemberUuid(), nil, h.Admin), &m)
+	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/members/"+got.GetCredentialId(), nil, h.Admin), &m)
 	if m.Member.SponsoredByUUID != sponsor || m.Member.EnrolledAtModuleID != "pm-0000000000c1" || m.Member.State != "created" {
 		t.Fatalf("member = %+v", m.Member)
 	}
-	if _, body := h.getPage("/admin/ui/members/"+got.GetMemberUuid(), h.Admin); !strings.Contains(body, `id="member-sponsor"`) || !strings.Contains(body, sponsor) {
+	if _, body := h.getPage("/admin/ui/members/"+got.GetCredentialId(), h.Admin); !strings.Contains(body, `id="member-sponsor"`) || !strings.Contains(body, sponsor) {
 		t.Error("the member page does not name its sponsor")
 	}
 }

@@ -5,9 +5,9 @@ package service_test
 // database with the production schema applied via the migration runner.
 
 import (
-	"errors"
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"strings"
 	"testing"
@@ -89,7 +89,7 @@ func TestAccessService_MemberPath_Granted(t *testing.T) {
 	moduleID := "module-a"
 	const uidStr = "04:01:00:01"
 
-	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x01}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x01}, nil)
 
 	seedModule(t, dbConn, moduleID)
 	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
@@ -107,8 +107,8 @@ func TestAccessService_MemberPath_Granted(t *testing.T) {
 	svc.SetDoorAuthStore(moStore)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{
-		ModuleID:     moduleID,
-		CredentialID: uidStr,
+		ModuleID: moduleID,
+		CardUID:  uidStr,
 	})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -129,7 +129,7 @@ func TestAccessService_MemberPath_NoAuthorization(t *testing.T) {
 	seedModule(t, dbConn, "module-a")
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000002"
-	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x02}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x02}, nil)
 
 	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
@@ -147,7 +147,7 @@ func TestAccessService_MemberPath_NoAuthorization(t *testing.T) {
 	svc.SetMemberAccessStore(maStore)
 	svc.SetDoorAuthStore(moStore)
 
-	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: "module-a", CredentialID: "04:01:00:02"})
+	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: "module-a", CardUID: "04:01:00:02"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -167,7 +167,7 @@ func TestAccessService_MemberPath_RevokedAuthorization(t *testing.T) {
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000003"
 	moduleID := "module-a"
-	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x03}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x03}, nil)
 
 	seedModule(t, dbConn, moduleID)
 	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
@@ -190,7 +190,7 @@ func TestAccessService_MemberPath_RevokedAuthorization(t *testing.T) {
 	svc.SetMemberAccessStore(maStore)
 	svc.SetDoorAuthStore(moStore)
 
-	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:03"})
+	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:03"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -212,7 +212,7 @@ func TestAccessService_MemberPath_ExpiredAuthorization(t *testing.T) {
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000004"
 	moduleID := "module-a"
-	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x04}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x04}, nil)
 
 	pastExpiry := time.Now().UTC().Add(-24 * time.Hour)
 
@@ -229,7 +229,7 @@ func TestAccessService_MemberPath_ExpiredAuthorization(t *testing.T) {
 	svc.SetMemberAccessStore(maStore)
 	svc.SetDoorAuthStore(moStore)
 
-	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:04"})
+	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:04"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -249,7 +249,7 @@ func TestAccessService_MemberPath_InactiveMember(t *testing.T) {
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000005"
 	moduleID := "module-a"
-	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x05}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x05}, nil)
 
 	seedModule(t, dbConn, moduleID)
 	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
@@ -272,7 +272,7 @@ func TestAccessService_MemberPath_InactiveMember(t *testing.T) {
 	svc.SetMemberAccessStore(maStore)
 	svc.SetDoorAuthStore(moStore)
 
-	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:05"})
+	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:05"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -292,7 +292,7 @@ func TestAccessService_MemberPath_DisabledMember(t *testing.T) {
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000006"
 	moduleID := "module-a"
-	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x06}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x06}, nil)
 
 	seedModule(t, dbConn, moduleID)
 	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
@@ -310,7 +310,7 @@ func TestAccessService_MemberPath_DisabledMember(t *testing.T) {
 	svc.SetMemberAccessStore(maStore)
 	svc.SetDoorAuthStore(moStore)
 
-	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:06"})
+	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:06"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -334,7 +334,7 @@ func TestAccessService_MemberPath_UnknownCredential(t *testing.T) {
 	svc.SetMemberAccessStore(maStore)
 	svc.SetDoorAuthStore(moStore)
 
-	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: "module-a", CredentialID: "04:FF:FF:FF"})
+	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: "module-a", CardUID: "04:FF:FF:FF"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -356,7 +356,7 @@ func TestAccessService_MemberPath_UpdatesLastAccess(t *testing.T) {
 
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000007"
 	moduleID := "module-a"
-	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x07}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x07}, nil)
 
 	seedModule(t, dbConn, moduleID)
 	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
@@ -377,7 +377,7 @@ func TestAccessService_MemberPath_UpdatesLastAccess(t *testing.T) {
 	svc.SetDoorAuthStore(moStore)
 	svc.SetAuditStore(sqlitestore.NewAuditStore(dbConn, writer))
 
-	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:01:00:07"})
+	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:07"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -448,7 +448,7 @@ func TestMemberAccessService_Enroll_DuplicateActive(t *testing.T) {
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
 	svc := service.NewMemberAccessService(maStore, nil)
 
-	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x08}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x08}, nil)
 	if _, err := svc.Enroll(ctx, "", credHash, nil, nil); err != nil {
 		t.Fatalf("Enroll m1: %v", err)
 	}
@@ -464,7 +464,7 @@ func TestMemberAccessService_Enroll_DuplicateInactive(t *testing.T) {
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
 	svc := service.NewMemberAccessService(maStore, nil)
 
-	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x09}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x09}, nil)
 	m1, err := svc.Enroll(ctx, "", credHash, nil, nil)
 	if err != nil {
 		t.Fatalf("Enroll: %v", err)
@@ -481,7 +481,7 @@ func TestMemberAccessService_Enroll_DuplicateInactive(t *testing.T) {
 
 // TestAccess_FirmwareEnrolledCredential_IsGranted proves that a credential
 // enrolled the way the provisioning console enrolls it (server receives raw UID
-// bytes and applies HashCredentialID) is subsequently granted when the access
+// bytes and applies HashCardUID) is subsequently granted when the access
 // module taps the same card and sends the colon-formatted UID string.
 //
 // Keep the "firmware side" block annotated — it is the mirror of
@@ -499,7 +499,7 @@ func TestAccess_FirmwareEnrolledCredential_IsGranted(t *testing.T) {
 	// ── Firmware side (mirrors provisioning_fsm.cpp Scan 2 + server_comm handle_provision) ──
 	// The device sends raw UID bytes in credential_uid; the server hashes them.
 	rawUID := []byte{0x04, 0xA3, 0x2B, 0x1C}
-	enrolledHash := service.HashCredentialID(rawUID, secret)
+	enrolledHash := service.HashCardUID(rawUID, secret)
 	// ── End firmware side ──
 
 	seedModule(t, dbConn, moduleID)
@@ -516,11 +516,11 @@ func TestAccess_FirmwareEnrolledCredential_IsGranted(t *testing.T) {
 	svc.SetDoorAuthStore(moStore)
 	svc.SetCredentialHashSecret(secret)
 
-	// ── Door side (mirrors system_fsm + server_comm credential_id encoding) ──
+	// ── Door side (mirrors system_fsm + server_comm card_uid encoding) ──
 	// credential_uid_to_hex produces "04:A3:2B:1C" for rawUID above.
 	resp, err := svc.Decide(ctx, types.AccessRequest{
-		ModuleID:     moduleID,
-		CredentialID: "04:A3:2B:1C",
+		ModuleID: moduleID,
+		CardUID:  "04:A3:2B:1C",
 	})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -552,7 +552,7 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 	seedModule(t, dbConn, moduleID)
 	memberUUID := "cccccccc-0000-4000-8000-000000000001"
 
-	credHash := service.HashCredentialID([]byte{0x04, 0xBB, 0xCC, 0xDD}, nil)
+	credHash := service.HashCardUID([]byte{0x04, 0xBB, 0xCC, 0xDD}, nil)
 
 	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
@@ -574,8 +574,8 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 	}
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{
-		ModuleID:     moduleID,
-		CredentialID: "04:BB:CC:DD",
+		ModuleID: moduleID,
+		CardUID:  "04:BB:CC:DD",
 	})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -602,7 +602,7 @@ func TestAccessService_CreatedMember_DeniedWhateverRowsExist(t *testing.T) {
 	secret := []byte("pending-test-secret")
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", service.HashCredentialID([]byte{0x04, 0x11, 0x22, 0x33}, secret), nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", service.HashCardUID([]byte{0x04, 0x11, 0x22, 0x33}, secret), nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if _, err := dbConn.Exec(`INSERT INTO door_authorizations(member_uuid, door_id, granted_at_ms) VALUES (?, ?, 0)`, memberUUID, moduleID); err != nil {
@@ -614,7 +614,7 @@ func TestAccessService_CreatedMember_DeniedWhateverRowsExist(t *testing.T) {
 	svc.SetDoorAuthStore(moStore)
 	svc.SetCredentialHashSecret(secret)
 
-	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CredentialID: "04:11:22:33"})
+	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:11:22:33"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}

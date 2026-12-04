@@ -57,7 +57,7 @@ func newDoorFixture(t *testing.T) doorFixture {
 	if _, err := f.admin.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "front", Name: "Front"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	if err := members.CreateMember(ctx, doorMember, "", service.HashCredentialID([]byte{0x04, 0xDD, 0xEE, 0x01}, doorSecret), nil, nil); err != nil {
+	if err := members.CreateMember(ctx, doorMember, "", service.HashCardUID([]byte{0x04, 0xDD, 0xEE, 0x01}, doorSecret), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.auth.GrantAuthorization(ctx, grantActor(), doorMember, "front", nil); err != nil {
@@ -76,7 +76,7 @@ func (f doorFixture) commissionACU(t *testing.T, moduleID, doorID string) {
 
 func (f doorFixture) tap(t *testing.T, moduleID string) types.AccessResponse {
 	t.Helper()
-	resp, err := f.access.Decide(context.Background(), types.AccessRequest{ModuleID: moduleID, CredentialID: "04:DD:EE:01"})
+	resp, err := f.access.Decide(context.Background(), types.AccessRequest{ModuleID: moduleID, CardUID: "04:DD:EE:01"})
 	if err != nil {
 		t.Fatalf("Decide(%s): %v", moduleID, err)
 	}
@@ -213,7 +213,7 @@ func TestDoorAccess_DoorLookupErrorFailsClosed(t *testing.T) {
 	svc.SetDoorAuthStore(failingResolveStore{sqlitestore.NewDoorAuthorizationStore(f.conn, f.w)})
 	svc.SetCredentialHashSecret(doorSecret)
 
-	resp, err := svc.Decide(context.Background(), types.AccessRequest{ModuleID: "ac-0000000000f8", CredentialID: "04:DD:EE:01"})
+	resp, err := svc.Decide(context.Background(), types.AccessRequest{ModuleID: "ac-0000000000f8", CardUID: "04:DD:EE:01"})
 	if !errors.Is(err, errBoom) || resp.Granted {
 		t.Fatalf("Decide = %+v, %v; want errBoom and no grant", resp, err)
 	}

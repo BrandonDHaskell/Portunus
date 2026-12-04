@@ -6,7 +6,7 @@ package types
 // hex UID (e.g. "04:A3:2B:1C"); the server hashes it, and callers never
 // supply a hash (hazard #1).
 type EnrollMemberRequest struct {
-	CredentialID        string `json:"credential_id"`
+	CardUID             string `json:"card_uid"`
 	ExpiresAt           string `json:"expires_at,omitempty"`            // RFC 3339; omit for no hard deadline
 	InactivityLimitDays *int   `json:"inactivity_limit_days,omitempty"` // nil = no inactivity policy
 }

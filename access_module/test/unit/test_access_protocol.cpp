@@ -277,13 +277,13 @@ void test_fill_decision(void) {
     memset(&d, 0xA5, sizeof d);
     const std::string long_reason(40, 'r');
     proto_fill_decision(&d, "1a2b3c4d", true, true, long_reason.c_str());
-    TEST_ASSERT_EQUAL_STRING("1a2b3c4d", d.credential_id);
+    TEST_ASSERT_EQUAL_STRING("1a2b3c4d", d.card_fingerprint);
     TEST_ASSERT_EQUAL_STRING(std::string(sizeof d.reason - 1, 'r').c_str(), d.reason);
     TEST_ASSERT_TRUE(d.granted);
     TEST_ASSERT_TRUE(d.known);
 
     proto_fill_decision(&d, nullptr, false, false, nullptr);
-    TEST_ASSERT_EQUAL_STRING("", d.credential_id);
+    TEST_ASSERT_EQUAL_STRING("", d.card_fingerprint);
     TEST_ASSERT_EQUAL_STRING("", d.reason);
     TEST_ASSERT_FALSE(d.granted);
 }

@@ -30,7 +30,7 @@ type auditState struct {
 }
 
 var (
-	ErrInvalidCredentialID = errors.New("credential_id is required")
+	ErrInvalidCardUID = errors.New("card_uid is required")
 )
 
 type AccessPolicy struct {
@@ -138,13 +138,13 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 	now := time.Now().UTC()
 
 	moduleID := strings.TrimSpace(req.ModuleID)
-	credentialID := strings.TrimSpace(req.CredentialID)
+	cardUID := strings.TrimSpace(req.CardUID)
 
 	if moduleID == "" {
 		return types.AccessResponse{}, ErrInvalidModuleID
 	}
-	if credentialID == "" {
-		return types.AccessResponse{}, ErrInvalidCredentialID
+	if cardUID == "" {
+		return types.AccessResponse{}, ErrInvalidCardUID
 	}
 
 	known, err := s.registry.IsKnown(ctx, moduleID)
@@ -179,7 +179,7 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 		reason = ReasonAllowAll
 	} else if s.memberAccessStore != nil && s.doorAuthStore != nil {
 		// Member access + door authorization path (production path).
-		rawUID, parseErr := ParseCredentialUID(credentialID)
+		rawUID, parseErr := ParseCardUID(cardUID)
 		if parseErr != nil {
 			s.recordEvent(ctx, req, false, ReasonInvalidCredentialFormat, "", now)
 			return types.AccessResponse{
@@ -210,7 +210,7 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 			}, nil
 		}
 
-		credHash := HashCredentialID(rawUID, s.credentialHashSecret)
+		credHash := HashCardUID(rawUID, s.credentialHashSecret)
 		g, r, matched, err := s.decideMemberAccess(ctx, credHash, binding.DoorID, now)
 		if err != nil {
 			s.recordEvent(ctx, req, false, ReasonMemberLookupError, "", now)
@@ -272,10 +272,10 @@ func (s *AccessService) recordEvent(
 		rec.RequestedAt = t
 	}
 
-	credentialID := strings.TrimSpace(req.CredentialID)
-	if credentialID != "" {
-		if rawUID, err := ParseCredentialUID(credentialID); err == nil {
-			rec.CredentialHash = HashCredentialID(rawUID, s.credentialHashSecret)
+	cardUID := strings.TrimSpace(req.CardUID)
+	if cardUID != "" {
+		if rawUID, err := ParseCardUID(cardUID); err == nil {
+			rec.CredentialHash = HashCardUID(rawUID, s.credentialHashSecret)
 		}
 	}
 

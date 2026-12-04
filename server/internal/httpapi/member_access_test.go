@@ -22,7 +22,7 @@ func TestAdminREST_EnrollByUID_IsGrantedAtDoor(t *testing.T) {
 	h.seedKnownModule("door-rest")
 
 	resp := do(t, adminReq(t, http.MethodPost, h.TS.URL+"/admin/v1/members",
-		map[string]string{"credential_id": "04:A3:2B:1C"}, h.Admin))
+		map[string]string{"card_uid": "04:A3:2B:1C"}, h.Admin))
 	if resp.StatusCode != http.StatusCreated {
 		resp.Body.Close()
 		t.Fatalf("enroll: status %d, want 201", resp.StatusCode)
@@ -45,7 +45,7 @@ func TestAdminUI_EnrollByUID_IsGrantedAtDoor(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	h.seedKnownModule("door-ui")
 
-	resp := h.postForm("/admin/ui/members", url.Values{"credential_id": {"04:A3:2B:1C"}}, h.Admin)
+	resp := h.postForm("/admin/ui/members", url.Values{"card_uid": {"04:A3:2B:1C"}}, h.Admin)
 	resp.Body.Close()
 	loc := resp.Header.Get("Location")
 	if resp.StatusCode != http.StatusSeeOther || !strings.HasPrefix(loc, "/admin/ui/members/") || strings.Contains(loc, "ft=error") {
@@ -64,14 +64,14 @@ func TestAdminREST_Enroll_RejectsBadInput(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 
 	// A precomputed hash is never accepted: only the server may hash.
-	precomputed := hex.EncodeToString(service.HashCredentialID([]byte{0x04, 0xA3, 0x2B, 0x1C}, testCredentialHashSecret))
+	precomputed := hex.EncodeToString(service.HashCardUID([]byte{0x04, 0xA3, 0x2B, 0x1C}, testCredentialHashSecret))
 
 	cases := []struct {
 		name string
 		body any
 	}{
-		{"malformed uid", map[string]string{"credential_id": "04-A3-2B-1C"}},
-		{"empty uid", map[string]string{"credential_id": ""}},
+		{"malformed uid", map[string]string{"card_uid": "04-A3-2B-1C"}},
+		{"empty uid", map[string]string{"card_uid": ""}},
 		{"precomputed hash field", map[string]string{"credential_hash": precomputed}},
 	}
 	for _, tc := range cases {

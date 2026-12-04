@@ -32,7 +32,7 @@ const hmacHeaderKey = "x-portunus-sig"
 // proto/testdata/hmac_vectors.txt):
 //
 //	Heartbeat:  "heartbeat|{module_id}|{sequence}"
-//	Access:     "access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}"
+//	Access:     "access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}"
 //	Provision:  "provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}"
 //
 // The access and provision projections include the nonce (hex-encoded) and
@@ -48,7 +48,7 @@ func hmacProjection(req interface{}) ([]byte, error) {
 	case *pb.AccessRequest:
 		return []byte(fmt.Sprintf("access|%s|%s|%s|%s",
 			m.ModuleId,
-			m.CredentialId,
+			m.CardUid,
 			hex.EncodeToString(m.Nonce),
 			m.RequestedAt,
 		)), nil

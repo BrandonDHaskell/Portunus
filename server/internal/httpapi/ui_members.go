@@ -94,7 +94,7 @@ func (s *Server) handleUIMembersCreate(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	credHash, err := s.credentialHashFromUID(r.FormValue("credential_id"))
+	credHash, err := s.credentialHashFromUID(r.FormValue("card_uid"))
 	if err != nil {
 		flashRedirect(w, r, "/admin/ui/members/new", "Invalid card UID: use colon-separated hex, e.g. 04:A3:2B:1C.", "error")
 		return

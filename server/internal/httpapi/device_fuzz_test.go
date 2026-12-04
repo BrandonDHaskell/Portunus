@@ -34,10 +34,10 @@ func FuzzDeviceEndpoints(f *testing.F) {
 	}
 	now := time.Now().UTC().Format(time.RFC3339)
 	f.Add(uint8(0), seed(&pb.HeartbeatRequest{ModuleId: "door-001", Sequence: 1}), true, true, "")
-	f.Add(uint8(1), seed(&pb.AccessRequest{ModuleId: "door-001", CredentialId: "04:A3:2B:1C",
+	f.Add(uint8(1), seed(&pb.AccessRequest{ModuleId: "door-001", CardUid: "04:A3:2B:1C",
 		Nonce: bytes.Repeat([]byte{0xAB}, 16), RequestedAt: now}), true, true, "")
 	f.Add(uint8(2), seed(&pb.ProvisionCredentialRequest{ModuleId: "peu-001", CredentialUid: []byte{4, 0xA3}}), true, true, "")
-	f.Add(uint8(1), []byte(`{"module_id":"door-001","credential_id":"04:A3","nonce":"q80=","requested_at":"`+now+`"}`), false, true, "")
+	f.Add(uint8(1), []byte(`{"module_id":"door-001","card_uid":"04:A3","nonce":"q80=","requested_at":"`+now+`"}`), false, true, "")
 	f.Add(uint8(0), []byte{0x0a, 0xff, 0xff, 0xff, 0xff, 0x0f}, true, false, "00")
 
 	h := newHarness(f, harnessOptions{HMACSecret: fuzzHMACSecret, ReplayWindow: time.Minute})

@@ -365,8 +365,10 @@ type AccessRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Unique identifier for the access module (required).
 	ModuleId string `protobuf:"bytes,1,opt,name=module_id,json=moduleId,proto3" json:"module_id,omitempty"`
-	// Hex-encoded credential UID, e.g. "04:A3:2B:1C" (required).
-	CredentialId string `protobuf:"bytes,2,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	// The card's raw UID, hex-encoded, e.g. "04:A3:2B:1C" (required). Renamed
+	// from credential_id, keeping its number: "credential ID" now names the
+	// server's opaque credential record ID, which a device never sees.
+	CardUid string `protobuf:"bytes,2,opt,name=card_uid,json=cardUid,proto3" json:"card_uid,omitempty"`
 	// Reed-switch state at the moment of the read.
 	DoorClosed *bool `protobuf:"varint,3,opt,name=door_closed,json=doorClosed,proto3,oneof" json:"door_closed,omitempty"`
 	// Device-local timestamp of the read (ISO 8601 / RFC 3339).
@@ -419,9 +421,9 @@ func (x *AccessRequest) GetModuleId() string {
 	return ""
 }
 
-func (x *AccessRequest) GetCredentialId() string {
+func (x *AccessRequest) GetCardUid() string {
 	if x != nil {
-		return x.CredentialId
+		return x.CardUid
 	}
 	return ""
 }
@@ -652,9 +654,10 @@ func (x *ProvisionCredentialRequest) GetRequestedAt() string {
 // Server Go equivalent: types.ProvisionCredentialResponse
 type ProvisionCredentialResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// UUID assigned to the new member record.  Non-empty on PENDING_CREATED.
-	MemberUuid string          `protobuf:"bytes,1,opt,name=member_uuid,json=memberUuid,proto3" json:"member_uuid,omitempty"`
-	Status     ProvisionStatus `protobuf:"varint,2,opt,name=status,proto3,enum=portunus.v1.ProvisionStatus" json:"status,omitempty"`
+	// The new or reactivated credential's opaque ID (a UUID), the key an
+	// external system uses for it. Renamed from member_uuid, keeping its number.
+	CredentialId string          `protobuf:"bytes,1,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	Status       ProvisionStatus `protobuf:"varint,2,opt,name=status,proto3,enum=portunus.v1.ProvisionStatus" json:"status,omitempty"`
 	// Human-readable detail for duplicate/error cases (operator display).
 	Detail        string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -691,9 +694,9 @@ func (*ProvisionCredentialResponse) Descriptor() ([]byte, []int) {
 	return file_portunus_v1_portunus_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *ProvisionCredentialResponse) GetMemberUuid() string {
+func (x *ProvisionCredentialResponse) GetCredentialId() string {
 	if x != nil {
-		return x.MemberUuid
+		return x.CredentialId
 	}
 	return ""
 }
@@ -742,10 +745,10 @@ const file_portunus_v1_portunus_proto_rawDesc = "" +
 	"\x05known\x18\x02 \x01(\bR\x05known\x12\x1b\n" +
 	"\tmodule_id\x18\x03 \x01(\tR\bmoduleId\x12\x1f\n" +
 	"\vserver_time\x18\x04 \x01(\tR\n" +
-	"serverTime\"\xc0\x01\n" +
+	"serverTime\"\xb6\x01\n" +
 	"\rAccessRequest\x12\x1b\n" +
-	"\tmodule_id\x18\x01 \x01(\tR\bmoduleId\x12#\n" +
-	"\rcredential_id\x18\x02 \x01(\tR\fcredentialId\x12$\n" +
+	"\tmodule_id\x18\x01 \x01(\tR\bmoduleId\x12\x19\n" +
+	"\bcard_uid\x18\x02 \x01(\tR\acardUid\x12$\n" +
 	"\vdoor_closed\x18\x03 \x01(\bH\x00R\n" +
 	"doorClosed\x88\x01\x01\x12!\n" +
 	"\frequested_at\x18\x04 \x01(\tR\vrequestedAt\x12\x14\n" +
@@ -765,10 +768,9 @@ const file_portunus_v1_portunus_proto_rawDesc = "" +
 	"\x16sponsor_credential_uid\x18\b \x01(\fR\x14sponsorCredentialUid\x12\x14\n" +
 	"\x05nonce\x18\t \x01(\fR\x05nonce\x12!\n" +
 	"\frequested_at\x18\n" +
-	" \x01(\tR\vrequestedAtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\roperator_uuidR\x0fcredential_hashR\arole_idR\x17operator_credential_uidR\x0eprovision_mode\"\x8c\x01\n" +
-	"\x1bProvisionCredentialResponse\x12\x1f\n" +
-	"\vmember_uuid\x18\x01 \x01(\tR\n" +
-	"memberUuid\x124\n" +
+	" \x01(\tR\vrequestedAtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\roperator_uuidR\x0fcredential_hashR\arole_idR\x17operator_credential_uidR\x0eprovision_mode\"\x90\x01\n" +
+	"\x1bProvisionCredentialResponse\x12#\n" +
+	"\rcredential_id\x18\x01 \x01(\tR\fcredentialId\x124\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1c.portunus.v1.ProvisionStatusR\x06status\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail*\xcb\x03\n" +
 	"\x0fProvisionStatus\x12 \n" +

@@ -22,7 +22,7 @@ import (
 type staleLookupStore struct{ store.MemberAccessStore }
 
 func (s staleLookupStore) GetMemberByCredential(ctx context.Context, h []byte) (*store.MemberAccessRecord, error) {
-	if bytes.Equal(h, service.HashCredentialID(sponsorUID, testSecret)) {
+	if bytes.Equal(h, service.HashCardUID(sponsorUID, testSecret)) {
 		return s.MemberAccessStore.GetMemberByCredential(ctx, h)
 	}
 	return nil, store.ErrNotFound
@@ -64,7 +64,7 @@ func newProvFixture(t *testing.T) provFixture {
 func (f provFixture) member(t *testing.T, id string, uid []byte, state store.MemberState) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.ms.CreateMember(ctx, id, "", service.HashCredentialID(uid, testSecret), nil, nil); err != nil {
+	if err := f.ms.CreateMember(ctx, id, "", service.HashCardUID(uid, testSecret), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if state == store.MemberStateCreated {
@@ -150,7 +150,7 @@ func TestProvision_UnknownModule_CreatesNothing(t *testing.T) {
 	if resp.Known || resp.OK || resp.MemberUUID != "" {
 		t.Fatalf("unknown module response = %+v", resp)
 	}
-	if _, err := f.ms.GetMemberByCredential(context.Background(), service.HashCredentialID(provUID, testSecret)); !errors.Is(err, store.ErrNotFound) {
+	if _, err := f.ms.GetMemberByCredential(context.Background(), service.HashCardUID(provUID, testSecret)); !errors.Is(err, store.ErrNotFound) {
 		t.Fatal("a member was created for an unknown module")
 	}
 }
@@ -168,8 +168,8 @@ func TestProvision_SponsorEnrollsNewCard(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !bytes.Equal(rec.CredentialHash, service.HashCredentialID(provUID, testSecret)) {
-		t.Fatal("stored hash is not HashCredentialID(rawUID, secret)")
+	if !bytes.Equal(rec.CredentialHash, service.HashCardUID(provUID, testSecret)) {
+		t.Fatal("stored hash is not HashCardUID(rawUID, secret)")
 	}
 	if rec.State != store.MemberStateCreated || rec.SponsoredByUUID != sponsorMember || rec.EnrolledAtModuleID != testModuleID {
 		t.Fatalf("enrolled member = %+v", rec)
@@ -266,12 +266,12 @@ func TestProvision_SponsorRefusals(t *testing.T) {
 			if tt.setup != nil {
 				tt.setup(t, f)
 			}
-			before, _ := f.ms.GetMemberByCredential(ctx, service.HashCredentialID(provUID, testSecret))
+			before, _ := f.ms.GetMemberByCredential(ctx, service.HashCardUID(provUID, testSecret))
 			resp := f.provision(t, tt.req)
 			if resp.Status != tt.wantStatus || resp.MemberUUID != "" {
 				t.Fatalf("got %+v, want %s and no member", resp, tt.wantStatus)
 			}
-			after, _ := f.ms.GetMemberByCredential(ctx, service.HashCredentialID(provUID, testSecret))
+			after, _ := f.ms.GetMemberByCredential(ctx, service.HashCardUID(provUID, testSecret))
 			if (before == nil) != (after == nil) || (before != nil && before.State != after.State) {
 				t.Errorf("a refusal changed the member: %+v -> %+v", before, after)
 			}
@@ -327,7 +327,7 @@ func TestProvision_SponsorEnrolledCard_IsGrantedAtTheDoor(t *testing.T) {
 	if err := access.Validate(); err != nil {
 		t.Fatal(err)
 	}
-	got, err := access.Decide(ctx, types.AccessRequest{ModuleID: testModuleID, CredentialID: "04:A3:2B:1C"})
+	got, err := access.Decide(ctx, types.AccessRequest{ModuleID: testModuleID, CardUID: "04:A3:2B:1C"})
 	if err != nil || !got.Granted {
 		t.Fatalf("door decision for the sponsored card = %+v, %v; want granted", got, err)
 	}

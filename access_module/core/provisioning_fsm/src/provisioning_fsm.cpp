@@ -529,19 +529,19 @@ void ProvisioningFSM::handle_provision_result(const event_provision_result_t *re
     feedback_type_t fb;
     switch (result->reason) {
     case PROVISION_RESULT_ENROLLED:
-        ESP_LOGI(TAG, "Enrolled — member %s waits for a door", result->member_uuid);
+        ESP_LOGI(TAG, "Enrolled: credential %s waits for a door", result->credential_id);
         fb = feedback_type_t::PEU_RESULT_SUCCESS;
         break;
 
     case PROVISION_RESULT_REACTIVATED:
-        ESP_LOGI(TAG, "Reactivated — member %s is back", result->member_uuid);
+        ESP_LOGI(TAG, "Reactivated: credential %s is back", result->credential_id);
         fb = feedback_type_t::PEU_RESULT_SUCCESS;
         break;
 
     case PROVISION_RESULT_PENDING_CREATED:
         /* An old server that still runs the unsponsored capture path. */
-        ESP_LOGI(TAG, "Capture accepted — pending admin approval (member_uuid=%s)",
-                 result->member_uuid);
+        ESP_LOGI(TAG, "Capture accepted, pending admin approval (credential_id=%s)",
+                 result->credential_id);
         fb = feedback_type_t::PEU_RESULT_PENDING;
         break;
 

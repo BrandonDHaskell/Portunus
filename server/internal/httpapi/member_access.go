@@ -70,9 +70,9 @@ func (s *Server) handleAdminEnrollMember(w http.ResponseWriter, r *http.Request)
 		return
 	}
 
-	credHash, err := s.credentialHashFromUID(req.CredentialID)
+	credHash, err := s.credentialHashFromUID(req.CardUID)
 	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_credential_id", "credential_id must be colon-separated hex, e.g. 04:A3:2B:1C")
+		writeError(w, http.StatusBadRequest, "invalid_card_uid", "card_uid must be colon-separated hex, e.g. 04:A3:2B:1C")
 		return
 	}
 
@@ -201,12 +201,12 @@ func memberRecordToInfo(rec *store.MemberAccessRecord) types.MemberInfo {
 // credentialHashFromUID is the only way an admin path turns a typed UID into a
 // stored credential hash. Both the REST and UI attach handlers go through it so
 // they cannot drift from the door lookup in AccessService.Decide (hazard #1).
-func (s *Server) credentialHashFromUID(credentialID string) ([]byte, error) {
-	rawUID, err := service.ParseCredentialUID(credentialID)
+func (s *Server) credentialHashFromUID(cardUID string) ([]byte, error) {
+	rawUID, err := service.ParseCardUID(cardUID)
 	if err != nil {
 		return nil, err
 	}
-	return service.HashCredentialID(rawUID, s.credentialHashSecret), nil
+	return service.HashCardUID(rawUID, s.credentialHashSecret), nil
 }
 
 // reactivateRequest is the body of POST /admin/v1/members/{member_uuid}/reactivate.

@@ -56,7 +56,7 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 	audit := sqlitestore.NewAuditStore(conn, w)
 	svc := service.NewMemberAccessService(ma, audit)
 	ctx := service.WithRequestIP(context.Background(), "10.1.2.3:5555")
-	hash := service.HashCredentialID([]byte{0x04, 0x99}, []byte("s"))
+	hash := service.HashCardUID([]byte{0x04, 0x99}, []byte("s"))
 
 	rec, err := svc.Enroll(ctx, "adm", hash, nil, intPtr(30))
 	if err != nil {

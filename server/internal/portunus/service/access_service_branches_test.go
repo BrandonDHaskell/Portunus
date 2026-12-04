@@ -88,7 +88,7 @@ func newBranchFixture(t *testing.T) branchFixture {
 		member: "abababab-0000-4000-8000-000000000001",
 	}
 	seedModule(t, conn, "door-1")
-	if err := f.ma.CreateMember(ctx, f.member, "", service.HashCredentialID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret), nil, nil); err != nil {
+	if err := f.ma.CreateMember(ctx, f.member, "", service.HashCardUID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret), nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if _, err := f.mo.GrantAuthorization(ctx, f.member, "door-1", "", nil); err != nil {
@@ -114,7 +114,7 @@ func (f branchFixture) svc(devices store.DeviceStore, ma store.MemberAccessStore
 	return s
 }
 
-var tapDoor1 = types.AccessRequest{ModuleID: "door-1", CredentialID: "04:AA:BB:CC"}
+var tapDoor1 = types.AccessRequest{ModuleID: "door-1", CardUID: "04:AA:BB:CC"}
 
 func TestDecide_InvalidCredentialFormat_DeniedAndRecorded(t *testing.T) {
 	f := newBranchFixture(t)
@@ -122,7 +122,7 @@ func TestDecide_InvalidCredentialFormat_DeniedAndRecorded(t *testing.T) {
 	s := f.svc(nil, nil, nil, events)
 
 	for _, bad := range []string{"04-AA-BB-CC", "0x04AABBCC", "04::AA", "not a uid"} {
-		resp, err := s.Decide(context.Background(), types.AccessRequest{ModuleID: "door-1", CredentialID: bad})
+		resp, err := s.Decide(context.Background(), types.AccessRequest{ModuleID: "door-1", CardUID: bad})
 		if err != nil {
 			t.Fatalf("%q: Decide error %v, want a recorded deny", bad, err)
 		}
@@ -243,7 +243,7 @@ func TestDecide_EveryMemberState(t *testing.T) {
 func TestDecide_TrimsWhitespace(t *testing.T) {
 	f := newBranchFixture(t)
 	resp, err := f.svc(nil, nil, nil, memory.NewAccessEventStore()).Decide(context.Background(),
-		types.AccessRequest{ModuleID: "  door-1 ", CredentialID: " 04:aa:bb:cc\t"})
+		types.AccessRequest{ModuleID: "  door-1 ", CardUID: " 04:aa:bb:cc\t"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
@@ -313,15 +313,15 @@ func TestParseCredentialUID(t *testing.T) {
 		{"GG:A3", nil},
 	}
 	for _, tc := range cases {
-		got, err := service.ParseCredentialUID(tc.in)
+		got, err := service.ParseCardUID(tc.in)
 		if tc.want == nil {
 			if err == nil {
-				t.Errorf("ParseCredentialUID(%q) = %X, want error", tc.in, got)
+				t.Errorf("ParseCardUID(%q) = %X, want error", tc.in, got)
 			}
 			continue
 		}
 		if err != nil || !bytes.Equal(got, tc.want) {
-			t.Errorf("ParseCredentialUID(%q) = %X, %v; want %X", tc.in, got, err, tc.want)
+			t.Errorf("ParseCardUID(%q) = %X, %v; want %X", tc.in, got, err, tc.want)
 		}
 	}
 }

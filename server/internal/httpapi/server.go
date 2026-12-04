@@ -381,8 +381,8 @@ func (s *Server) handleAccessRequest(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, service.ErrInvalidModuleID):
 			writeError(w, http.StatusBadRequest, "invalid_module_id", err.Error())
 			return
-		case errors.Is(err, service.ErrInvalidCredentialID):
-			writeError(w, http.StatusBadRequest, "invalid_credential_id", err.Error())
+		case errors.Is(err, service.ErrInvalidCardUID):
+			writeError(w, http.StatusBadRequest, "invalid_card_uid", err.Error())
 			return
 		default:
 			s.logger.Printf("access_request error: %v", err)
@@ -391,7 +391,7 @@ func (s *Server) handleAccessRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if sig := devicesig.AccessResponseSig(s.hmacSecret, req.ModuleID, req.CredentialID, req.Nonce, resp.Granted); sig != "" {
+	if sig := devicesig.AccessResponseSig(s.hmacSecret, req.ModuleID, req.CardUID, req.Nonce, resp.Granted); sig != "" {
 		w.Header().Set("X-Portunus-Sig", sig)
 	}
 

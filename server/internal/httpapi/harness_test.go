@@ -252,9 +252,9 @@ func (h *harness) grant(memberUUID, doorID string) {
 
 // decide runs the door-side access decision exactly as a device request would
 // reach the service: the colon-formatted UID string the firmware sends.
-func (h *harness) decide(moduleID, credentialID string) types.AccessResponse {
+func (h *harness) decide(moduleID, cardUID string) types.AccessResponse {
 	h.t.Helper()
-	resp, err := h.Access.Decide(context.Background(), types.AccessRequest{ModuleID: moduleID, CredentialID: credentialID})
+	resp, err := h.Access.Decide(context.Background(), types.AccessRequest{ModuleID: moduleID, CardUID: cardUID})
 	if err != nil {
 		h.t.Fatalf("Decide: %v", err)
 	}
@@ -309,12 +309,12 @@ func (h *harness) seedPEU(moduleID string) {
 // every enrollment path produces. Test-only: members never change cards.
 func (h *harness) enroll(memberUUID, uid string) {
 	h.t.Helper()
-	raw, err := service.ParseCredentialUID(uid)
+	raw, err := service.ParseCardUID(uid)
 	if err != nil {
-		h.t.Fatalf("ParseCredentialUID(%q): %v", uid, err)
+		h.t.Fatalf("ParseCardUID(%q): %v", uid, err)
 	}
 	if _, err := h.Conn.Exec(`UPDATE member_access SET credential_hash = ? WHERE uuid = ?`,
-		service.HashCredentialID(raw, testCredentialHashSecret), memberUUID); err != nil {
+		service.HashCardUID(raw, testCredentialHashSecret), memberUUID); err != nil {
 		h.t.Fatalf("enroll %s: %v", memberUUID, err)
 	}
 }

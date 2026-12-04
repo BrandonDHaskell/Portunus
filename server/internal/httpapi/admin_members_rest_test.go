@@ -74,10 +74,10 @@ func TestAdminREST_MemberEnrollAndFirstDoor(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", "not-an-object", h.Admin), http.StatusBadRequest, "bad_json")
-	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"expires_at": "2030-01-01T00:00:00Z"}, h.Admin), http.StatusBadRequest, "invalid_credential_id")
-	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"credential_id": "04:A3:2B:1C", "expires_at": "tomorrow"}, h.Admin), http.StatusBadRequest, "invalid_expires_at")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"expires_at": "2030-01-01T00:00:00Z"}, h.Admin), http.StatusBadRequest, "invalid_card_uid")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"card_uid": "04:A3:2B:1C", "expires_at": "tomorrow"}, h.Admin), http.StatusBadRequest, "invalid_expires_at")
 
-	resp := h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"credential_id": "04:A3:2B:1C", "inactivity_limit_days": 30, "expires_at": "2030-01-01T00:00:00Z"}, h.Admin)
+	resp := h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"card_uid": "04:A3:2B:1C", "inactivity_limit_days": 30, "expires_at": "2030-01-01T00:00:00Z"}, h.Admin)
 	expectStatus(t, resp, http.StatusCreated, "")
 	var created struct {
 		Member types.MemberInfo `json:"member"`
@@ -173,7 +173,7 @@ func TestAdminREST_EnrollConflicts(t *testing.T) {
 		{"04:00:00:03", "duplicate_credential_inactive"},
 	}
 	for _, tc := range cases {
-		resp := h.rest(http.MethodPost, "/admin/v1/members", map[string]string{"credential_id": tc.uid}, h.Admin)
+		resp := h.rest(http.MethodPost, "/admin/v1/members", map[string]string{"card_uid": tc.uid}, h.Admin)
 		expectStatus(t, resp, http.StatusConflict, tc.code)
 	}
 }

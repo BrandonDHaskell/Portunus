@@ -45,7 +45,7 @@ func TestAdminREST_ActivateBootstrapsASponsor(t *testing.T) {
 	}
 	var prov pb.ProvisionCredentialResponse
 	readProtoResp(t, presp, &prov)
-	if prov.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_ENROLLED || prov.GetMemberUuid() == "" {
+	if prov.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_ENROLLED || prov.GetCredentialId() == "" {
 		t.Fatalf("an activated member could not sponsor: %+v", &prov)
 	}
 }

@@ -94,10 +94,10 @@ func (s *Server) SendHeartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*
 func (s *Server) RequestAccess(ctx context.Context, req *pb.AccessRequest) (*pb.AccessResponse, error) {
 	// Convert protobuf request → domain type.
 	domainReq := types.AccessRequest{
-		ModuleID:     req.GetModuleId(),
-		CredentialID: req.GetCredentialId(),
-		RequestedAt:  req.GetRequestedAt(),
-		Nonce:        req.GetNonce(),
+		ModuleID:    req.GetModuleId(),
+		CardUID:     req.GetCardUid(),
+		RequestedAt: req.GetRequestedAt(),
+		Nonce:       req.GetNonce(),
 	}
 	if req.DoorClosed != nil {
 		dc := req.GetDoorClosed()
@@ -110,8 +110,8 @@ func (s *Server) RequestAccess(ctx context.Context, req *pb.AccessRequest) (*pb.
 		switch {
 		case errors.Is(err, service.ErrInvalidModuleID):
 			return nil, status.Errorf(codes.InvalidArgument, "invalid module_id: %v", err)
-		case errors.Is(err, service.ErrInvalidCredentialID):
-			return nil, status.Errorf(codes.InvalidArgument, "invalid credential_id: %v", err)
+		case errors.Is(err, service.ErrInvalidCardUID):
+			return nil, status.Errorf(codes.InvalidArgument, "invalid card_uid: %v", err)
 		default:
 			s.logger.Printf("access_request gRPC error: %v", err)
 			return nil, status.Errorf(codes.Internal, "unexpected server error")
@@ -127,7 +127,7 @@ func (s *Server) RequestAccess(ctx context.Context, req *pb.AccessRequest) (*pb.
 		ServerTime: resp.ServerTime,
 	}
 
-	if sig := devicesig.AccessResponseSig(s.hmacSecret, domainReq.ModuleID, domainReq.CredentialID, domainReq.Nonce, resp.Granted); sig != "" {
+	if sig := devicesig.AccessResponseSig(s.hmacSecret, domainReq.ModuleID, domainReq.CardUID, domainReq.Nonce, resp.Granted); sig != "" {
 		// An unsigned response is treated as a deny by the module, so a failure
 		// here fails closed; log it so the cause is visible.
 		if err := grpc.SetTrailer(ctx, metadata.Pairs(hmacHeaderKey, sig)); err != nil {
@@ -161,8 +161,8 @@ func (s *Server) ProvisionCredential(ctx context.Context, req *pb.ProvisionCrede
 	}
 
 	return &pb.ProvisionCredentialResponse{
-		MemberUuid: resp.MemberUUID,
-		Status:     pbconvert.DomainProvisionStatusToProto(resp.Status),
-		Detail:     resp.Detail,
+		CredentialId: resp.MemberUUID,
+		Status:       pbconvert.DomainProvisionStatusToProto(resp.Status),
+		Detail:       resp.Detail,
 	}, nil
 }
