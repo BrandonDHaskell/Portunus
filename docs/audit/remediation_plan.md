@@ -1,6 +1,6 @@
 # Audit remediation plan
 
-Status: approved 2026-12-04. Phases 0 and 1 done (#160, #161); Phase 2 credential work in progress (account archiving still to do).
+Status: approved 2026-12-04. Phases 0 and 1 done (#160, #161); Phase 2 in review (#162, and account archiving stacked on it).
 
 The four audits ([database](01_database.md), [server](02_server.md), [firmware](03_firmware.md),
 [gRPC](04_grpc.md)) were written on 2026-12-02 and 2026-12-03, before the credential model reset
@@ -168,7 +168,7 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 |---|---|---|---|
 | DB-BL-01 | fixed | 1 |  |
 | DB-BL-02 | fixed | 2 |  |
-| DB-BL-03 | open | 3 | |
+| DB-BL-03 | partial | 2, 3 | Archiving checks the last-admin rule inside its write; role and expiry changes still check before it (Phase 3) |
 | DB-INT-01 | fixed | 2 | Migration 0003 |
 | DB-INT-02 | fixed | 2 | Archived cards are reused by restoring the credential (Q3) |
 | DB-INT-03 | fixed | 2 | Migration 0003 |
