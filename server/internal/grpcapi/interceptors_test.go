@@ -34,13 +34,20 @@ func sign(req interface{}, secret string) string {
 	var proj string
 	switch m := req.(type) {
 	case *pb.HeartbeatRequest:
-		proj = fmt.Sprintf("heartbeat|%s|%d", m.ModuleId, m.Sequence)
+		rssi := "-"
+		if m.RssiDbm != nil {
+			rssi = fmt.Sprint(*m.RssiDbm)
+		}
+		proj = fmt.Sprintf("heartbeat|%s|%d|%d|%s|%s|%s|%s|%d|%s|%s|%d|%x",
+			m.ModuleId, m.Sequence, m.UptimeS, m.FirmwareVersion, m.Ip, testOptBool(m.DoorClosed), rssi,
+			m.FreeHeapBytes, testOptBool(m.ReaderOk), testOptBool(m.StrikeOk), m.DroppedEvents, m.Challenge)
 	case *pb.AccessRequest:
-		proj = fmt.Sprintf("access|%s|%s|%s|%s",
+		proj = fmt.Sprintf("access|%s|%s|%s|%s|%s",
 			m.ModuleId,
 			m.CardUid,
 			hex.EncodeToString(m.Nonce),
 			m.RequestedAt,
+			testOptBool(m.DoorClosed),
 		)
 	case *pb.ProvisionCredentialRequest:
 		proj = fmt.Sprintf("provision|%s|%x|%x|%s|%s",
@@ -49,6 +56,18 @@ func sign(req interface{}, secret string) string {
 	mac := hmac.New(sha256.New, []byte(secret))
 	mac.Write([]byte(proj))
 	return hex.EncodeToString(mac.Sum(nil))
+}
+
+// testOptBool is the projection's optional bool, written independently of
+// the code under test.
+func testOptBool(b *bool) string {
+	if b == nil {
+		return "-"
+	}
+	if *b {
+		return "1"
+	}
+	return "0"
 }
 
 func invoke(interceptor grpc.UnaryServerInterceptor, ctx context.Context, req interface{}) (interface{}, error) {

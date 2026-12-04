@@ -181,6 +181,19 @@ static std::atomic<int8_t> s_door_closed{DOOR_UNKNOWN}; /* EVENT_DOOR_CLOSED (1)
 static std::atomic<bool> s_clock_synced{false};
 static int64_t        s_last_sync_us    = 0;     /* esp_timer time of the last successful clock sync */
 static event_heartbeat_t s_last_heartbeat = {};  /* most recent heartbeat payload, reused for on-demand syncs */
+/* The challenge from the server's last heartbeat reply, echoed in the next
+ * heartbeat (audit SRV-DEV-03). Comm task only. Empty after boot: the first
+ * heartbeat then only fetches one and the time, and is not recorded. */
+static portunus_v1_HeartbeatResponse_challenge_t s_challenge = {};
+
+/* An optional proto bool as a projection field: PROTO_ABSENT, 0 or 1. */
+static int8_t opt_flag(bool has, bool value)
+{
+    if (!has) {
+        return PROTO_ABSENT;
+    }
+    return value ? int8_t{1} : int8_t{0};
+}
 /* Events lost to a full comm queue or a failed publish (D-T5). Bumped by the
  * bus dispatcher and the comm task, read by anyone: atomic. */
 static std::atomic<uint32_t> s_dropped{0};
@@ -530,6 +543,11 @@ static void handle_heartbeat(const event_heartbeat_t *hb)
         req.rssi_dbm     = rssi;
     }
 
+    static_assert(sizeof(req.challenge.bytes) == sizeof(s_challenge.bytes),
+                  "challenge sizes differ between request and response");
+    req.challenge.size = s_challenge.size;
+    memcpy(req.challenge.bytes, s_challenge.bytes, s_challenge.size);
+
     /* Encode */
     uint8_t req_buf[portunus_v1_HeartbeatRequest_size];
     pb_ostream_t ostream = pb_ostream_from_buffer(req_buf, sizeof(req_buf));
@@ -543,8 +561,23 @@ static void handle_heartbeat(const event_heartbeat_t *hb)
     int resp_len = 0;
     int64_t t_before = esp_timer_get_time();
 
-    char proj[128];
-    if (!proto_heartbeat_projection(proj, sizeof(proj), req.module_id, req.sequence)) {
+    proto_heartbeat_fields f = {};
+    f.module_id        = req.module_id;
+    f.sequence         = req.sequence;
+    f.uptime_s         = req.uptime_s;
+    f.firmware_version = req.firmware_version;
+    f.ip               = req.ip;
+    f.door_closed      = opt_flag(req.has_door_closed, req.door_closed);
+    f.has_rssi         = req.has_rssi_dbm;
+    f.rssi_dbm         = req.rssi_dbm;
+    f.free_heap_bytes  = req.free_heap_bytes;
+    f.reader_ok        = opt_flag(req.has_reader_ok, req.reader_ok);
+    f.strike_ok        = opt_flag(req.has_strike_ok, req.strike_ok);
+    f.dropped_events   = req.dropped_events;
+    f.challenge        = req.challenge.bytes;
+    f.challenge_len    = req.challenge.size;
+    char proj[PROTO_HEARTBEAT_PROJECTION_CAP];
+    if (!proto_heartbeat_projection(proj, sizeof(proj), f)) {
         ESP_LOGE(TAG, "Heartbeat projection does not fit");
         return;
     }
@@ -578,6 +611,7 @@ static void handle_heartbeat(const event_heartbeat_t *hb)
 
     int64_t rtt_us = esp_timer_get_time() - t_before;
     sync_clock_from_response(resp.server_time, rtt_us);
+    s_challenge = resp.challenge; /* for the next heartbeat; empty when not required */
 
     if (s_reader_degraded) {
         ESP_LOGW(TAG, "Heartbeat OK — known=%d clock_synced=%d [READER DEGRADED]",
@@ -667,7 +701,8 @@ static void handle_credential(const event_credential_read_t *cred)
     char proj[192];
     if (!proto_hex_lower(req.nonce.bytes, req.nonce.size, nonce_hex, sizeof(nonce_hex)) ||
         !proto_access_projection(proj, sizeof(proj), req.module_id, req.card_uid,
-                                 nonce_hex, req.requested_at)) {
+                                 nonce_hex, req.requested_at,
+                                 opt_flag(req.has_door_closed, req.door_closed))) {
         ESP_LOGE(TAG, "Access projection does not fit");
         publish_access_denied(cred->read_seq, req_log_id, "encode_error");
         return;
@@ -1105,6 +1140,7 @@ static void clear_state(void)
     s_clock_synced    = false;
     s_last_sync_us    = 0;
     s_last_heartbeat  = {};
+    s_challenge       = {};
     s_idle_ticks      = 0;
     s_dropped         = 0;
     s_queue_pressure  = {};

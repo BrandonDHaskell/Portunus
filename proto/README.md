@@ -135,7 +135,7 @@ The access module calls the RPC methods defined in `portunus.proto` with
 - service: `portunus.v1.PortunusService`
 - methods: `SendHeartbeat`, `RequestAccess`, `ProvisionCredential`
 - authentication: `x-portunus-sig` metadata, HMAC-SHA256 over a canonical
-  projection such as `access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}`
+  projection such as `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}`
 - `RequestAccess` replies carry the server's signed decision in the
   `x-portunus-sig` trailer
 

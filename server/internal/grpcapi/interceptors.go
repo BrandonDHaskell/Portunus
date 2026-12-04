@@ -8,6 +8,8 @@ import (
 	"errors"
 	"fmt"
 	"log"
+	"strconv"
+	"strings"
 	"time"
 
 	pb "github.com/BrandonDHaskell/Portunus/server/api/portunus/v1"
@@ -31,8 +33,8 @@ const hmacHeaderKey = "x-portunus-sig"
 // services/server_comm/src/access_protocol.cpp; both sides test
 // proto/testdata/hmac_vectors.txt):
 //
-//	Heartbeat:  "heartbeat|{module_id}|{sequence}"
-//	Access:     "access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}"
+//	Heartbeat:  "heartbeat|{module_id}|{sequence}|{uptime_s}|{firmware_version}|{ip}|{door_closed}|{rssi_dbm}|{free_heap_bytes}|{reader_ok}|{strike_ok}|{dropped_events}|{hex(challenge)}"
+//	Access:     "access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}"
 //	Provision:  "provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}"
 //
 // The access and provision projections include the nonce (hex-encoded) and
@@ -41,18 +43,39 @@ const hmacHeaderKey = "x-portunus-sig"
 // must be present when HMAC is enabled; the server rejects requests with
 // empty timestamps. A replayed provision request could otherwise enroll a
 // card again or bring back a credential who has since lapsed again.
+//
+// Every field a device sends is in its projection, so nothing it reports can
+// be changed under a valid signature (SRV-DEV-04, GRPC-INT-01). An optional
+// bool is "1", "0" or "-" when absent; an optional number is "-" when absent.
+// A heartbeat has no clock to send (the module sets its clock from the
+// reply), so its freshness comes from the server's challenge instead.
 func hmacProjection(req interface{}) ([]byte, error) {
 	switch m := req.(type) {
 	case *pb.HeartbeatRequest:
-		return []byte(fmt.Sprintf("heartbeat|%s|%d", m.ModuleId, m.Sequence)), nil
+		if err := noSeparator(m.ModuleId, m.FirmwareVersion, m.Ip); err != nil {
+			return nil, err
+		}
+		return []byte(fmt.Sprintf("heartbeat|%s|%d|%d|%s|%s|%s|%s|%d|%s|%s|%d|%s",
+			m.ModuleId, m.Sequence, m.UptimeS, m.FirmwareVersion, m.Ip,
+			optBool(m.DoorClosed), optInt(m.RssiDbm), m.FreeHeapBytes,
+			optBool(m.ReaderOk), optBool(m.StrikeOk), m.DroppedEvents,
+			hex.EncodeToString(m.Challenge),
+		)), nil
 	case *pb.AccessRequest:
-		return []byte(fmt.Sprintf("access|%s|%s|%s|%s",
+		if err := noSeparator(m.ModuleId, m.CardUid, m.RequestedAt); err != nil {
+			return nil, err
+		}
+		return []byte(fmt.Sprintf("access|%s|%s|%s|%s|%s",
 			m.ModuleId,
 			m.CardUid,
 			hex.EncodeToString(m.Nonce),
 			m.RequestedAt,
+			optBool(m.DoorClosed),
 		)), nil
 	case *pb.ProvisionCredentialRequest:
+		if err := noSeparator(m.ModuleId, m.RequestedAt); err != nil {
+			return nil, err
+		}
 		// Both raw UIDs: the sponsor's and the credential's. Matches the
 		// firmware projection.
 		return []byte(fmt.Sprintf("provision|%s|%x|%x|%s|%s",
@@ -61,6 +84,37 @@ func hmacProjection(req interface{}) ([]byte, error) {
 	default:
 		return nil, fmt.Errorf("unsupported request type %T", req)
 	}
+}
+
+// noSeparator refuses a string field holding the projection's separator:
+// two requests that differ only in where a "|" falls would otherwise sign
+// the same. Firmware never sends one.
+func noSeparator(fields ...string) error {
+	for _, f := range fields {
+		if strings.Contains(f, "|") {
+			return fmt.Errorf("field contains the projection separator")
+		}
+	}
+	return nil
+}
+
+// optBool renders an optional bool in a projection: "-" when absent.
+func optBool(b *bool) string {
+	switch {
+	case b == nil:
+		return "-"
+	case *b:
+		return "1"
+	}
+	return "0"
+}
+
+// optInt renders an optional int32 in a projection: "-" when absent.
+func optInt(v *int32) string {
+	if v == nil {
+		return "-"
+	}
+	return strconv.Itoa(int(*v))
 }
 
 // HMACInterceptor returns a gRPC unary server interceptor that verifies

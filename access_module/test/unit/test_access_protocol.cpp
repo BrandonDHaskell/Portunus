@@ -60,13 +60,34 @@ static const char *check(const std::string &sig, const char *module, const char 
 
 /* ── Request projections ──────────────────────────────────────────────────── */
 
-/* PROTO-01 */
+static proto_heartbeat_fields hb_fields(uint32_t sequence) {
+    proto_heartbeat_fields f = {};
+    f.module_id        = MODULE;
+    f.sequence         = sequence;
+    f.firmware_version = "";
+    f.ip               = "";
+    f.door_closed      = PROTO_ABSENT;
+    f.reader_ok        = PROTO_ABSENT;
+    f.strike_ok        = PROTO_ABSENT;
+    return f;
+}
+
+/* PROTO-01: every field is signed; absent optionals are "-", the challenge
+ * is lowercase hex and empty before the first reply. */
 void test_heartbeat_projection(void) {
-    char buf[64];
-    TEST_ASSERT_TRUE(proto_heartbeat_projection(buf, sizeof buf, MODULE, 42));
-    TEST_ASSERT_EQUAL_STRING("heartbeat|door-001|42", buf);
-    TEST_ASSERT_TRUE(proto_heartbeat_projection(buf, sizeof buf, MODULE, UINT32_MAX));
-    TEST_ASSERT_EQUAL_STRING("heartbeat|door-001|4294967295", buf);
+    char buf[PROTO_HEARTBEAT_PROJECTION_CAP];
+    proto_heartbeat_fields f = hb_fields(42);
+    TEST_ASSERT_TRUE(proto_heartbeat_projection(buf, sizeof buf, f));
+    TEST_ASSERT_EQUAL_STRING("heartbeat|door-001|42|0|||-|-|0|-|-|0|", buf);
+
+    const uint8_t challenge[2] = {0xAB, 0x01};
+    f = hb_fields(UINT32_MAX);
+    f.uptime_s = 86400;  f.firmware_version = "0.4.0"; f.ip = "10.0.0.5";
+    f.door_closed = 0;   f.has_rssi = true; f.rssi_dbm = -67; f.free_heap_bytes = 1234;
+    f.reader_ok = 1;     f.strike_ok = 0;   f.dropped_events = 3;
+    f.challenge = challenge; f.challenge_len = sizeof challenge;
+    TEST_ASSERT_TRUE(proto_heartbeat_projection(buf, sizeof buf, f));
+    TEST_ASSERT_EQUAL_STRING("heartbeat|door-001|4294967295|86400|0.4.0|10.0.0.5|0|-67|1234|1|0|3|ab01", buf);
 }
 
 /* PROTO-02: the nonce is 32 lowercase hex chars; requested_at may be empty
@@ -80,12 +101,12 @@ void test_access_projection(void) {
     TEST_ASSERT_EQUAL_STRING("00010203040506070809abcdef0d0e0f", hex);
 
     char buf[192];
-    TEST_ASSERT_TRUE(proto_access_projection(buf, sizeof buf, MODULE, CRED, hex, ""));
-    TEST_ASSERT_EQUAL_STRING("access|door-001|04:A3:2B:1C|00010203040506070809abcdef0d0e0f|", buf);
+    TEST_ASSERT_TRUE(proto_access_projection(buf, sizeof buf, MODULE, CRED, hex, "", PROTO_ABSENT));
+    TEST_ASSERT_EQUAL_STRING("access|door-001|04:A3:2B:1C|00010203040506070809abcdef0d0e0f||-", buf);
     TEST_ASSERT_TRUE(proto_access_projection(buf, sizeof buf, MODULE, CRED, hex,
-                                             "2026-01-02T03:04:05.000006Z"));
+                                             "2026-01-02T03:04:05.000006Z", 1));
     TEST_ASSERT_EQUAL_STRING(
-        "access|door-001|04:A3:2B:1C|00010203040506070809abcdef0d0e0f|2026-01-02T03:04:05.000006Z", buf);
+        "access|door-001|04:A3:2B:1C|00010203040506070809abcdef0d0e0f|2026-01-02T03:04:05.000006Z|1", buf);
 
     char small[16];
     TEST_ASSERT_FALSE(proto_hex_lower(nonce, sizeof nonce, small, sizeof small));
@@ -113,9 +134,14 @@ void test_provision_projection(void) {
 /* Every builder refuses NULL arguments and truncation, leaving "". */
 void test_projections_refuse_null_and_truncation(void) {
     char buf[160] = "stale";
-    TEST_ASSERT_FALSE(proto_heartbeat_projection(buf, sizeof buf, nullptr, 1));
+    proto_heartbeat_fields nul = hb_fields(1);
+    nul.module_id = nullptr;
+    TEST_ASSERT_FALSE(proto_heartbeat_projection(buf, sizeof buf, nul));
     TEST_ASSERT_EQUAL_CHAR('\0', buf[0]);
-    TEST_ASSERT_FALSE(proto_access_projection(buf, sizeof buf, MODULE, CRED, NONCE, nullptr));
+    nul = hb_fields(1);
+    nul.challenge_len = 4; /* a length with no bytes */
+    TEST_ASSERT_FALSE(proto_heartbeat_projection(buf, sizeof buf, nul));
+    TEST_ASSERT_FALSE(proto_access_projection(buf, sizeof buf, MODULE, CRED, NONCE, nullptr, PROTO_ABSENT));
     TEST_ASSERT_FALSE(proto_provision_projection(buf, sizeof buf, nullptr, nullptr, 0, nullptr, 0, NONCE, ""));
     TEST_ASSERT_FALSE(proto_provision_projection(buf, sizeof buf, MODULE, nullptr, 0, nullptr, 0, nullptr, ""));
     TEST_ASSERT_FALSE(proto_provision_projection(buf, sizeof buf, MODULE, nullptr, 0, nullptr, 0, NONCE, nullptr));
@@ -123,7 +149,7 @@ void test_projections_refuse_null_and_truncation(void) {
     TEST_ASSERT_FALSE(access_response_projection(nullptr, 0, MODULE, CRED, NONCE, true));
 
     char tiny[10] = "stale";
-    TEST_ASSERT_FALSE(proto_heartbeat_projection(tiny, sizeof tiny, MODULE, 42));
+    TEST_ASSERT_FALSE(proto_heartbeat_projection(tiny, sizeof tiny, hb_fields(42)));
     TEST_ASSERT_EQUAL_CHAR('\0', tiny[0]);
 
     const size_t len = strlen(GRANT_PROJ);
@@ -178,15 +204,32 @@ void test_shared_golden_vectors(void) {
     const std::vector<Vector> vectors = load_vectors();
     int seen[4] = {};
     for (const Vector &v : vectors) {
-        char buf[256];
+        char buf[PROTO_HEARTBEAT_PROJECTION_CAP];
         bool ok;
+        /* An optional bool: "" (written "-") is absent. */
+        auto opt = [](const std::string &s) -> int8_t { return s.empty() ? PROTO_ABSENT : (s == "1" ? 1 : 0); };
         if (v.kind == "heartbeat") {
-            ok = proto_heartbeat_projection(buf, sizeof buf, v.fields[0].c_str(),
-                                            static_cast<uint32_t>(strtoul(v.fields[1].c_str(), nullptr, 10)));
+            const std::vector<uint8_t> challenge = unhex(v.fields[11]);
+            proto_heartbeat_fields f = {};
+            f.module_id        = v.fields[0].c_str();
+            f.sequence         = static_cast<uint32_t>(strtoul(v.fields[1].c_str(), nullptr, 10));
+            f.uptime_s         = strtoull(v.fields[2].c_str(), nullptr, 10);
+            f.firmware_version = v.fields[3].c_str();
+            f.ip               = v.fields[4].c_str();
+            f.door_closed      = opt(v.fields[5]);
+            f.has_rssi         = !v.fields[6].empty();
+            f.rssi_dbm         = static_cast<int32_t>(strtol(v.fields[6].c_str(), nullptr, 10));
+            f.free_heap_bytes  = static_cast<uint32_t>(strtoul(v.fields[7].c_str(), nullptr, 10));
+            f.reader_ok        = opt(v.fields[8]);
+            f.strike_ok        = opt(v.fields[9]);
+            f.dropped_events   = static_cast<uint32_t>(strtoul(v.fields[10].c_str(), nullptr, 10));
+            f.challenge        = challenge.data();
+            f.challenge_len    = challenge.size();
+            ok = proto_heartbeat_projection(buf, sizeof buf, f);
             ++seen[0];
         } else if (v.kind == "access") {
             ok = proto_access_projection(buf, sizeof buf, v.fields[0].c_str(), v.fields[1].c_str(),
-                                         v.fields[2].c_str(), v.fields[3].c_str());
+                                         v.fields[2].c_str(), v.fields[3].c_str(), opt(v.fields[4]));
             ++seen[1];
         } else if (v.kind == "provision") {
             const std::vector<uint8_t> sponsor = unhex(v.fields[1]);

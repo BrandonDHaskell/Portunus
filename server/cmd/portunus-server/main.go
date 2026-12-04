@@ -177,6 +177,7 @@ func main() {
 	// replayed across transports (F-3).  Only allocated when HMAC is enabled.
 	var sharedReplayStore *replay.Store
 	if cfg.HMACSecret != "" {
+		heartbeatSvc.RequireChallenge()
 		sharedReplayStore = replay.NewStore(60 * time.Second)
 	}
 

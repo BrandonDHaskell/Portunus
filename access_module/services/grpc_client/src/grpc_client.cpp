@@ -25,6 +25,8 @@
 #include "grpc_wire.hpp"
 #include "error_codes.hpp"
 
+#include <stdio.h>
+
 #include "esp_tls.h"
 #include "esp_crt_bundle.h"
 #include "esp_log.h"
@@ -718,9 +720,18 @@ portunus_err_t grpc_client_unary_call(grpc_client_handle_t c,
 
     /* ── Build HTTP/2 headers ──────────────────────────────────────────── */
 
-    /* Base headers: :method, :scheme, :authority, :path, content-type, te.
-     * gRPC servers reject a request without :authority (status 13). */
-    static constexpr size_t BASE_HDR_COUNT = 6;
+    /* grpc-timeout tells the server how long this call is waited for, so it
+     * does not decide, and record, a request the module has already given
+     * up on (audit GRPC-AUD-01). At most 8 digits, here in milliseconds;
+     * nghttp2 copies the value on submit. */
+    char grpc_timeout[16];
+    snprintf(grpc_timeout, sizeof(grpc_timeout), "%dm",
+             c->cfg.rpc_timeout_ms > 0 && c->cfg.rpc_timeout_ms < 100000000 ? c->cfg.rpc_timeout_ms : 99999999);
+
+    /* Base headers: :method, :scheme, :authority, :path, content-type, te,
+     * grpc-timeout. gRPC servers reject a request without :authority
+     * (status 13). */
+    static constexpr size_t BASE_HDR_COUNT = 7;
     nghttp2_nv base_hdrs[BASE_HDR_COUNT] = {
         make_nv(":method",      "POST"),
         make_nv(":scheme",      "https"),
@@ -728,6 +739,7 @@ portunus_err_t grpc_client_unary_call(grpc_client_handle_t c,
         make_nv(":path",        service_method),
         make_nv("content-type", "application/grpc"),
         make_nv("te",           "trailers"),
+        make_nv("grpc-timeout", grpc_timeout),
     };
 
     size_t total_hdrs = BASE_HDR_COUNT + metadata_count;

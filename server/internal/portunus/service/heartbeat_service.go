@@ -31,6 +31,19 @@ type HeartbeatService struct {
 	// wants.
 	healthMu sync.Mutex
 	health   map[string]moduleHealth
+
+	challenges *challengeBook // nil: heartbeats need no challenge
+}
+
+// RequireChallenge makes a heartbeat count only when it echoes the challenge
+// the server's reply to that module's previous heartbeat carried. Anything
+// else, the first heartbeat after a boot or a server restart, or a replay
+// carrying a spent challenge, gets a fresh challenge and the time back and is
+// not recorded, so a captured heartbeat cannot keep a module looking alive
+// (audit SRV-DEV-03). main.go turns it on with HMAC: without a signature the
+// challenge proves nothing.
+func (s *HeartbeatService) RequireChallenge() {
+	s.challenges = &challengeBook{current: map[string][challengeLen]byte{}}
 }
 
 // moduleHealth holds the optional health flags last reported by a module;
@@ -58,6 +71,22 @@ func (s *HeartbeatService) Record(ctx context.Context, req types.HeartbeatReques
 	if err != nil {
 		return types.HeartbeatResponse{}, err
 	}
+	var next []byte
+	if s.challenges != nil {
+		answered := s.challenges.take(moduleID, req.Challenge)
+		if next, err = s.challenges.issue(moduleID); err != nil {
+			return types.HeartbeatResponse{}, err
+		}
+		if !answered {
+			return types.HeartbeatResponse{
+				OK:         true,
+				Known:      known,
+				ModuleID:   moduleID,
+				ServerTime: time.Now().UTC().Format(time.RFC3339Nano),
+				Challenge:  next,
+			}, nil
+		}
+	}
 	_ = s.registry.NoteSeen(ctx, moduleID, known)
 
 	rec := store.HeartbeatRecord{
@@ -75,6 +104,8 @@ func (s *HeartbeatService) Record(ctx context.Context, req types.HeartbeatReques
 		Known:      known,
 		ModuleID:   moduleID,
 		ServerTime: time.Now().UTC().Format(time.RFC3339Nano),
+		Challenge:  next,
+		Recorded:   true,
 	}, nil
 }
 

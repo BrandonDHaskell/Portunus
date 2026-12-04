@@ -23,18 +23,37 @@ func TestHMACProjection_SharedGoldenVectors(t *testing.T) {
 		var req interface{}
 		switch v.Kind {
 		case "heartbeat":
-			seq, err := strconv.ParseUint(v.Fields[1], 10, 32)
+			f := v.Fields
+			num := func(i int) uint64 {
+				n, err := strconv.ParseUint(f[i], 10, 64)
+				if err != nil {
+					t.Fatalf("%s: field %d: %v", v.Projection, i, err)
+				}
+				return n
+			}
+			challenge, err := hex.DecodeString(f[11])
 			if err != nil {
 				t.Fatalf("%s: %v", v.Projection, err)
 			}
-			req = &pb.HeartbeatRequest{ModuleId: v.Fields[0], Sequence: uint32(seq)}
+			hb := &pb.HeartbeatRequest{ModuleId: f[0], Sequence: uint32(num(1)), UptimeS: num(2),
+				FirmwareVersion: f[3], Ip: f[4], DoorClosed: vecBool(t, f[5]), FreeHeapBytes: uint32(num(7)),
+				ReaderOk: vecBool(t, f[8]), StrikeOk: vecBool(t, f[9]), DroppedEvents: uint32(num(10)), Challenge: challenge}
+			if f[6] != "" {
+				r, err := strconv.ParseInt(f[6], 10, 32)
+				if err != nil {
+					t.Fatalf("%s: %v", v.Projection, err)
+				}
+				r32 := int32(r)
+				hb.RssiDbm = &r32
+			}
+			req = hb
 		case "access":
 			nonce, err := hex.DecodeString(v.Fields[2])
 			if err != nil {
 				t.Fatalf("%s: %v", v.Projection, err)
 			}
 			req = &pb.AccessRequest{ModuleId: v.Fields[0], CardUid: v.Fields[1],
-				Nonce: nonce, RequestedAt: v.Fields[3]}
+				Nonce: nonce, RequestedAt: v.Fields[3], DoorClosed: vecBool(t, v.Fields[4])}
 		case "provision":
 			var raw [3][]byte
 			for i, h := range v.Fields[1:4] {
@@ -65,5 +84,34 @@ func TestHMACProjection_SharedGoldenVectors(t *testing.T) {
 	}
 	if checked == 0 {
 		t.Fatal("no request vectors checked")
+	}
+}
+
+// vecBool reads an optional bool vector field: "" (written "-") is absent.
+func vecBool(t *testing.T, f string) *bool {
+	t.Helper()
+	switch f {
+	case "":
+		return nil
+	case "0", "1":
+		b := f == "1"
+		return &b
+	}
+	t.Fatalf("bool field %q", f)
+	return nil
+}
+
+// A string field holding the separator is refused, so no two requests can
+// sign the same projection by moving a "|" between fields.
+func TestHMACProjection_RefusesSeparatorInFields(t *testing.T) {
+	for _, req := range []interface{}{
+		&pb.HeartbeatRequest{ModuleId: "ac-000000000001", FirmwareVersion: "1|2"},
+		&pb.HeartbeatRequest{ModuleId: "ac-000000000001", Ip: "a|b"},
+		&pb.AccessRequest{ModuleId: "ac-000000000001", CardUid: "04|A3"},
+		&pb.ProvisionCredentialRequest{ModuleId: "pm-000000000001", RequestedAt: "x|y"},
+	} {
+		if _, err := hmacProjection(req); err == nil {
+			t.Errorf("%T with a separator projected without error", req)
+		}
 	}
 }

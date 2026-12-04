@@ -22,14 +22,43 @@
  * false and leave "" in buf (cap > 0) on a NULL argument or when the result
  * does not fit: never sign or verify a truncated string. */
 
-/** "heartbeat|{module_id}|{sequence}" */
-bool proto_heartbeat_projection(char *buf, size_t cap, const char *module_id, uint32_t sequence);
+/** An optional bool or number in a projection: "-" when the field is
+ *  absent, so absent and false never sign the same. */
+static constexpr int8_t PROTO_ABSENT = -1;
 
-/** "access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}"
- *  (requested_at may be empty before the clock is synced). */
+/** Every field of a HeartbeatRequest, as the projection signs it. Optional
+ *  bools are PROTO_ABSENT, 0 or 1; rssi_dbm counts only with has_rssi. */
+struct proto_heartbeat_fields {
+    const char    *module_id;
+    uint32_t       sequence;
+    uint64_t       uptime_s;
+    const char    *firmware_version;
+    const char    *ip;
+    int8_t         door_closed;
+    bool           has_rssi;
+    int32_t        rssi_dbm;
+    uint32_t       free_heap_bytes;
+    int8_t         reader_ok;
+    int8_t         strike_ok;
+    uint32_t       dropped_events;
+    const uint8_t *challenge;     /* the server's last challenge; may be NULL */
+    size_t         challenge_len; /* 0 before the first reply */
+};
+
+/** "heartbeat|{module_id}|{sequence}|{uptime_s}|{firmware_version}|{ip}|{door_closed}|
+ *  {rssi_dbm}|{free_heap_bytes}|{reader_ok}|{strike_ok}|{dropped_events}|{hex(challenge)}"
+ *  Every field the server stores is signed (audit SRV-DEV-04). */
+bool proto_heartbeat_projection(char *buf, size_t cap, const proto_heartbeat_fields &f);
+
+/** Longest heartbeat projection Nanopb's field sizes allow, with room. */
+static constexpr size_t PROTO_HEARTBEAT_PROJECTION_CAP = 320;
+
+/** "access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}"
+ *  (requested_at may be empty before the clock is synced; door_closed is
+ *  PROTO_ABSENT, 0 or 1). */
 bool proto_access_projection(char *buf, size_t cap, const char *module_id,
                              const char *card_uid, const char *nonce_hex,
-                             const char *requested_at);
+                             const char *requested_at, int8_t door_closed);
 
 /** "provision|{module_id}|{hex of sponsor uid}|{hex of new card uid}|{nonce_hex}|{requested_at}"
  *  (lowercase hex; requested_at may be empty before the clock is synced). */

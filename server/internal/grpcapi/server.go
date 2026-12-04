@@ -81,12 +81,7 @@ func (s *Server) SendHeartbeat(ctx context.Context, req *pb.HeartbeatRequest) (*
 	}
 
 	// Convert domain response → protobuf.
-	return &pb.HeartbeatResponse{
-		Ok:         resp.OK,
-		Known:      resp.Known,
-		ModuleId:   resp.ModuleID,
-		ServerTime: resp.ServerTime,
-	}, nil
+	return pbconvert.HeartbeatResponseToProto(resp), nil
 }
 
 // ─── Access ─────────────────────────────────────────────────────────────────
