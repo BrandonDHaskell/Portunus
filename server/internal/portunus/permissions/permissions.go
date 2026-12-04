@@ -48,14 +48,11 @@ const (
 	// a door active without waiting for its first scan, so it can sponsor.
 	MemberActivate = "member.activate"
 
-	// Door authorization management
-	// _held: actor may only grant/revoke modules their linked member currently holds.
-	// _any:  unscoped; seeded to the admin role.
-	DoorAuthGrantHeld  = "door_auth.grant_held"
-	DoorAuthGrantAny   = "door_auth.grant_any"
-	DoorAuthRevokeHeld = "door_auth.revoke_held"
-	DoorAuthRevokeAny  = "door_auth.revoke_any"
-	DoorAuthList       = "door_auth.list"
+	// Door authorization management. Accounts hold no credentials, so a
+	// grant is never scoped to doors the account itself can open.
+	DoorAuthGrant  = "door_auth.grant"
+	DoorAuthRevoke = "door_auth.revoke"
+	DoorAuthList   = "door_auth.list"
 
 	// Audit log
 	AuditLogList = "audit_log.list"
@@ -75,7 +72,7 @@ func All() []string {
 		RoleList, RoleCreate, RoleEdit, RoleArchive, RoleAssignPermission,
 		MemberEnroll, MemberList, MemberView, MemberEdit, MemberDisable, MemberArchive,
 		MemberReactivate, MemberRestore, MemberActivate,
-		DoorAuthGrantHeld, DoorAuthGrantAny, DoorAuthRevokeHeld, DoorAuthRevokeAny, DoorAuthList,
+		DoorAuthGrant, DoorAuthRevoke, DoorAuthList,
 		AuditLogList, AccessLogList,
 	}
 }

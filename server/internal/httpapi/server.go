@@ -180,9 +180,9 @@ func NewServer(d Dependencies) *Server {
 		mux.HandleFunc("GET /admin/v1/doors/{door_id}/authorizations",
 			requirePermission(permissions.DoorAuthList, s.handleAdminListAuthorizationsByDoor))
 		mux.HandleFunc("POST /admin/v1/doors/{door_id}/authorizations",
-			requireEitherPermission(permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny, s.handleAdminGrantDoorAuthorization))
+			requirePermission(permissions.DoorAuthGrant, s.handleAdminGrantDoorAuthorization))
 		mux.HandleFunc("DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}",
-			requireEitherPermission(permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny, s.handleAdminRevokeDoorAuthorization))
+			requirePermission(permissions.DoorAuthRevoke, s.handleAdminRevokeDoorAuthorization))
 		mux.HandleFunc("GET /admin/v1/members/{member_uuid}/authorizations",
 			requirePermission(permissions.DoorAuthList, s.handleAdminListAuthorizationsByMember))
 	}

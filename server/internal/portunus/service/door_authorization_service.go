@@ -14,10 +14,8 @@ import (
 var (
 	ErrAuthorizationNotFound      = errors.New("authorization not found")
 	ErrAuthorizationAlreadyExists = errors.New("authorization already exists for this member and door")
-	// ErrGrantOutOfScope is returned when the actor holds only grant_held/revoke_held
-	// but their linked member does not currently hold access to the target door.
-	// The specific reason is recorded in the audit log; the error itself is
-	// intentionally uninformative so UI messages stay uninformative to the caller.
+	// ErrGrantOutOfScope is returned when the actor lacks the grant or revoke
+	// permission. The routes check it first; this is the service's own guard.
 	ErrGrantOutOfScope = errors.New("grant out of scope")
 	// ErrMemberInactive and ErrMemberArchived are returned when granting a door
 	// to a member that must be reactivated or restored first.
@@ -25,12 +23,11 @@ var (
 	ErrMemberArchived = errors.New("member is archived; restore it before granting doors")
 )
 
-// GrantActor carries the acting admin's identity and permissions for scope
-// evaluation inside GrantAuthorization / RevokeAuthorization.
+// GrantActor carries the acting account's identity and permissions into
+// GrantAuthorization / RevokeAuthorization.
 type GrantActor struct {
-	AdminUUID  string
-	MemberUUID string              // admin_users.member_uuid; empty if unlinked
-	Perms      map[string]struct{} // resolved session permissions
+	AdminUUID string
+	Perms     map[string]struct{} // resolved session permissions
 }
 
 type DoorAuthorizationService struct {
@@ -48,8 +45,7 @@ func NewDoorAuthorizationService(
 }
 
 // GrantAuthorization creates a new active door authorization.
-// actor.AdminUUID is recorded as granted_by_uuid; it may be empty for
-// automated/system grants (pass a GrantActor with _any semantics explicitly).
+// actor.AdminUUID is recorded as granted_by_uuid.
 func (s *DoorAuthorizationService) GrantAuthorization(
 	ctx context.Context,
 	actor GrantActor,
@@ -65,22 +61,7 @@ func (s *DoorAuthorizationService) GrantAuthorization(
 		return ErrDoorIDRequired
 	}
 
-	_, hasAny := actor.Perms[permissions.DoorAuthGrantAny]
-	_, hasHeld := actor.Perms[permissions.DoorAuthGrantHeld]
-
-	var qualifyingID int64
-
-	switch {
-	case hasAny:
-		// unscoped — proceed
-	case hasHeld:
-		// scoped — actor's linked member must hold the door
-		id, err := s.checkHeldScope(ctx, actor, doorID, ActionDoorAuthGranted)
-		if err != nil {
-			return err
-		}
-		qualifyingID = id
-	default:
+	if _, ok := actor.Perms[permissions.DoorAuthGrant]; !ok {
 		s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthGranted, "door_authorization",
 			doorID, "failure",
 			fmt.Sprintf(`{"reason":"no_grant_permission","member_uuid":%q}`, memberUUID))
@@ -133,10 +114,6 @@ func (s *DoorAuthorizationService) GrantAuthorization(
 	}
 
 	details := fmt.Sprintf(`{"member_uuid":%q,"door_id":%q}`, memberUUID, doorID)
-	if qualifyingID != 0 {
-		details = fmt.Sprintf(`{"member_uuid":%q,"door_id":%q,"qualifying_authorization_id":%d}`,
-			memberUUID, doorID, qualifyingID)
-	}
 	s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthGranted, "door_authorization",
 		doorID, "success", details)
 	return nil
@@ -153,19 +130,11 @@ func (s *DoorAuthorizationService) RevokeAuthorization(ctx context.Context, acto
 		return ErrDoorIDRequired
 	}
 
-	_, hasAny := actor.Perms[permissions.DoorAuthRevokeAny]
-	_, hasHeld := actor.Perms[permissions.DoorAuthRevokeHeld]
-
-	if !hasAny {
-		if !hasHeld {
-			s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthRevoked, "door_authorization",
-				doorID, "failure",
-				fmt.Sprintf(`{"reason":"no_revoke_permission","member_uuid":%q}`, memberUUID))
-			return ErrGrantOutOfScope
-		}
-		if _, err := s.checkHeldScope(ctx, actor, doorID, ActionDoorAuthRevoked); err != nil {
-			return err
-		}
+	if _, ok := actor.Perms[permissions.DoorAuthRevoke]; !ok {
+		s.recordAudit(ctx, actor.AdminUUID, ActionDoorAuthRevoked, "door_authorization",
+			doorID, "failure",
+			fmt.Sprintf(`{"reason":"no_revoke_permission","member_uuid":%q}`, memberUUID))
+		return ErrGrantOutOfScope
 	}
 
 	demoted, err := s.authStore.RevokeAuthorization(ctx, memberUUID, doorID, actor.AdminUUID)
@@ -201,58 +170,6 @@ func (s *DoorAuthorizationService) ListByDoor(ctx context.Context, doorID string
 		return nil, fmt.Errorf("list authorizations by door: %w", err)
 	}
 	return recs, nil
-}
-
-// ── scope check ───────────────────────────────────────────────────────────────
-
-// checkHeldScope validates that the actor's linked member is active, enabled,
-// and holds a non-revoked non-expired authorization on doorID. Returns the
-// qualifying authorization_id on success. On any failure it writes an audit
-// entry and returns ErrGrantOutOfScope.
-func (s *DoorAuthorizationService) checkHeldScope(
-	ctx context.Context,
-	actor GrantActor,
-	doorID, auditAction string,
-) (int64, error) {
-
-	if actor.MemberUUID == "" {
-		s.recordAudit(ctx, actor.AdminUUID, auditAction, "door_authorization",
-			doorID, "failure",
-			fmt.Sprintf(`{"reason":"actor_not_linked","door_id":%q}`, doorID))
-		return 0, ErrGrantOutOfScope
-	}
-
-	linked, err := s.memberStore.GetMember(ctx, actor.MemberUUID)
-	if err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			s.recordAudit(ctx, actor.AdminUUID, auditAction, "door_authorization",
-				doorID, "failure",
-				fmt.Sprintf(`{"reason":"actor_member_not_found","actor_member_uuid":%q,"door_id":%q}`,
-					actor.MemberUUID, doorID))
-			return 0, ErrGrantOutOfScope
-		}
-		return 0, fmt.Errorf("scope check: load actor member: %w", err)
-	}
-	if !linked.State.CanOpenDoors() || !linked.Enabled {
-		s.recordAudit(ctx, actor.AdminUUID, auditAction, "door_authorization",
-			doorID, "failure",
-			fmt.Sprintf(`{"reason":"actor_member_inactive","actor_member_uuid":%q,"door_id":%q}`,
-				actor.MemberUUID, doorID))
-		return 0, ErrGrantOutOfScope
-	}
-
-	authID, ok, err := s.authStore.HasActiveAuthorization(ctx, actor.MemberUUID, doorID)
-	if err != nil {
-		return 0, fmt.Errorf("scope check: %w", err)
-	}
-	if !ok {
-		s.recordAudit(ctx, actor.AdminUUID, auditAction, "door_authorization",
-			doorID, "failure",
-			fmt.Sprintf(`{"reason":"actor_lacks_door_access","actor_member_uuid":%q,"door_id":%q}`,
-				actor.MemberUUID, doorID))
-		return 0, ErrGrantOutOfScope
-	}
-	return authID, nil
 }
 
 // ── audit helper ──────────────────────────────────────────────────────────────

@@ -154,30 +154,6 @@ func TestAuth_ResolveSession_Rejections(t *testing.T) {
 	}
 }
 
-func TestAuth_ResolveSession_CarriesMemberLink(t *testing.T) {
-	f := newAuthFixture(t)
-	ctx := context.Background()
-	f.user(t, "uuid-r2", "dave", "admin")
-	if err := f.members.CreateMember(ctx, "mem-link-1", "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	link := "mem-link-1"
-	if err := f.users.SetAdminUserMemberLink(ctx, "uuid-r2", &link); err != nil {
-		t.Fatalf("SetAdminUserMemberLink: %v", err)
-	}
-	sid, err := f.svc.Login(ctx, "dave", lifecyclePass)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sess, err := f.svc.ResolveSession(ctx, sid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sess.MemberUUID != link {
-		t.Errorf("MemberUUID = %q, want %q", sess.MemberUUID, link)
-	}
-}
-
 var bootstrapPassword = regexp.MustCompile(`password: ([0-9a-f]{32})`)
 
 func TestAuth_Bootstrap_LogMode(t *testing.T) {

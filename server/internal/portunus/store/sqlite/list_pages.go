@@ -190,5 +190,5 @@ func (s *AdminUserStore) ListAdminUsersPage(ctx context.Context, f store.AdminUs
 // adminUserSelectSQL selects the columns scanAdminUserRow reads.
 const adminUserSelectSQL = `
 SELECT uuid, username, password_hash, COALESCE(role_id,''), COALESCE(enabled,1),
-       must_change_pw, expires_at_ms, member_uuid, created_at_ms, updated_at_ms, last_login_at_ms
+       must_change_pw, expires_at_ms, created_at_ms, updated_at_ms, last_login_at_ms
 FROM admin_users`

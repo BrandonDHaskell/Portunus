@@ -18,9 +18,8 @@ import (
 func grantActorFrom(r *http.Request) service.GrantActor {
 	if sess := sessionFromContext(r.Context()); sess != nil {
 		return service.GrantActor{
-			AdminUUID:  sess.AdminUUID,
-			MemberUUID: sess.MemberUUID,
-			Perms:      sess.Permissions,
+			AdminUUID: sess.AdminUUID,
+			Perms:     sess.Permissions,
 		}
 	}
 	return service.GrantActor{}
@@ -55,7 +54,7 @@ func (s *Server) handleAdminGrantDoorAuthorization(w http.ResponseWriter, r *htt
 		case errors.Is(err, service.ErrAuthorizationAlreadyExists):
 			writeError(w, http.StatusConflict, "authorization_exists", "an active authorization already exists for this member and door")
 		case errors.Is(err, service.ErrGrantOutOfScope):
-			writeError(w, http.StatusForbidden, "grant_out_of_scope", "actor's linked member does not hold access to this door")
+			writeError(w, http.StatusForbidden, "grant_out_of_scope", "insufficient permissions for door access changes")
 		case errors.Is(err, service.ErrMemberInactive):
 			writeError(w, http.StatusConflict, "member_inactive", err.Error())
 		case errors.Is(err, service.ErrMemberArchived):
@@ -91,7 +90,7 @@ func (s *Server) handleAdminRevokeDoorAuthorization(w http.ResponseWriter, r *ht
 		case errors.Is(err, service.ErrAuthorizationNotFound):
 			writeError(w, http.StatusNotFound, "not_found", "no active authorization found for this member and door")
 		case errors.Is(err, service.ErrGrantOutOfScope):
-			writeError(w, http.StatusForbidden, "grant_out_of_scope", "actor's linked member does not hold access to this door")
+			writeError(w, http.StatusForbidden, "grant_out_of_scope", "insufficient permissions for door access changes")
 		default:
 			s.logger.Printf("admin revoke door authorization: %v", err)
 			writeError(w, http.StatusInternalServerError, "internal_error", "failed to revoke authorization")

@@ -418,12 +418,11 @@ func (s *Server) uiMemberRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/activate",
 		perm(permissions.MemberActivate, s.handleUIMembersActivate))
 
-	// Door authorization grant/revoke (either _held or _any variant passes the gate;
-	// the service performs the scope check for _held).
+	// Door authorization grant/revoke.
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/authorizations",
-		requireUIEitherPermission(permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny, s.handleUIGrantAuthorization))
+		requireUIPermission(permissions.DoorAuthGrant, s.handleUIGrantAuthorization))
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/authorizations/{door_id}/revoke",
-		requireUIEitherPermission(permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny, s.handleUIRevokeAuthorization))
+		requireUIPermission(permissions.DoorAuthRevoke, s.handleUIRevokeAuthorization))
 }
 
 // ── Helpers ───────────────────────────────────────────────────────────────────

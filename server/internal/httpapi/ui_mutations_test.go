@@ -222,13 +222,6 @@ func TestUI_ModuleAndDoorRefusalMessages(t *testing.T) {
 	f.expectFlash(front+"/authorizations", url.Values{"member_uuid": {"no-such"}}, front, "error", "Member not found")
 	f.expectFlash(front+"/authorizations", url.Values{"member_uuid": {""}}, front, "error", "Member and door are required")
 
-	// A held-scope operator with no linked member is out of scope.
-	held := f.sessionWith([]string{permissions.DoorAuthGrantHeld}, false)
-	resp := f.postForm(front+"/authorizations", url.Values{"member_uuid": {f.member}}, held)
-	resp.Body.Close()
-	if dest, msg, kind := flashOf(t, resp); dest != front || kind != "error" || !strings.Contains(msg, "does not currently hold access") {
-		t.Errorf("held grant out of scope: %s [%s] %q", dest, kind, msg)
-	}
 }
 
 // ── roles ────────────────────────────────────────────────────────────────────
@@ -317,7 +310,6 @@ func TestUIUsers_Lifecycle(t *testing.T) {
 		t.Fatalf("expiry stored = %v, want end of 2030-02-01", rec.ExpiresAt)
 	}
 	f.expectFlash(op+"/expiry", url.Values{"expires_at": {""}}, op, "success", "expiry cleared")
-	f.expectFlash(op+"/member", url.Values{"member_uuid": {f.member}}, op, "success", "linked")
 
 	f.expectFlash(op+"/disable", nil, "/admin/ui/users", "success", "disabled")
 	f.expectFlash(op+"/enable", nil, "/admin/ui/users", "success", "enabled")

@@ -197,9 +197,9 @@ func TestAdminREST_DoorAuthorizations(t *testing.T) {
 	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"member_uuid": m, "expires_at": "2030-06-01T00:00:00Z"}, h.Admin), http.StatusCreated, "")
 	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"member_uuid": m}, h.Admin), http.StatusConflict, "authorization_exists")
 
-	// A held-scope operator with no linked member is out of scope.
-	held := h.sessionWith([]string{permissions.DoorAuthGrantHeld, permissions.DoorAuthRevokeHeld}, false)
-	expectStatus(t, h.rest(http.MethodDelete, grant+"/"+m, nil, held), http.StatusForbidden, "grant_out_of_scope")
+	// Listing grants is not permission to revoke one.
+	lister := h.sessionWith([]string{permissions.DoorAuthList}, false)
+	expectStatus(t, h.rest(http.MethodDelete, grant+"/"+m, nil, lister), http.StatusForbidden, "forbidden")
 
 	var byDoor, byMember types.ListDoorAuthorizationsResponse
 	decodeJSON(t, h.rest(http.MethodGet, grant, nil, h.Admin), &byDoor)

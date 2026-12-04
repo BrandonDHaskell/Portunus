@@ -13,8 +13,7 @@ import (
 )
 
 // guardedRoute is one admin route and the permission(s) its guard requires.
-// With two perms the guard accepts either one (requireEitherPermission),
-// unless all is set: then it requires every one (requireAllPermissions).
+// With all set, the guard requires every one of perms (requireAllPermissions).
 type guardedRoute struct {
 	pattern string // "METHOD /path/{param}" exactly as registered
 	perms   []string
@@ -46,8 +45,8 @@ var restRoutes = []guardedRoute{
 	{pattern: "POST /admin/v1/members/{member_uuid}/disable", perms: []string{permissions.MemberDisable}},
 	{pattern: "POST /admin/v1/members/{member_uuid}/archive", perms: []string{permissions.MemberArchive}},
 	{pattern: "GET /admin/v1/doors/{door_id}/authorizations", perms: []string{permissions.DoorAuthList}},
-	{pattern: "POST /admin/v1/doors/{door_id}/authorizations", perms: []string{permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny}},
-	{pattern: "DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}", perms: []string{permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny}},
+	{pattern: "POST /admin/v1/doors/{door_id}/authorizations", perms: []string{permissions.DoorAuthGrant}},
+	{pattern: "DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}", perms: []string{permissions.DoorAuthRevoke}},
 	{pattern: "GET /admin/v1/members/{member_uuid}/authorizations", perms: []string{permissions.DoorAuthList}},
 }
 
@@ -60,7 +59,6 @@ var uiRoutes = []guardedRoute{
 	{pattern: "POST /admin/ui/users/{uuid}/disable", perms: []string{permissions.AdminUserDisable}},
 	{pattern: "POST /admin/ui/users/{uuid}/enable", perms: []string{permissions.AdminUserDisable}},
 	{pattern: "POST /admin/ui/users/{uuid}/expiry", perms: []string{permissions.AdminUserEdit}},
-	{pattern: "POST /admin/ui/users/{uuid}/member", perms: []string{permissions.AdminUserEdit}},
 	{pattern: "GET /admin/ui/roles", perms: []string{permissions.RoleList}},
 	{pattern: "GET /admin/ui/roles/new", perms: []string{permissions.RoleCreate}},
 	{pattern: "POST /admin/ui/roles", perms: []string{permissions.RoleCreate}},
@@ -88,8 +86,8 @@ var uiRoutes = []guardedRoute{
 	{pattern: "POST /admin/ui/members/{member_uuid}/reactivate", perms: []string{permissions.MemberReactivate}},
 	{pattern: "POST /admin/ui/members/{member_uuid}/restore", perms: []string{permissions.MemberRestore}},
 	{pattern: "POST /admin/ui/members/{member_uuid}/activate", perms: []string{permissions.MemberActivate}},
-	{pattern: "POST /admin/ui/members/{member_uuid}/authorizations", perms: []string{permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny}},
-	{pattern: "POST /admin/ui/members/{member_uuid}/authorizations/{door_id}/revoke", perms: []string{permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/authorizations", perms: []string{permissions.DoorAuthGrant}},
+	{pattern: "POST /admin/ui/members/{member_uuid}/authorizations/{door_id}/revoke", perms: []string{permissions.DoorAuthRevoke}},
 	{pattern: "GET /admin/ui/modules", perms: []string{permissions.ModuleList}},
 	{pattern: "GET /admin/ui/modules/{module_id}", perms: []string{permissions.ModuleGet}},
 	{pattern: "POST /admin/ui/modules/{module_id}/commission", perms: []string{permissions.ModuleRegister}},
@@ -100,8 +98,8 @@ var uiRoutes = []guardedRoute{
 	{pattern: "POST /admin/ui/doors", perms: []string{permissions.DoorRegister}},
 	{pattern: "GET /admin/ui/doors/{door_id}", perms: []string{permissions.DoorList}},
 	{pattern: "POST /admin/ui/doors/{door_id}/retire", perms: []string{permissions.DoorRetire}},
-	{pattern: "POST /admin/ui/doors/{door_id}/authorizations", perms: []string{permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny}},
-	{pattern: "POST /admin/ui/doors/{door_id}/authorizations/{member_uuid}/revoke", perms: []string{permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny}},
+	{pattern: "POST /admin/ui/doors/{door_id}/authorizations", perms: []string{permissions.DoorAuthGrant}},
+	{pattern: "POST /admin/ui/doors/{door_id}/authorizations/{member_uuid}/revoke", perms: []string{permissions.DoorAuthRevoke}},
 }
 
 // sessionOnlyRoutes need a session but no specific permission.

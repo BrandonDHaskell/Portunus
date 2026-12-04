@@ -309,7 +309,7 @@ func (s *Server) grantErrorMessage(op string, err error) string {
 	case errors.Is(err, service.ErrAuthorizationNotFound):
 		return "No active authorization found for that member and door."
 	case errors.Is(err, service.ErrGrantOutOfScope):
-		return "Your linked member does not currently hold access to that door."
+		return "You do not have permission to change door access."
 	case errors.Is(err, service.ErrMemberInactive):
 		return "This member is inactive. Reactivate it before granting doors."
 	case errors.Is(err, service.ErrMemberArchived):
@@ -415,11 +415,11 @@ func (s *Server) uiModuleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/ui/doors/{door_id}/retire",
 		perm(permissions.DoorRetire, s.handleUIDoorsRetire))
 
-	// Door authorizations (either _held or _any passes the gate).
+	// Door authorizations.
 	mux.HandleFunc("POST /admin/ui/doors/{door_id}/authorizations",
-		requireUIEitherPermission(permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny, s.handleUIDoorsGrantAuthorization))
+		requireUIPermission(permissions.DoorAuthGrant, s.handleUIDoorsGrantAuthorization))
 	mux.HandleFunc("POST /admin/ui/doors/{door_id}/authorizations/{member_uuid}/revoke",
-		requireUIEitherPermission(permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny, s.handleUIDoorsRevokeAuthorization))
+		requireUIPermission(permissions.DoorAuthRevoke, s.handleUIDoorsRevokeAuthorization))
 }
 
 // ── Module replacement ─────────────────────────────────────────────────────────

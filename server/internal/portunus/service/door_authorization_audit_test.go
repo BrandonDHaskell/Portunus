@@ -57,19 +57,19 @@ func TestDoorAuth_DuplicateRevokeRegrant(t *testing.T) {
 	f := newModAuthFixture(t)
 	ctx := context.Background()
 
-	if err := f.svc.GrantAuthorization(ctx, anyActor(), "target", "woodshop", nil); err != nil {
+	if err := f.svc.GrantAuthorization(ctx, grantActor(), "target", "woodshop", nil); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
-	if err := f.svc.GrantAuthorization(ctx, anyActor(), "target", "woodshop", nil); !errors.Is(err, service.ErrAuthorizationAlreadyExists) {
+	if err := f.svc.GrantAuthorization(ctx, grantActor(), "target", "woodshop", nil); !errors.Is(err, service.ErrAuthorizationAlreadyExists) {
 		t.Fatalf("duplicate grant: got %v", err)
 	}
-	if err := f.svc.RevokeAuthorization(ctx, anyActor(), "target", "woodshop"); err != nil {
+	if err := f.svc.RevokeAuthorization(ctx, grantActor(), "target", "woodshop"); err != nil {
 		t.Fatalf("revoke: %v", err)
 	}
-	if err := f.svc.RevokeAuthorization(ctx, anyActor(), "target", "woodshop"); !errors.Is(err, service.ErrAuthorizationNotFound) {
+	if err := f.svc.RevokeAuthorization(ctx, grantActor(), "target", "woodshop"); !errors.Is(err, service.ErrAuthorizationNotFound) {
 		t.Fatalf("second revoke: got %v, want ErrAuthorizationNotFound", err)
 	}
-	if err := f.svc.GrantAuthorization(ctx, anyActor(), "target", "woodshop", nil); err != nil {
+	if err := f.svc.GrantAuthorization(ctx, grantActor(), "target", "woodshop", nil); err != nil {
 		t.Fatalf("re-grant after revoke: %v", err)
 	}
 }
@@ -79,7 +79,7 @@ func TestDoorAuth_GrantStoresExpiryAndGrantor(t *testing.T) {
 	ctx := context.Background()
 	exp := time.Now().Add(72 * time.Hour).UTC().Truncate(time.Millisecond)
 
-	if err := f.svc.GrantAuthorization(ctx, anyActor(), " target ", " laser ", &exp); err != nil {
+	if err := f.svc.GrantAuthorization(ctx, grantActor(), " target ", " laser ", &exp); err != nil {
 		t.Fatalf("grant: %v", err)
 	}
 	recs, err := f.svc.ListByMember(ctx, "target")
@@ -102,16 +102,16 @@ func TestDoorAuth_GrantStoresExpiryAndGrantor(t *testing.T) {
 func TestDoorAuth_RequiredFields(t *testing.T) {
 	f := newModAuthFixture(t)
 	ctx := context.Background()
-	if err := f.svc.GrantAuthorization(ctx, anyActor(), " ", "woodshop", nil); !errors.Is(err, service.ErrMemberUUIDRequired) {
+	if err := f.svc.GrantAuthorization(ctx, grantActor(), " ", "woodshop", nil); !errors.Is(err, service.ErrMemberUUIDRequired) {
 		t.Errorf("grant blank member: %v", err)
 	}
-	if err := f.svc.GrantAuthorization(ctx, anyActor(), "target", "", nil); !errors.Is(err, service.ErrDoorIDRequired) {
+	if err := f.svc.GrantAuthorization(ctx, grantActor(), "target", "", nil); !errors.Is(err, service.ErrDoorIDRequired) {
 		t.Errorf("grant blank door: %v", err)
 	}
-	if err := f.svc.RevokeAuthorization(ctx, anyActor(), "", "woodshop"); !errors.Is(err, service.ErrMemberUUIDRequired) {
+	if err := f.svc.RevokeAuthorization(ctx, grantActor(), "", "woodshop"); !errors.Is(err, service.ErrMemberUUIDRequired) {
 		t.Errorf("revoke blank member: %v", err)
 	}
-	if err := f.svc.RevokeAuthorization(ctx, anyActor(), "target", " "); !errors.Is(err, service.ErrDoorIDRequired) {
+	if err := f.svc.RevokeAuthorization(ctx, grantActor(), "target", " "); !errors.Is(err, service.ErrDoorIDRequired) {
 		t.Errorf("revoke blank door: %v", err)
 	}
 }
@@ -140,43 +140,6 @@ func TestDoorAuth_RefusalsAreAudited(t *testing.T) {
 			},
 			action: "door_auth.revoked", reason: "no_revoke_permission",
 		},
-		{
-			name: "held actor not linked",
-			call: func(f modAuthFixture) error {
-				return f.svc.GrantAuthorization(context.Background(), heldActor(""), "target", "woodshop", nil)
-			},
-			action: "door_auth.granted", reason: "actor_not_linked",
-		},
-		{
-			name: "held actor linked to missing member",
-			call: func(f modAuthFixture) error {
-				return f.svc.GrantAuthorization(context.Background(), heldActor("ghost"), "target", "woodshop", nil)
-			},
-			action: "door_auth.granted", reason: "actor_member_not_found",
-		},
-		{
-			name: "held actor's member disabled",
-			setup: func(t *testing.T, f modAuthFixture) {
-				seedActiveMemberWithAuth(t, context.Background(), f.ms, f.as, "op", "woodshop")
-				if err := f.ms.SetEnabled(context.Background(), "op", false); err != nil {
-					t.Fatal(err)
-				}
-			},
-			call: func(f modAuthFixture) error {
-				return f.svc.GrantAuthorization(context.Background(), heldActor("op"), "target", "woodshop", nil)
-			},
-			action: "door_auth.granted", reason: "actor_member_inactive",
-		},
-		{
-			name: "held actor lacks the module (revoke)",
-			setup: func(t *testing.T, f modAuthFixture) {
-				seedActiveMemberWithAuth(t, context.Background(), f.ms, f.as, "op", "woodshop")
-			},
-			call: func(f modAuthFixture) error {
-				return f.svc.RevokeAuthorization(context.Background(), heldActor("op"), "target", "laser")
-			},
-			action: "door_auth.revoked", reason: "actor_lacks_door_access",
-		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -195,26 +158,6 @@ func TestDoorAuth_RefusalsAreAudited(t *testing.T) {
 				t.Errorf("audit actor = %q/%q, want the acting admin", e.ActorUUID, e.ActorType)
 			}
 		})
-	}
-}
-
-// A held-scope grant records which of the actor's own authorizations
-// justified it, so a grant can be traced back to its qualifying access.
-func TestDoorAuth_HeldGrantRecordsQualifyingAuthorization(t *testing.T) {
-	f := newModAuthFixture(t)
-	ctx := context.Background()
-	seedActiveMemberWithAuth(t, ctx, f.ms, f.as, "op", "woodshop")
-	opAuth, err := f.as.GetAuthorization(ctx, "op", "woodshop")
-	if err != nil {
-		t.Fatal(err)
-	}
-
-	if err := f.svc.GrantAuthorization(ctx, heldActor("op"), "target", "woodshop", nil); err != nil {
-		t.Fatalf("held grant: %v", err)
-	}
-	e, details := f.lastAudit(t)
-	if e.Result != "success" || details["qualifying_authorization_id"] != float64(opAuth.AuthorizationID) {
-		t.Fatalf("audit = %q %v, want success with qualifying_authorization_id %d", e.Result, details, opAuth.AuthorizationID)
 	}
 }
 
@@ -237,7 +180,7 @@ func TestDoorAuth_GrantOntoRetiredDoorRefused(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if err := svc.GrantAuthorization(ctx, anyActor(), "target", "old-door", nil); !errors.Is(err, service.ErrDoorRetired) {
+	if err := svc.GrantAuthorization(ctx, grantActor(), "target", "old-door", nil); !errors.Is(err, service.ErrDoorRetired) {
 		t.Fatalf("grant onto retired door: got %v, want ErrDoorRetired", err)
 	}
 	entries, err := audit.ListAuditEntries(ctx, 1)
@@ -251,7 +194,7 @@ func TestDoorAuth_GrantOntoRetiredDoorRefused(t *testing.T) {
 		t.Errorf("a grant was written onto a retired door: %+v", recs)
 	}
 
-	if err := svc.GrantAuthorization(ctx, anyActor(), "target", "no-such-door", nil); !errors.Is(err, service.ErrDoorNotFound) {
+	if err := svc.GrantAuthorization(ctx, grantActor(), "target", "no-such-door", nil); !errors.Is(err, service.ErrDoorNotFound) {
 		t.Errorf("grant onto unknown door: got %v, want ErrDoorNotFound", err)
 	}
 }

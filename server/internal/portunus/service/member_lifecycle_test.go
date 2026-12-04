@@ -168,7 +168,7 @@ func TestMemberLifecycle_GrantRefusesArchived(t *testing.T) {
 	if _, err := ms.Archive(ctx, f.member, "admin-1", false); err != nil {
 		t.Fatal(err)
 	}
-	if err := auth.GrantAuthorization(ctx, anyActor(), f.member, "door-1", nil); !errors.Is(err, service.ErrMemberArchived) {
+	if err := auth.GrantAuthorization(ctx, grantActor(), f.member, "door-1", nil); !errors.Is(err, service.ErrMemberArchived) {
 		t.Fatalf("granting an archived member: got %v, want ErrMemberArchived", err)
 	}
 	if rec, _ := ms.GetMember(ctx, f.member); rec.State != store.MemberStateArchived {

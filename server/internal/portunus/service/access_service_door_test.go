@@ -63,7 +63,7 @@ func newDoorFixture(t *testing.T) doorFixture {
 	if err := members.AttachCredential(ctx, doorMember, service.HashCredentialID([]byte{0x04, 0xDD, 0xEE, 0x01}, doorSecret)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.auth.GrantAuthorization(ctx, anyActor(), doorMember, "front", nil); err != nil {
+	if err := f.auth.GrantAuthorization(ctx, grantActor(), doorMember, "front", nil); err != nil {
 		t.Fatalf("grant door: %v", err)
 	}
 	return f

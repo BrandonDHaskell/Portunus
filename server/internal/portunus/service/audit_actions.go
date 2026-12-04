@@ -50,7 +50,6 @@ const (
 	ActionAdminUserEnabled        = "admin_user.enabled"
 	ActionAdminUserDisabled       = "admin_user.disabled"
 	ActionAdminUserExpirySet      = "admin_user.expiry_set"
-	ActionAdminUserMemberLinked   = "admin_user.member_linked"
 	ActionAdminUserPasswordChange = "admin_user.password_change"
 	ActionAdminUserPasswordReset  = "admin_user.password_reset" // by another admin, or the host CLI
 	ActionAdminUserLogout         = "admin_user.logout"
@@ -69,7 +68,7 @@ func AuditActions() []string {
 		ActionDoorAuthGranted, ActionDoorAuthRevoked,
 		ActionRoleCreate, ActionRoleUpdate, ActionRoleDelete, ActionRoleArchive, ActionRoleRestore, ActionRolePermissionsSet,
 		ActionAdminUserCreated, ActionAdminUserRoleAssigned, ActionAdminUserEnabled,
-		ActionAdminUserDisabled, ActionAdminUserExpirySet, ActionAdminUserMemberLinked,
+		ActionAdminUserDisabled, ActionAdminUserExpirySet,
 		ActionAdminUserPasswordChange, ActionAdminUserPasswordReset, ActionAdminUserLogout,
 	}
 }

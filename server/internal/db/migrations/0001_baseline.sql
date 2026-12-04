@@ -30,8 +30,7 @@ CREATE TABLE admin_users (
   created_at_ms    INTEGER NOT NULL,
   updated_at_ms    INTEGER NOT NULL,
   last_login_at_ms INTEGER
-, role_id TEXT REFERENCES roles(role_id), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), expires_at_ms INTEGER, member_uuid TEXT
-  REFERENCES member_access(uuid) ON DELETE SET NULL);
+, role_id TEXT REFERENCES roles(role_id), enabled INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)), expires_at_ms INTEGER);
 CREATE TABLE "audit_log" (
   id             TEXT    PRIMARY KEY,
   occurred_at_ms INTEGER NOT NULL,
@@ -146,8 +145,6 @@ CREATE INDEX idx_access_events_member ON access_events(member_uuid);
 CREATE INDEX idx_access_events_module ON access_events(module_id);
 CREATE INDEX idx_access_events_received
   ON access_events(received_at_ms);
-CREATE UNIQUE INDEX uidx_admin_users_member_uuid
-  ON admin_users(member_uuid) WHERE member_uuid IS NOT NULL;
 CREATE INDEX idx_audit_log_action_time
   ON audit_log(action, occurred_at_ms, id);
 CREATE INDEX idx_audit_log_actor_time
@@ -264,11 +261,9 @@ INSERT INTO role_permissions (role_id, permission, granted_at_ms) VALUES
   ('admin', 'door.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'door.register', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'door.retire', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'door_auth.grant_any', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'door_auth.grant_held', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'door_auth.grant', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'door_auth.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'door_auth.revoke_any', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'door_auth.revoke_held', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'door_auth.revoke', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'member.activate', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'member.archive', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'member.disable', CAST(strftime('%s','now') AS INTEGER) * 1000),
@@ -291,9 +286,9 @@ INSERT INTO role_permissions (role_id, permission, granted_at_ms) VALUES
   ('operator', 'access_log.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'audit_log.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'door.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'door_auth.grant_held', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'door_auth.grant', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'door_auth.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'door_auth.revoke_held', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'door_auth.revoke', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'member.activate', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'member.disable', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'member.edit', CAST(strftime('%s','now') AS INTEGER) * 1000),

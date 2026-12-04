@@ -360,10 +360,6 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	if _, err := f.DoorAuths.RevokeAuthorization(ctx, f.member, "front", ""); err != nil {
 		t.Fatal(err)
 	}
-	link := f.member
-	if err := f.AdminUsers.SetAdminUserMemberLink(ctx, f.operatorUUID, &link); err != nil {
-		t.Fatal(err)
-	}
 	exp := mustTime(t, "2030-01-01T00:00:00Z")
 	if err := f.AdminUsers.SetAdminUserExpiry(ctx, f.operatorUUID, &exp); err != nil {
 		t.Fatal(err)

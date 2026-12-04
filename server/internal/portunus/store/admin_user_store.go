@@ -8,7 +8,6 @@ import (
 
 var (
 	ErrUsernameAlreadyExists = errors.New("username already exists")
-	ErrMemberAlreadyLinked   = errors.New("member is already linked to another admin account")
 )
 
 // AdminUserRecord represents a row in the admin_users table.
@@ -20,7 +19,6 @@ type AdminUserRecord struct {
 	Enabled      bool
 	MustChangePW bool
 	ExpiresAt    *time.Time // nil = no expiry
-	MemberUUID   *string    // nil = no linked member
 	CreatedAt    time.Time
 	UpdatedAt    time.Time
 	LastLoginAt  *time.Time
@@ -67,11 +65,6 @@ type AdminUserStore interface {
 	// SetAdminUserExpiry sets or clears the expires_at_ms for an admin account.
 	// Passing nil clears the expiry (account never expires).
 	SetAdminUserExpiry(ctx context.Context, uuid string, expiresAt *time.Time) error
-
-	// SetAdminUserMemberLink links or unlinks the member_uuid for an admin account.
-	// Passing nil clears the link. Returns ErrMemberAlreadyLinked if another admin
-	// account already references the same member.
-	SetAdminUserMemberLink(ctx context.Context, uuid string, memberUUID *string) error
 
 	// AnyAdminExists returns true if at least one admin_user row exists.
 	AnyAdminExists(ctx context.Context) (bool, error)
