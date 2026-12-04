@@ -2,6 +2,8 @@
 
 Status: draft for review, 2026-12-03. Branch `docs/system-audit`, base `main` at `59e2691`.
 
+State after the credential model reset, and the phase that fixes each finding: [remediation plan](remediation_plan.md#finding-tracker).
+
 This audit covers the link between access modules and the server: the proto contract
 and both generated bindings, each RPC from firmware call site to server handler, how
 the link behaves at run time, and under delay and failure, including on the bench

@@ -128,7 +128,8 @@ func main() {
 		logger.Fatalf("access service wiring error: %v", err)
 	}
 
-	// Expiry worker: transitions credential records to 'expired' on a scheduled interval.
+	// Expiry worker: moves credentials past their hard expiry or inactivity limit
+	// to 'inactive', and archives long-inactive and never-granted ones, on a schedule.
 	expiryWorker := service.NewExpiryWorker(credentialStore, auditStore, service.ExpiryWorkerConfig{
 		IntervalMinutes:  cfg.ExpiryWorkerIntervalMinutes,
 		PendingTTLDays:   cfg.PendingTTLDays,
