@@ -32,8 +32,6 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 
 	steps := []step{
 		// UI
-		{"ui credential disable", func(f uiFixture) { form("/admin/ui/credentials/"+f.credential+"/disable", nil)(f) }, "credential.disable", credential},
-		{"ui credential enable", func(f uiFixture) { form("/admin/ui/credentials/"+f.credential+"/enable", nil)(f) }, "credential.enable", credential},
 		{"ui credential policy", func(f uiFixture) {
 			form("/admin/ui/credentials/"+f.credential+"/edit", url.Values{"inactivity_limit_days": {"45"}})(f)
 		}, "credential.policy_update", credential},
@@ -110,9 +108,8 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 	}
 	decodeJSON(t, f.rest(http.MethodPost, "/admin/v1/credentials", map[string]any{"card_uid": "04:44:55:66"}, f.Admin), &created)
 	m := created.Credential.UUID
-	f.rest(http.MethodPost, "/admin/v1/credentials/"+m+"/disable", nil, f.Admin)
 	f.rest(http.MethodPost, "/admin/v1/credentials/"+m+"/archive", nil, f.Admin)
-	for _, action := range []string{"credential.create", "credential.disable", "credential.archive"} {
+	for _, action := range []string{"credential.create", "credential.archive"} {
 		got := f.auditFor(action, m)
 		if len(got) != 1 || got[0].ActorUUID != admin || got[0].Result != "success" {
 			t.Errorf("REST %s: %d entries %+v", action, len(got), got)

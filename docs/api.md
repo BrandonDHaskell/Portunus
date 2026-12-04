@@ -135,7 +135,7 @@ Credential tap event: the module sends the credential UID and receives a grant/d
    - Hash the raw UID bytes (`HashCardUID`), look up the credential in `credentials`.
    - If not found → deny with `credential_not_found`.
    - If the credential is `created` (no door yet), `inactive` or `archived` → deny with `credential_created`, `credential_inactive` or `credential_archived`. Only `pending_permission_assignment` and `active` credentials go on (see [Credential lifecycle states](database.md#credential-lifecycle-states)).
-   - If credential `enabled=false` → deny with `credential_disabled`.
+   - If the credential is past its hard expiry or inactivity limit → deny with `credential_inactive`, and move it to `inactive` at once.
    - Look up the authorization for this credential and the module's door.
    - If none found → deny with `credential_not_authorized`.
    - If authorization is revoked → deny with `authorization_revoked`.
@@ -153,14 +153,14 @@ The firmware sends `module_id`, **`sponsor_credential_uid`** (field 8) and **`cr
 
 | `status` | When |
 |---|---|
-| `ENROLLED` | The credential card is unknown: a new credential is created, recording the sponsor and the PEU, with a copy of each of the sponsor's active, unexpired grants on a door in service (same schedule and expiry, `granted_by_credential_id` = the sponsor). A sponsor never hands out more than it holds; only an account grants beyond that. With a door the credential starts `pending_permission_assignment`, otherwise `created`, and one never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS`. Each copied grant is audited as `door_grant.granted` against its door, and the `credential.sponsor_enroll` entry lists the doors. After enrollment the credential is managed on its own: later changes to the sponsor's access do not affect it |
-| `REACTIVATED` | The credential is `inactive` from no recent scans, enabled, and its expiry (if any) has not passed: it returns to `pending_permission_assignment` with its doors |
-| `SPONSOR_NOT_ACTIVE` | The sponsor card is unknown, disabled, or not an `active` credential |
-| `NOT_REACTIVATABLE` | The credential is inactive after a hard expiry or with its expiry passed, or disabled: an account must reactivate it |
+| `ENROLLED` | The credential card is unknown: a new credential is created, recording the sponsor and the PEU, with a copy of each of the sponsor's active, unexpired grants on a door in service (same schedule; it expires no later than the sponsor's grant or the sponsor's own credential expiry, whichever is first; `granted_by_credential_id` = the sponsor). A sponsor never hands out more than it holds; only an account grants beyond that. With a door the credential starts `pending_permission_assignment`, otherwise `created`, and one never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS`. Each copied grant is audited as `door_grant.granted` against its door, and the `credential.sponsor_enroll` entry lists the doors. After enrollment the credential is managed on its own: later changes to the sponsor's access do not affect it |
+| `REACTIVATED` | Retired: a PEU no longer brings back a lapsed credential. Older servers sent it |
+| `SPONSOR_NOT_ACTIVE` | The sponsor card is unknown, not an `active` credential, or past its own expiry or inactivity limit |
+| `NOT_REACTIVATABLE` | The credential is `inactive`: only an account with `credential.reactivate` brings it back, never a sponsor at a PEU |
 | `DUPLICATE_PENDING`, `DUPLICATE_ACTIVE`, `DUPLICATE_INACTIVE` | The credential card already belongs to a credential that has not scanned yet, an active one, or an archived one |
 | `UNAUTHORIZED` | No sponsor was sent (firmware older than the sponsor flow), the sponsor and credential cards are the same, or the module is not a PEU |
 
-Every outcome, refusals included, is audited (`credential.sponsor_enroll` or `credential.sponsor_reactivate`) with the sponsor as the actor. `PENDING_CREATED` (7) is retired: the unsponsored capture path that returned it is gone.
+Every outcome, refusals included, is audited as `credential.sponsor_enroll` with the sponsor as the actor (`credential.sponsor_reactivate` appears only in older entries). `PENDING_CREATED` (7) is retired: the unsponsored capture path that returned it is gone.
 
 Fields 1, 3, 4, 6 and 7 (`operator_uuid`, `credential_hash`, `role_id`, `operator_credential_uid`, `provision_mode`) are reserved; they belonged to the retired two-scan flow.
 
@@ -449,7 +449,6 @@ List all credentials.
       "credential_id": "550e8400-e29b-41d4-a716-446655440000",
       "state": "active",
       "state_changed_at": "2026-03-02T09:00:00Z",
-      "enabled": true,
       "expires_at": "2027-01-01T00:00:00Z",
       "inactivity_limit_days": 90,
       "activated_at": "2026-03-02T09:00:00Z",
@@ -509,7 +508,6 @@ Enroll a card. The request carries the card's raw RFID UID; the server hashes it
     "credential_id": "550e8400-e29b-41d4-a716-446655440000",
     "state": "created",
     "state_changed_at": "2026-04-22T10:00:00Z",
-    "enabled": true,
     "created_at": "2026-04-22T10:00:00Z"
   }
 }
@@ -518,16 +516,6 @@ Enroll a card. The request carries the card's raw RFID UID; the server hashes it
 **Response (400):** `bad_json`, `invalid_credential_id` (missing or not colon-separated hex) or `invalid_expires_at`.
 
 **Response (409):** The card is already enrolled: `duplicate_credential_pending` (it has not scanned yet), `duplicate_credential_active`, or `duplicate_credential_inactive` (inactive or archived: reactivate or restore it instead of enrolling it again).
-
-#### POST /admin/v1/credentials/{credential_id}/disable
-
-Disable a credential. The credential record is retained but `enabled` is set to `false`. Access requests for this credential's credential will be denied with `credential_disabled`.
-
-**Response (200):**
-
-```json
-{ "ok": true, "credential_id": "550e8400-...", "enabled": false }
-```
 
 #### POST /admin/v1/credentials/{credential_id}/archive
 
@@ -539,9 +527,11 @@ Archive a credential. Moves it to `archived` and records `archived_at` and `arch
 { "ok": true, "credential_id": "550e8400-...", "status": "archived", "revoked_grants": 2, "revoked_doors": ["front", "lab"] }
 ```
 
+**Response (409):** `already_archived`. Archiving twice is refused, so a restore still gives back the doors the first archive revoked.
+
 #### POST /admin/v1/credentials/{credential_id}/activate
 
-Make a `pending_permission_assignment` credential `active` now, as its first successful scan would. An active credential can sponsor at a PEU, so this is how the first sponsor on a new database is made: enroll the card, grant it a door, then activate it. The credential must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `credential.activate` (admin and operator). A disabled credential stays disabled. No request body.
+Make a `pending_permission_assignment` credential `active` now, as its first successful scan would. An active credential can sponsor at a PEU, so this is how the first sponsor on a new database is made: enroll the card, grant it a door, then activate it. The credential must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `credential.activate` (admin and operator). No request body.
 
 **Response (200):** `{"ok": true, "credential": {...}}` with the credential as `GET /admin/v1/credentials/{credential_id}` returns it.
 
@@ -549,7 +539,7 @@ Make a `pending_permission_assignment` credential `active` now, as its first suc
 
 #### POST /admin/v1/credentials/{credential_id}/reactivate
 
-Bring an `inactive` credential back to `pending_permission_assignment`, with the doors it kept while inactive. It is let in again at once; its next successful scan makes it `active`, and the inactivity clock starts again. Requires `credential.reactivate` (admin and operator). A disabled credential stays disabled.
+Bring an `inactive` credential back to `pending_permission_assignment`, with the doors it kept while inactive. It is let in again at once; its next successful scan makes it `active`, and the inactivity clock starts again. Requires `credential.reactivate` (admin and operator).
 
 **Request:** both fields optional.
 
@@ -785,11 +775,12 @@ Requires a session. Reports whether access-event audit writes are failing and wh
 {
   "ok": true,
   "audit": { "consecutive_failures": 0, "total_failures": 0, "last_success": "2026-11-28T12:00:00Z" },
+  "integrity": { "errors": 0 },
   "device_auth_failures": []
 }
 ```
 
-`ok` is `false` while audit writes are failing (decisions are still served; audit writes are best-effort). `device_auth_failures` lists modules whose requests had a missing or invalid signature, most recent first; the module IDs are as claimed by the unauthenticated requests. The usual cause is an NVS `hmac_secret` that no longer matches `PORTUNUS_HMAC_SECRET`.
+`ok` is `false` while audit writes are failing (decisions are still served; audit writes are best-effort), and once any record has been found contradicting itself since the server started: `integrity` counts them, with `last_error` and `last_detail` (see [Database: credential lifecycle](database.md#credential-lifecycle-states)). Look in the server log for `ERROR integrity:` lines. `device_auth_failures` lists modules whose requests had a missing or invalid signature, most recent first; the module IDs are as claimed by the unauthenticated requests. The usual cause is an NVS `hmac_secret` that no longer matches `PORTUNUS_HMAC_SECRET`.
 
 ---
 

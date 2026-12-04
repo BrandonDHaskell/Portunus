@@ -8,6 +8,7 @@ import (
 	"time"
 
 	dbpkg "github.com/BrandonDHaskell/Portunus/server/internal/db"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 )
 
@@ -211,6 +212,10 @@ SELECT permission FROM role_permissions WHERE role_id = ? ORDER BY permission;
 		var p string
 		if err := rows.Scan(&p); err != nil {
 			return nil, fmt.Errorf("GetRolePermissions scan: %w", err)
+		}
+		// A retired permission's rows are kept as records but grant nothing.
+		if !permissions.Known(p) {
+			continue
 		}
 		perms = append(perms, p)
 	}

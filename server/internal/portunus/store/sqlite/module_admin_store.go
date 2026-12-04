@@ -61,6 +61,18 @@ func (s *ModuleAdminStore) CommissionModule(ctx context.Context, moduleID, doorI
 		if commissioned {
 			return store.ErrModuleAlreadyCommissioned
 		}
+		// Checked again inside the write (DB-INT-04); also refused by
+		// trg_modules_door_in_service.
+		if doorID != "" {
+			var retired sql.NullInt64
+			err := tx.QueryRowContext(ctx, `SELECT retired_at_ms FROM doors WHERE door_id = ?;`, doorID).Scan(&retired)
+			if err != nil && err != sql.ErrNoRows {
+				return fmt.Errorf("CommissionModule door: %w", err)
+			}
+			if retired.Valid {
+				return store.ErrDoorRetired
+			}
+		}
 		if _, err := tx.ExecContext(ctx, `
 UPDATE modules
 SET door_id            = ?,

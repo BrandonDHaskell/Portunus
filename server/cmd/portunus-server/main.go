@@ -116,6 +116,10 @@ func main() {
 	}
 	accessSvc.SetLogger(logger)
 	accessSvc.SetAuditStore(auditStore)
+	// Records found contradicting themselves (audit Q6): one monitor for the
+	// decision, the PEU and the sweep, reported on /admin/v1/health.
+	integrity := service.NewIntegrityMonitor()
+	accessSvc.SetIntegrityMonitor(integrity)
 
 	// Credential access + module authorization services.
 	credentialSvc := service.NewCredentialService(credentialStore, auditStore)
@@ -135,11 +139,13 @@ func main() {
 		PendingTTLDays:   cfg.PendingTTLDays,
 		ArchiveAfterDays: cfg.CredentialArchiveAfterDays,
 	}, logger)
+	expiryWorker.SetIntegrityMonitor(integrity)
 	expiryWorker.Start(ctx)
 	defer expiryWorker.Stop()
 
 	// Provisioning service: handles device-initiated provisioning from PROVISIONING_CONSOLE modules.
 	provisionSvc := service.NewProvisionService(registry, credentialStore, accessEventStore, credentialHashSecret, auditStore)
+	provisionSvc.SetIntegrityMonitor(integrity)
 
 	// Admin service for module and door management via REST API.
 	adminSvc := service.NewAdminService(moduleAdminStore, credentialHashSecret, auditStore)
@@ -237,6 +243,7 @@ func main() {
 		HMACSecret:           cfg.HMACSecret,
 		ReplayStore:          sharedReplayStore,
 		DeviceAuthMonitor:    deviceAuthMonitor,
+		IntegrityMonitor:     integrity,
 		CredentialHashSecret: credentialHashSecret,
 		TLSEnabled:           tlsEnabled,
 	})

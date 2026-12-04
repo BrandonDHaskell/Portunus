@@ -55,13 +55,13 @@ func TestAccessLog_AttributesAcrossReissue(t *testing.T) {
 	f.enroll(f.credential, "04:BB:CC:DD") // card reissued; the old one is now nobody's
 	f.decide("ac-0000000000a1", "04:BB:CC:DD")
 	f.decide("ac-0000000000a1", "04:A3:2B:1C") // the old card
-	if err := f.Credentials.SetEnabled(ctx, f.credential, false); err != nil {
+	if _, err := f.Credentials.ArchiveCredential(ctx, f.credential, ""); err != nil {
 		t.Fatal(err)
 	}
 	f.decide("ac-0000000000a1", "04:BB:CC:DD")
 
 	got := f.accessLog(t, url.Values{"credential": {f.credential}})
-	want := []string{"credential_disabled", "credential_allowed", "credential_not_authorized", "credential_allowed"}
+	want := []string{"credential_archived", "credential_allowed", "credential_not_authorized", "credential_allowed"}
 	if strings.Join(reasons(got.Events), " ") != strings.Join(want, " ") {
 		t.Errorf("credential's events = %v, want %v", reasons(got.Events), want)
 	}

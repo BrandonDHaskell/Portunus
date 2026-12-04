@@ -27,8 +27,9 @@ const maxUIDLen = 10
 // and confirmed by scanning again, and a credential card:
 //   - an unknown credential card is enrolled: a new credential in the created state,
 //     recording the sponsor and the PEU;
-//   - a credential inactive from no recent scans is reactivated with its doors;
-//   - anything else is refused, with a status the PEU can show.
+//   - anything else is refused, with a status the PEU can show. An inactive
+//     credential is refused too: only an account brings one back (audit Q11),
+//     because a PEU scan proves less than an account's decision.
 //
 // Every outcome, refusals included, is audited with the sponsor as the actor.
 // Only PEU (provisioning_enrollment_unit) modules may call Provision.
@@ -38,7 +39,12 @@ type ProvisionService struct {
 	accessEvents         store.AccessEventStore
 	auditStore           store.AuditStore // may be nil; writes are best-effort
 	credentialHashSecret []byte
+	integrity            *IntegrityMonitor // contradictory records; nil only logs
 }
+
+// SetIntegrityMonitor attaches the monitor that counts records found
+// contradicting themselves (see AccessService.SetIntegrityMonitor).
+func (s *ProvisionService) SetIntegrityMonitor(m *IntegrityMonitor) { s.integrity = m }
 
 func NewProvisionService(
 	registry *DeviceRegistry,
@@ -101,7 +107,7 @@ func (s *ProvisionService) Provision(
 
 // sponsorEvent is what one sponsor flow did, for its audit entry.
 type sponsorEvent struct {
-	action       string // credential.sponsor_enroll or credential.sponsor_reactivate
+	action       string // credential.sponsor_enroll
 	sponsorUUID  string // "" when the sponsor card matched no credential
 	credentialID string // "" when the credential card matched no credential and none was made
 	moduleID     string
@@ -122,8 +128,7 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 		return resp, nil
 	}
 
-	// The credential card first: it decides whether this is an enrollment or a
-	// reactivation, which the audit entry names.
+	// The credential card first, so the audit entry names it.
 	credential, err := s.credentialStore.GetCredentialByHash(ctx, credHash)
 	switch {
 	case errors.Is(err, store.ErrNotFound):
@@ -132,9 +137,6 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 		return types.ProvisionCredentialResponse{}, fmt.Errorf("credential lookup: %w", err)
 	default:
 		ev.credentialID = credential.CredentialID
-		if credential.State == store.CredentialStateInactive {
-			ev.action = ActionCredentialSponsorReactivate
-		}
 	}
 
 	if len(sponsorUID) == 0 || len(sponsorUID) > maxUIDLen {
@@ -153,13 +155,17 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 		return types.ProvisionCredentialResponse{}, fmt.Errorf("sponsor lookup: %w", err)
 	}
 	ev.sponsorUUID = sponsor.CredentialID
+	if p := archiveMismatch(sponsor); p != "" {
+		s.integrity.Record(log.Default(), p)
+		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
+	}
 	// A sponsor past its expiry or inactivity limit is inactive now, as at a
 	// door (see AccessService.decideCredential).
 	if now := time.Now(); credentialLapse(sponsor, now) != store.InactiveReasonNone {
 		inactivateLapsed(ctx, s.credentialStore, s.auditStore, log.Default(), sponsor.CredentialID, now)
 		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
 	}
-	if sponsor.State != store.CredentialStateActive || !sponsor.Enabled {
+	if sponsor.State != store.CredentialStateActive {
 		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
 	}
 
@@ -167,7 +173,7 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 		return s.enroll(ctx, &ev, credHash, respond)
 	}
 	if credential.State == store.CredentialStateInactive {
-		return s.reactivate(ctx, credential, respond)
+		return respond(types.ProvisionStatusNotReactivatable, "credential_inactive", "the card is inactive: an account must reactivate it")
 	}
 	st, detail := provisionDuplicateStatus(credential)
 	return respond(st, string(st), detail)
@@ -201,29 +207,6 @@ func (s *ProvisionService) enroll(ctx context.Context, ev *sponsorEvent, credHas
 		})
 	}
 	return respond(types.ProvisionStatusEnrolled, "", "")
-}
-
-// reactivate brings back a credential that went inactive from no recent scans. A
-// hard expiry, or an expiry that has since passed, is an account's decision,
-// as is a disabled credential.
-func (s *ProvisionService) reactivate(ctx context.Context, credential *store.CredentialRecord,
-	respond func(types.ProvisionStatus, string, string) (types.ProvisionCredentialResponse, error),
-) (types.ProvisionCredentialResponse, error) {
-	switch {
-	case credential.InactiveReason != store.InactiveReasonInactivity:
-		return respond(types.ProvisionStatusNotReactivatable, "hard_expiry", "the credential's expiry passed: an account must reactivate it")
-	case credential.ExpiresAt != nil && !credential.ExpiresAt.After(time.Now()):
-		return respond(types.ProvisionStatusNotReactivatable, "expiry_passed", "the credential's expiry passed: an account must reactivate it")
-	case !credential.Enabled:
-		return respond(types.ProvisionStatusNotReactivatable, "credential_disabled", "the credential is disabled")
-	}
-	if err := s.credentialStore.ReactivateCredential(ctx, credential.CredentialID, nil, false); err != nil {
-		if errors.Is(err, store.ErrCredentialNotInactive) {
-			return respond(types.ProvisionStatusNotReactivatable, "credential_not_inactive", "the credential changed state; try again")
-		}
-		return types.ProvisionCredentialResponse{}, fmt.Errorf("reactivate credential: %w", err)
-	}
-	return respond(types.ProvisionStatusReactivated, "", "")
 }
 
 // auditSponsor records one sponsor flow, refused or not, with the sponsor

@@ -12,6 +12,10 @@ var (
 	ErrCredentialNotInactive = errors.New("credential is not inactive")
 	// ErrCredentialNotArchived: only an archived credential can be restored.
 	ErrCredentialNotArchived = errors.New("credential is not archived")
+	// ErrCredentialAlreadyArchived: archiving twice is refused, because a
+	// second archive would move archived_at past the grants the first one
+	// revoked, and a restore could no longer give them back.
+	ErrCredentialAlreadyArchived = errors.New("credential is already archived")
 	// ErrCredentialNotPending: only a pending_permission_assignment credential can be
 	// activated by an account.
 	ErrCredentialNotPending = errors.New("credential is not pending_permission_assignment")
@@ -69,7 +73,6 @@ type CredentialRecord struct {
 	State                   CredentialState
 	InactiveReason          InactiveReason // set only while State is inactive
 	StateChangedAt          time.Time      // when the credential entered State
-	Enabled                 bool
 	ExpiresAt               *time.Time
 	InactivityLimitDays     *int
 	ActivatedAt             *time.Time // first successful scan; nil until then
@@ -82,6 +85,15 @@ type CredentialRecord struct {
 	RestoredByUUID          string
 	SponsoredByCredentialID string // the credential who sponsored this one at a PEU; "" if none
 	EnrolledAtModuleID      string // the PEU where it was sponsored; "" if none
+}
+
+// ArchiveMismatch is one contradiction RepairArchiveMismatches settled:
+// a credential moved back to archived (DoorID empty), or an archived
+// credential's active grant on DoorID revoked.
+type ArchiveMismatch struct {
+	CredentialID string
+	DoorID       string
+	WasState     CredentialState // the state it was in, for a credential moved back
 }
 
 // RestoreResult is what restoring an archived credential did.
@@ -133,9 +145,6 @@ type CredentialStore interface {
 	// oldest first.
 	ListCreated(ctx context.Context) ([]CredentialRecord, error)
 
-	// SetEnabled updates the enabled flag.
-	SetEnabled(ctx context.Context, uuid string, enabled bool) error
-
 	// RecordGrantedAccess records a granted scan at t. In the same write it
 	// moves a pending_permission_assignment credential to active, and reports
 	// whether it did.
@@ -145,6 +154,7 @@ type CredentialStore interface {
 	// when. In the same transaction it revokes the credential's active door
 	// grants with revoked_reason credential_archived (returning their door IDs,
 	// sorted), so no door lists an archived credential as having access.
+	// Returns ErrNotFound, or ErrCredentialAlreadyArchived.
 	ArchiveCredential(ctx context.Context, uuid, archivedByUUID string) (revokedDoors []string, err error)
 
 	// InactivateByHardDeadline moves active and pending credentials whose
@@ -165,6 +175,15 @@ type CredentialStore interface {
 	// moved it. A scan calls it so a lapse takes effect at once, not at the
 	// next sweep.
 	InactivateIfLapsed(ctx context.Context, uuid string, now time.Time) (InactiveReason, error)
+
+	// RepairArchiveMismatches finds records that contradict themselves about
+	// being archived and settles them as archived, in one write: a credential
+	// in another state whose last archive was never restored goes back to
+	// archived (keeping that archive's time, so a restore still finds the
+	// grants it revoked), and an archived credential's active grants are
+	// revoked as credential_archived at its archive time. Neither should
+	// ever exist; each one found is returned so the caller can raise it.
+	RepairArchiveMismatches(ctx context.Context, now time.Time) ([]ArchiveMismatch, error)
 
 	// ArchiveInactive archives credentials inactive for longer than afterDays,
 	// revoking their grants as ArchiveCredential does (actor: system), and

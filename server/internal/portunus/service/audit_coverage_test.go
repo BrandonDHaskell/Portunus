@@ -67,10 +67,8 @@ func TestAudit_CredentialLifecycle(t *testing.T) {
 	_, _ = svc.Enroll(ctx, "adm", hash, nil, nil) // duplicate: refused
 	exp := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	_ = svc.UpdateCredentialPolicy(ctx, m, &exp, intPtr(60), "adm")
-	_ = svc.Disable(ctx, m, "adm")
-	_ = svc.Enable(ctx, m, "adm")
 	_, _ = svc.Archive(ctx, m, "adm")
-	_ = svc.Disable(ctx, "no-such-credential", "adm")
+	_, _ = svc.Archive(ctx, "no-such-credential", "adm")
 
 	got := auditTrail(t, audit)
 	wantAudit(t, got, 0, "credential.create", m, "adm", "success")
@@ -80,12 +78,10 @@ func TestAudit_CredentialLifecycle(t *testing.T) {
 	if d := wantAudit(t, got, 2, "credential.policy_update", m, "adm", "success"); d["expires_at"] != "2030-01-01T00:00:00Z" {
 		t.Errorf("policy details = %v", d)
 	}
-	wantAudit(t, got, 3, "credential.disable", m, "adm", "success")
-	wantAudit(t, got, 4, "credential.enable", m, "adm", "success")
-	if d := wantAudit(t, got, 5, "credential.archive", m, "adm", "success"); d["revoked_grants"] != float64(0) {
+	if d := wantAudit(t, got, 3, "credential.archive", m, "adm", "success"); d["revoked_grants"] != float64(0) {
 		t.Errorf("archive details = %v", d)
 	}
-	if d := wantAudit(t, got, 6, "credential.disable", "no-such-credential", "adm", "failure"); d["reason"] != "credential_not_found" {
+	if d := wantAudit(t, got, 4, "credential.archive", "no-such-credential", "adm", "failure"); d["reason"] != "credential_not_found" {
 		t.Errorf("unknown credential reason = %v", d["reason"])
 	}
 

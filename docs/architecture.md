@@ -246,7 +246,7 @@ The server follows a conventional Go layered architecture: transport → service
         │                     │
         │ HeartbeatService    │    records telemetry, checks device registry
         │ AccessService       │    evaluates credential against policy, records audit event
-        │ ProvisionService    │    PEU sponsor flow: enroll or reactivate
+        │ ProvisionService    │    PEU sponsor flow: enroll a new card
         │ AdminService        │    module and door lifecycle (nothing is deleted)
         │ AuthService         │    session-based admin authentication
         │ AdminUserService    │    accounts and role assignment
@@ -404,7 +404,7 @@ Records in these tables are kept rather than deleted; heartbeats, console sessio
 
 **module_heartbeats**: Telemetry log. Each row records one heartbeat with the module's reported health data (including door state, reader and strike health, dropped events). Subject to retention-based pruning.
 
-**credentials**: Credentials (people) and their credential. The credential is stored only as a keyed HMAC-SHA256 hash (32 bytes) of the raw UID bytes; the raw UID is never persisted. A credential has a lifecycle state (`created`, `pending_permission_assignment`, `active`, `inactive` or `archived`), an enabled flag, optional expiry and inactivity limit, and no role.
+**credentials**: Credentials (people) and their credential. The credential is stored only as a keyed HMAC-SHA256 hash (32 bytes) of the raw UID bytes; the raw UID is never persisted. A credential has a lifecycle state (`created`, `pending_permission_assignment`, `active`, `inactive` or `archived`; archiving is the only hold), optional expiry and inactivity limit, and no role.
 
 **door_grants**: Which credential may open which door, who granted it, optional expiry and weekly schedule, and revocation.
 

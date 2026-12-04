@@ -21,7 +21,6 @@ var reasonTexts = map[string]string{
 	service.CredentialStateReason(store.CredentialStateCreated):  "Credential has no doors yet",
 	service.CredentialStateReason(store.CredentialStateInactive): "Credential is inactive and needs reactivating",
 	service.CredentialStateReason(store.CredentialStateArchived): "Credential is archived",
-	service.ReasonCredentialDisabled:                             "Credential is disabled",
 
 	service.ReasonCredentialNotAuthorized: "Card not authorized for this door",
 	service.ReasonAuthorizationRevoked:    "Access to this door was revoked",

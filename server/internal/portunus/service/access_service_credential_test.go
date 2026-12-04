@@ -290,45 +290,6 @@ func TestAccessService_CredentialPath_InactiveCredential(t *testing.T) {
 	}
 }
 
-func TestAccessService_CredentialPath_DisabledCredential(t *testing.T) {
-	ctx := context.Background()
-	dbConn, writer := openSvcTestDB(t)
-	maStore := sqlitestore.NewCredentialStore(dbConn, writer)
-	moStore := sqlitestore.NewDoorGrantStore(dbConn, writer)
-
-	credentialID := "aaaaaaaa-0000-4000-8000-000000000006"
-	moduleID := "module-a"
-	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x06}, nil)
-
-	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateCredential(ctx, credentialID, "", credHash, nil, nil); err != nil {
-		t.Fatalf("CreateCredential: %v", err)
-	}
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil, schedule.Schedule{}); err != nil {
-		t.Fatalf("GrantAuthorization: %v", err)
-	}
-	if err := maStore.SetEnabled(ctx, credentialID, false); err != nil {
-		t.Fatalf("SetEnabled false: %v", err)
-	}
-
-	deviceStore := memory.NewDeviceStore([]string{moduleID})
-	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
-	svc.SetCredentialStore(maStore)
-	svc.SetDoorGrantStore(moStore)
-	svc.SetTimeZone(time.UTC)
-
-	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:06"})
-	if err != nil {
-		t.Fatalf("Decide: %v", err)
-	}
-	if resp.Granted {
-		t.Error("expected granted=false for disabled credential")
-	}
-	if resp.Reason != "credential_disabled" {
-		t.Errorf("expected reason=credential_disabled, got %q", resp.Reason)
-	}
-}
-
 func TestAccessService_CredentialPath_UnknownCredential(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)

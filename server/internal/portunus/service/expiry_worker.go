@@ -29,8 +29,13 @@ type ExpiryWorker struct {
 	pendingTTLDays   int
 	archiveAfterDays int
 	logger           *log.Logger
+	integrity        *IntegrityMonitor // contradictory records; nil only logs
 	bg               bgLoop
 }
+
+// SetIntegrityMonitor attaches the monitor that counts the contradictory
+// records each sweep settles (see RepairArchiveMismatches).
+func (w *ExpiryWorker) SetIntegrityMonitor(m *IntegrityMonitor) { w.integrity = m }
 
 // ExpiryWorkerConfig holds configuration for NewExpiryWorker.
 type ExpiryWorkerConfig struct {
@@ -113,6 +118,8 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 		w.auditExpiry(ctx, inactive, "inactivity")
 	}
 
+	w.repairArchiveMismatches(ctx, now)
+
 	if w.archiveAfterDays > 0 {
 		archived, err := w.store.ArchiveInactive(ctx, now, w.archiveAfterDays)
 		if err != nil {
@@ -155,6 +162,37 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 		if err := w.auditStore.RecordAuditEntry(ctx, entry); err != nil {
 			w.logger.Printf("expiry worker: audit write error: %v", err)
 		}
+	}
+}
+
+// repairArchiveMismatches settles records that contradict themselves about
+// being archived as archived (audit Q6), raises each one, and audits the
+// change it made.
+func (w *ExpiryWorker) repairArchiveMismatches(ctx context.Context, now time.Time) {
+	found, err := w.store.RepairArchiveMismatches(ctx, now)
+	if err != nil {
+		w.logger.Printf("expiry worker: archive consistency sweep error: %v", err)
+		return
+	}
+	for _, m := range found {
+		if m.DoorID == "" {
+			w.integrity.Record(w.logger, "credential "+m.CredentialID+" was "+string(m.WasState)+
+				" with an archive never restored; archived again")
+			writeAudit(ctx, w.auditStore, store.AuditEntry{
+				Action:       ActionCredentialArchive,
+				ResourceType: "credential",
+				ResourceID:   m.CredentialID,
+				Details:      auditDetails(map[string]any{"reason": "inconsistent_record", "was_state": string(m.WasState)}),
+			})
+			continue
+		}
+		w.integrity.Record(w.logger, "archived credential "+m.CredentialID+" held an active grant on door "+m.DoorID+"; revoked")
+		writeAudit(ctx, w.auditStore, store.AuditEntry{
+			Action:       ActionDoorGrantRevoked,
+			ResourceType: "door_grant",
+			ResourceID:   m.DoorID,
+			Details:      auditDetails(map[string]any{"credential_id": m.CredentialID, "door_id": m.DoorID, "via": "inconsistent_record"}),
+		})
 	}
 }
 

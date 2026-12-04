@@ -208,7 +208,7 @@ func TestLapse_GoRuleMatchesSweepSQL(t *testing.T) {
 			if tc.lastScan != nil {
 				last = tc.lastScan.UnixMilli()
 			}
-			if _, err := conn.Exec(`UPDATE credentials SET lifecycle_state = 'active', state_changed_at_ms = ?, last_access_at_ms = ? WHERE credential_id = ?`,
+			if _, err := conn.Exec(`UPDATE credentials SET lifecycle_state = 'pending_permission_assignment', state_changed_at_ms = ?, last_access_at_ms = ? WHERE credential_id = ?`,
 				tc.changed.UnixMilli(), last, id); err != nil {
 				t.Fatal(err)
 			}

@@ -41,11 +41,11 @@ func (s *CredentialStore) CreateCredential(ctx context.Context,
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO credentials(
-  credential_id, credential_hash, enabled,
+  credential_id, credential_hash,
   expires_at_ms, inactivity_limit_days,
   created_at_ms, created_by_uuid,
   lifecycle_state, state_changed_at_ms)
-VALUES (?, ?, 1, ?, ?, ?, ?, 'created', ?);
+VALUES (?, ?, ?, ?, ?, ?, 'created', ?);
 `, uuid, credentialHash, expiresAtMs, inactivityLimitDays, now, nullIfEmpty(createdByUUID), now); err != nil {
 			return fmt.Errorf("CreateCredential: %w", err)
 		}
@@ -82,9 +82,9 @@ func (s *CredentialStore) CreateSponsoredCredential(ctx context.Context, uuid st
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO credentials(
-  credential_id, credential_hash, enabled, created_at_ms,
+  credential_id, credential_hash, created_at_ms,
   lifecycle_state, state_changed_at_ms, sponsored_by_credential_id, enrolled_at_module_id)
-VALUES (?, ?, 1, ?, 'created', ?, ?, ?);
+VALUES (?, ?, ?, 'created', ?, ?, ?);
 `, uuid, credentialHash, now, now, nullIfEmpty(sponsorUUID), nullIfEmpty(moduleID)); err != nil {
 			return fmt.Errorf("CreateSponsoredCredential: %w", err)
 		}
@@ -118,15 +118,22 @@ VALUES (?, ?, 1, ?, 'created', ?, ?, ?);
 }
 
 // copySponsorGrantsSQL copies a sponsor's active, unexpired grants on doors
-// in service to a new credential, schedule and expiry included, and returns
-// each copied door. Arguments: new credential, now, sponsor (as granter),
-// sponsor (as holder), now.
+// in service to a new credential, schedule included, and returns each copied
+// door. A copy expires no later than the sponsor's grant or the sponsor's own
+// credential, whichever ends first, so a sponsor never hands out access that
+// outlives its own (audit Q12). Arguments: new credential, now, sponsor (as
+// granter), sponsor (as holder), now.
 //
 //nolint:gosec // G202: scheduleColumns is fixed text; values are bound
 var copySponsorGrantsSQL = `
 INSERT INTO door_grants(credential_id, door_id, granted_at_ms, granted_by_credential_id, expires_at_ms, ` + scheduleColumns + `)
-SELECT ?, g.door_id, ?, ?, g.expires_at_ms, ` + scheduleColumnsOf("g") + `
+SELECT ?, g.door_id, ?, ?,
+       CASE WHEN g.expires_at_ms IS NULL THEN c.expires_at_ms
+            WHEN c.expires_at_ms IS NULL THEN g.expires_at_ms
+            ELSE MIN(g.expires_at_ms, c.expires_at_ms) END,
+       ` + scheduleColumnsOf("g") + `
   FROM door_grants g JOIN doors d ON d.door_id = g.door_id
+  JOIN credentials c ON c.credential_id = g.credential_id
  WHERE g.credential_id = ? AND g.revoked_at_ms IS NULL AND d.retired_at_ms IS NULL
    AND (g.expires_at_ms IS NULL OR g.expires_at_ms > ?)
 RETURNING door_id;`
@@ -164,20 +171,6 @@ func (s *CredentialStore) ListCreated(ctx context.Context) ([]store.CredentialRe
 		return nil, fmt.Errorf("ListCreated: %w", err)
 	}
 	return scanCredentialRows(rows)
-}
-
-func (s *CredentialStore) SetEnabled(ctx context.Context, uuid string, enabled bool) error {
-	v := 0
-	if enabled {
-		v = 1
-	}
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE credentials SET enabled = ? WHERE credential_id = ?;`, v, uuid)
-		if err != nil {
-			return fmt.Errorf("SetEnabled: %w", err)
-		}
-		return requireOneRow(res, "SetEnabled")
-	})
 }
 
 func (s *CredentialStore) RecordGrantedAccess(ctx context.Context, uuid string, t time.Time) (bool, error) {
@@ -218,11 +211,23 @@ func (s *CredentialStore) ArchiveCredential(ctx context.Context, uuid, archivedB
 	now := time.Now().UTC().UnixMilli()
 	var revoked []string
 	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		revoked = nil
+		var state string
+		err := tx.QueryRowContext(ctx, `SELECT lifecycle_state FROM credentials WHERE credential_id = ?;`, uuid).Scan(&state)
+		if err == sql.ErrNoRows {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("ArchiveCredential: %w", err)
+		}
+		if state == string(store.CredentialStateArchived) {
+			return store.ErrCredentialAlreadyArchived
+		}
 		res, err := tx.ExecContext(ctx, `
 UPDATE credentials
    SET lifecycle_state = 'archived', inactive_reason = NULL, state_changed_at_ms = ?,
        archived_at_ms = ?, archived_by_uuid = ?
- WHERE credential_id = ?;
+ WHERE credential_id = ? AND lifecycle_state <> 'archived';
 `, now, now, nullIfEmpty(archivedByUUID), uuid)
 		if err != nil {
 			return fmt.Errorf("ArchiveCredential: %w", err)
@@ -335,6 +340,69 @@ func (s *CredentialStore) InactivateIfLapsed(ctx context.Context, uuid string, n
 		return store.InactiveReasonNone, err
 	}
 	return reason, nil
+}
+
+func (s *CredentialStore) RepairArchiveMismatches(ctx context.Context, now time.Time) ([]store.ArchiveMismatch, error) {
+	nowMs := now.UTC().UnixMilli()
+	var found []store.ArchiveMismatch
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		found = nil
+		// The previous state is read first: RETURNING sees the new row.
+		rows, err := tx.QueryContext(ctx, `
+SELECT credential_id, lifecycle_state FROM credentials
+ WHERE lifecycle_state <> 'archived'
+   AND archived_at_ms IS NOT NULL
+   AND (restored_at_ms IS NULL OR restored_at_ms < archived_at_ms);`)
+		if err != nil {
+			return fmt.Errorf("RepairArchiveMismatches: %w", err)
+		}
+		for rows.Next() {
+			var m store.ArchiveMismatch
+			var state string
+			if err := rows.Scan(&m.CredentialID, &state); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("RepairArchiveMismatches: %w", err)
+			}
+			m.WasState = store.CredentialState(state)
+			found = append(found, m)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("RepairArchiveMismatches: %w", err)
+		}
+		for _, m := range found {
+			if _, err := tx.ExecContext(ctx, `
+UPDATE credentials
+   SET lifecycle_state = 'archived', inactive_reason = NULL, state_changed_at_ms = ?
+ WHERE credential_id = ? AND lifecycle_state <> 'archived';`, nowMs, m.CredentialID); err != nil {
+				return fmt.Errorf("RepairArchiveMismatches: %w", err)
+			}
+		}
+
+		grants, err := tx.QueryContext(ctx, `
+UPDATE door_grants
+   SET revoked_at_ms = COALESCE((SELECT archived_at_ms FROM credentials c WHERE c.credential_id = door_grants.credential_id), ?),
+       revoked_by_uuid = NULL,
+       revoked_reason = 'credential_archived'
+ WHERE revoked_at_ms IS NULL
+   AND credential_id IN (SELECT credential_id FROM credentials WHERE lifecycle_state = 'archived')
+RETURNING credential_id, door_id;`, nowMs)
+		if err != nil {
+			return fmt.Errorf("RepairArchiveMismatches grants: %w", err)
+		}
+		defer grants.Close()
+		for grants.Next() {
+			var m store.ArchiveMismatch
+			if err := grants.Scan(&m.CredentialID, &m.DoorID); err != nil {
+				return fmt.Errorf("RepairArchiveMismatches grants: %w", err)
+			}
+			found = append(found, m)
+		}
+		return grants.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
 }
 
 func (s *CredentialStore) ArchiveInactive(ctx context.Context, now time.Time, afterDays int) ([]string, error) {
@@ -628,7 +696,7 @@ UPDATE credentials
 //nolint:gosec // G101: SQL text, not a secret
 const credentialSelectSQL = `
 SELECT credential_id, credential_hash, lifecycle_state, COALESCE(inactive_reason,''),
-       state_changed_at_ms, enabled,
+       state_changed_at_ms,
        expires_at_ms, inactivity_limit_days, activated_at_ms, last_access_at_ms,
        created_at_ms, COALESCE(created_by_uuid,''),
        archived_at_ms, COALESCE(archived_by_uuid,''),
@@ -645,7 +713,6 @@ func scanCredentialRow(row rowScanner) (*store.CredentialRecord, error) {
 		uuid, state, inactiveReason string
 		stateChangedMs              int64
 		credHash                    []byte
-		enabled                     int
 		expiresMs, activatedMs      sql.NullInt64
 		lastAccessMs                sql.NullInt64
 		inactivityDays              sql.NullInt64
@@ -657,7 +724,7 @@ func scanCredentialRow(row rowScanner) (*store.CredentialRecord, error) {
 		sponsoredBy, enrolledAt     string
 	)
 	err := row.Scan(
-		&uuid, &credHash, &state, &inactiveReason, &stateChangedMs, &enabled,
+		&uuid, &credHash, &state, &inactiveReason, &stateChangedMs,
 		&expiresMs, &inactivityDays, &activatedMs, &lastAccessMs,
 		&createdMs, &createdBy,
 		&archivedMs, &archivedBy,
@@ -674,7 +741,6 @@ func scanCredentialRow(row rowScanner) (*store.CredentialRecord, error) {
 		State:                   store.CredentialState(state),
 		InactiveReason:          store.InactiveReason(inactiveReason),
 		StateChangedAt:          time.UnixMilli(stateChangedMs).UTC(),
-		Enabled:                 enabled == 1,
 		CreatedAt:               time.UnixMilli(createdMs).UTC(),
 		CreatedByUUID:           createdBy,
 		ArchivedByUUID:          archivedBy,

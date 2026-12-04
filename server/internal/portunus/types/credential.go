@@ -17,7 +17,6 @@ type CredentialInfo struct {
 	State                   string `json:"state"`                     // lifecycle state (store.CredentialState)
 	InactiveReason          string `json:"inactive_reason,omitempty"` // hard_expiry or inactivity, while inactive
 	StateChangedAt          string `json:"state_changed_at"`
-	Enabled                 bool   `json:"enabled"`
 	ExpiresAt               string `json:"expires_at,omitempty"`
 	InactivityLimitDays     *int   `json:"inactivity_limit_days,omitempty"`
 	ActivatedAt             string `json:"activated_at,omitempty"`

@@ -21,6 +21,7 @@ var (
 	ErrDuplicateCredentialInactive = errors.New("credential already assigned to an inactive or archived credential: reactivate or restore that credential instead")
 	ErrCredentialNotInactive       = errors.New("only an inactive credential can be reactivated")
 	ErrCredentialNotArchived       = errors.New("only an archived credential can be restored")
+	ErrCredentialAlreadyArchived   = errors.New("the credential is already archived")
 	ErrNewExpiryRequired           = errors.New("this credential's expiry has passed: give a new expiry date, or no expiry")
 	ErrExpiryInPast                = errors.New("the new expiry must be in the future")
 	ErrExpiryConflict              = errors.New("give a new expiry date or no expiry, not both")
@@ -39,6 +40,7 @@ var credentialAuditReasons = []auditReason{
 	{ErrDuplicateCredentialInactive, "duplicate_credential_inactive"},
 	{ErrCredentialNotInactive, "credential_not_inactive"},
 	{ErrCredentialNotArchived, "credential_not_archived"},
+	{ErrCredentialAlreadyArchived, "already_archived"},
 	{ErrNewExpiryRequired, "new_expiry_required"},
 	{ErrExpiryInPast, "expiry_in_past"},
 	{ErrExpiryConflict, "expiry_conflict"},
@@ -157,33 +159,6 @@ func (s *CredentialService) checkCredentialUniqueness(ctx context.Context, crede
 	}
 }
 
-// Disable sets enabled = false on the credential.
-func (s *CredentialService) Disable(ctx context.Context, credentialID, actorUUID string) error {
-	err := s.setEnabled(ctx, credentialID, false)
-	s.audit(ctx, actorUUID, ActionCredentialDisable, credentialID, err, nil)
-	return err
-}
-
-// Enable sets enabled = true on the credential.
-func (s *CredentialService) Enable(ctx context.Context, credentialID, actorUUID string) error {
-	err := s.setEnabled(ctx, credentialID, true)
-	s.audit(ctx, actorUUID, ActionCredentialEnable, credentialID, err, nil)
-	return err
-}
-
-func (s *CredentialService) setEnabled(ctx context.Context, credentialID string, enabled bool) error {
-	if strings.TrimSpace(credentialID) == "" {
-		return ErrCredentialIDRequired
-	}
-	if err := s.credentialStore.SetEnabled(ctx, credentialID, enabled); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrCredentialNotFound
-		}
-		return fmt.Errorf("set credential enabled=%v: %w", enabled, err)
-	}
-	return nil
-}
-
 // Archive transitions a credential to archived status and, in the same
 // transaction, revokes their active door grants, so no door lists an
 // archived credential as having access. It returns the doors whose grants were
@@ -216,6 +191,9 @@ func (s *CredentialService) archive(ctx context.Context, credentialID, archivedB
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, ErrCredentialNotFound
+		}
+		if errors.Is(err, store.ErrCredentialAlreadyArchived) {
+			return nil, ErrCredentialAlreadyArchived
 		}
 		return nil, fmt.Errorf("archive credential: %w", err)
 	}

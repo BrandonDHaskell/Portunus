@@ -29,8 +29,8 @@ func TestEnroll_StartsCreatedAndWaitsForADoor(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Enroll: %v", err)
 	}
-	if rec.State != store.CredentialStateCreated || !rec.Enabled || rec.CreatedByUUID != "admin-001" {
-		t.Errorf("new credential = state %s enabled %v by %q", rec.State, rec.Enabled, rec.CreatedByUUID)
+	if rec.State != store.CredentialStateCreated || rec.CreatedByUUID != "admin-001" {
+		t.Errorf("new credential = state %s by %q", rec.State, rec.CreatedByUUID)
 	}
 	if rec.InactivityLimitDays == nil || *rec.InactivityLimitDays != 30 || rec.ActivatedAt != nil {
 		t.Errorf("policy = %v, activated %v", rec.InactivityLimitDays, rec.ActivatedAt)

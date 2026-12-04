@@ -35,7 +35,6 @@ const (
 	CredentialList    = "credential.list"    //nolint:gosec // G101: a permission name, not a secret
 	CredentialView    = "credential.view"    //nolint:gosec // G101: a permission name, not a secret
 	CredentialEdit    = "credential.edit"    //nolint:gosec // G101: a permission name, not a secret
-	CredentialDisable = "credential.disable" //nolint:gosec // G101: a permission name, not a secret
 	CredentialArchive = "credential.archive" //nolint:gosec // G101: a permission name, not a secret
 	// CredentialReactivate brings an inactive credential back to
 	// pending_permission_assignment with its doors; after a hard expiry it
@@ -70,9 +69,25 @@ func All() []string {
 		DoorList, DoorRegister, DoorRetire,
 		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserDisable,
 		RoleList, RoleCreate, RoleEdit, RoleArchive, RoleAssignPermission,
-		CredentialEnroll, CredentialList, CredentialView, CredentialEdit, CredentialDisable, CredentialArchive,
+		CredentialEnroll, CredentialList, CredentialView, CredentialEdit, CredentialArchive,
 		CredentialReactivate, CredentialRestore, CredentialActivate,
 		DoorGrantGrant, DoorGrantRevoke, DoorGrantList,
 		AuditLogList, AccessLogList,
 	}
+}
+
+var known = func() map[string]struct{} {
+	m := make(map[string]struct{}, len(All()))
+	for _, p := range All() {
+		m[p] = struct{}{}
+	}
+	return m
+}()
+
+// Known reports whether p is a permission this build defines. A retired
+// permission (credential.disable, for one) stays in role_permissions as a
+// record, since nothing is deleted, but grants nothing.
+func Known(p string) bool {
+	_, ok := known[p]
+	return ok
 }

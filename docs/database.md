@@ -64,7 +64,7 @@ Portunus does not delete records. What looks like removal in the console keeps t
 | Accounts (`admin_users`) | Disabled or expired; never deleted | Yes, re-enabled |
 | Access events and audit entries | Kept in the main database forever (until [log archiving](log_archive_plan.md) ships) | Not applicable |
 
-Database triggers enforce this for modules, doors and roles; for credentials, grants and accounts no code path issues a `DELETE`.
+Database triggers enforce this for every one of them: `trg_modules_no_delete`, `trg_doors_no_delete`, `trg_roles_no_delete`, and since migration `0003` `trg_credentials_no_delete`, `trg_admin_users_no_delete` and `trg_door_grants_no_delete`. `trg_door_grants_revoke_permanent` keeps a revoked grant revoked.
 
 **The one exception is heartbeats.** `module_heartbeats` is telemetry, and `HeartbeatPruner` removes rows older than `PORTUNUS_HEARTBEAT_RETENTION_DAYS` (see [Heartbeat pruning](#heartbeat-pruning)).
 
@@ -235,7 +235,7 @@ Maps roles to named permission constants.
 | `permission` | TEXT | NOT NULL | Named permission constant |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 
-Primary key is `(role_id, permission)`. The `admin` role holds 31 permissions, `operator` 15 and `viewer` 8, seeded by the baseline. The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
+Primary key is `(role_id, permission)`. The `admin` role holds 30 permissions, `operator` 14 and `viewer` 8. The baseline also seeded `credential.disable` for `admin` and `operator`; migration `0002` retired it, and its rows stay as records but grant nothing (the role store ignores a permission the code no longer defines). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
 
 Saving a role's permissions replaces its rows: `SetRolePermissions` deletes the role's rows and inserts the new set in one transaction, so `granted_at_ms` is reset for every permission kept. The change itself, with the permissions added and removed, is in the audit log (`role.permissions_set`). This is one of the delete paths listed under [Records are kept](#records-are-kept).
 
@@ -252,7 +252,6 @@ One row per enrolled card. Portunus stores no data about people: a credential is
 | `lifecycle_state` | TEXT | NOT NULL default `created`, CHECK in `created`, `pending_permission_assignment`, `active`, `inactive`, `archived` | The credential's state (see [Credential lifecycle states](#credential-lifecycle-states)) |
 | `inactive_reason` | TEXT | nullable, CHECK null or in `hard_expiry`, `inactivity` | Why the credential became inactive; set only while `inactive` |
 | `state_changed_at_ms` | INTEGER | NOT NULL default `0` | When the credential entered its current state: the inactivity clock and the archive and stale sweeps count from it |
-| `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Manual hold, independent of the state: a disabled credential is denied everywhere |
 | `expires_at_ms` | INTEGER | nullable | Hard expiry, set by an account; null means no expiry |
 | `inactivity_limit_days` | INTEGER | nullable | Inactivity window, set by an account; null means no inactivity check (there is no default) |
 | `activated_at_ms` | INTEGER | nullable | The credential's first successful scan, or its activation by an account |
@@ -276,7 +275,7 @@ One row per enrolled card. Portunus stores no data about people: a credential is
 | `inactive` | Its hard expiry or inactivity limit passed. Its grants are kept | No: `credential_inactive` |
 | `archived` | Inactive past `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS`, never given a door within `PORTUNUS_PENDING_TTL_DAYS`, or archived by an account. Its grants were revoked (`revoked_reason = 'credential_archived'`) | No: `credential_archived` |
 
-How a credential moves between states:
+How a credential moves between states. These are the only changes the database allows (`trg_credentials_transition`, migration `0003`); any other is refused, whoever writes it:
 
 - **Created to pending:** the first door grant, in the same write as the grant.
 - **Pending back to created:** revoking a pending credential's last door (by an account, or by retiring the door).
@@ -284,11 +283,13 @@ How a credential moves between states:
 - **Active or pending to inactive:** when the hard expiry or the inactivity limit passes. The limit takes effect at that moment: the first scan at a door, or by the credential as a sponsor at a PEU, after it passes is denied and makes the move itself; the expiry worker moves the credentials that are not scanned. Both use the same guarded update, so a credential is moved, and audited as `credential.expire`, once (`details.via` is `scan` when a scan moved it). The inactivity limit counts from the later of the last scan and entering the state.
 - **Inactive to archived:** the expiry worker, after the archive threshold.
 - **Created to archived:** the expiry worker, after the stale threshold.
-- **Any state to archived:** an account archiving the credential.
+- **Any state to archived:** an account archiving the credential. Archiving an already archived credential is refused (`already_archived`): a second archive would move `archived_at_ms` past the grants the first one revoked, and a restore could no longer find them.
 - **Inactive to pending:** an account with `credential.reactivate` reactivating the credential. Its grants were kept while it was inactive, and the inactivity clock starts again. If its expiry has passed (always after a hard expiry), the account must choose a new future expiry date, or no expiry.
 - **Archived to pending, or to created:** an account with `credential.restore` restoring the credential. This grants again, as new rows, the doors its most recent archiving revoked: grants with `revoked_reason = 'credential_archived'` whose `revoked_at_ms` equals the credential's `archived_at_ms`. Each grant comes back with the schedule archiving revoked with it. Retired doors, grants past their own expiry and doors it already holds are skipped. With no door given back, the credential returns to `created`.
 
-Each change is in the audit log: `credential.state`, `credential.expire`, `credential.archive`, `credential.activate`, `credential.reactivate` or `credential.restore`, and a `door_grant.granted` entry per door a restore gives back. An inactive or archived credential cannot be given a door; it is reactivated or restored first. At a PEU, an `active` credential can also sponsor: enrolling a new card with a copy of the sponsor's doors (to `pending_permission_assignment`, or `created` when the sponsor holds none), or bringing back a credential inactive from no recent scans (to `pending_permission_assignment`), audited as `credential.sponsor_enroll` or `credential.sponsor_reactivate` (see [API: provision_credential](api.md#post-v1provision_credential)).
+**A record that contradicts itself is treated as archived.** A credential in another state whose `archived_at_ms` was never followed by a later `restored_at_ms`, or an archived credential with an active grant, should never exist. The access decision and the PEU sponsor check deny such a credential as `credential_archived`, and each expiry sweep settles it as archived: the credential goes back to `archived` keeping its archive time, and an active grant of an archived credential is revoked as `credential_archived` at that time, so a restore still works. Each one is logged at `ERROR`, counted on [`/admin/v1/health`](api.md#get-adminv1health) (`integrity`, which holds `ok` false until the server restarts), and audited as `credential.archive` or `door_grant.revoked` with `inconsistent_record`.
+
+Each change is in the audit log: `credential.state`, `credential.expire`, `credential.archive`, `credential.activate`, `credential.reactivate` or `credential.restore`, and a `door_grant.granted` entry per door a restore gives back. An inactive or archived credential cannot be given a door; it is reactivated or restored first. At a PEU, an `active` credential can also sponsor: enrolling a new card with a copy of the sponsor's doors (to `pending_permission_assignment`, or `created` when the sponsor holds none), audited as `credential.sponsor_enroll`. A PEU never brings back an inactive credential: only an account does (see [API: provision_credential](api.md#post-v1provision_credential)).
 
 ---
 
@@ -458,7 +459,6 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 | `credential_created` | Credential has no door yet (`lifecycle_state = 'created'`) |
 | `credential_inactive` | Credential is inactive: its hard expiry or inactivity limit passed |
 | `credential_archived` | Credential is archived |
-| `credential_disabled` | Credential `enabled=0` |
 | `credential_not_authorized` | No `door_grants` row for this credential + the module's door |
 | `authorization_revoked` | Authorization row exists but `revoked_at_ms` is set |
 | `authorization_expired` | Authorization `expires_at_ms` is in the past |
@@ -491,7 +491,7 @@ Current foreign key behavior in the schema:
 
 - `modules` and `doors` rows are never deleted (`BEFORE DELETE` triggers abort it), so their `ON DELETE` actions never fire: `module_heartbeats`, `access_events` and `door_grants` history is kept
 - `roles` rows are never deleted (`trg_roles_no_delete`), so the cascade to `role_permissions` never fires
-- `credentials` and `admin_users` rows are never deleted (no code path issues the `DELETE`), so the `ON DELETE CASCADE` to `door_grants` and `sessions` and the `ON DELETE SET NULL` on `admin_users.credential_id`, `access_events.credential_id` are declared but never fire. A credential leaving is an archive (see [Records are kept](#records-are-kept)); the actions are kept in the schema only because SQLite cannot change a foreign key without rebuilding the table
+- `credentials` and `admin_users` rows are never deleted (`trg_credentials_no_delete`, `trg_admin_users_no_delete`), so the `ON DELETE CASCADE` to `door_grants` and `sessions` and the `ON DELETE SET NULL` on `admin_users.credential_id`, `access_events.credential_id` are declared but never fire. A credential leaving is an archive (see [Records are kept](#records-are-kept)); the actions are kept in the schema only because SQLite cannot change a foreign key without rebuilding the table
 
 ---
 
@@ -552,6 +552,9 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 | Version | File | Purpose |
 |---|---|---|
 | `0001` | `0001_baseline.sql` | The whole schema, the default console roles (`admin`, `operator`, `viewer`) and their permissions. Replaces migrations `0001` to `0040`, which built the same schema step by step; the database starts fresh (see [Credential model plan](credential_model_plan.md)). A database migrated by the old chain records versions this binary does not know, so the server refuses it: recreate it |
+| `0002` | `0002_archived_is_the_hold.sql` | Drops `credentials.enabled`: archiving is the only hold on a credential. A credential that was disabled and not archived is archived, its active grants revoked as `credential_archived` at the same instant so a restore gives them back, each with a system `credential.archive` audit entry (`details.reason`: `disabled_becomes_archived`) |
+| `0003` | `0003_lifecycle_guards.sql` | The database enforces the credential lifecycle: `trg_credentials_transition` allows only the state changes listed under [Credential lifecycle states](#credential-lifecycle-states); `trg_credentials_inactive_reason_insert` and `_update` require `inactive_reason` exactly when a credential is `inactive`; `trg_credentials_state_time` starts a row written without `state_changed_at_ms` at its `created_at_ms` (backfilling existing rows the same way). Adds the no-delete triggers on `credentials`, `admin_users` and `door_grants`, and `trg_door_grants_revoke_permanent` |
+| `0004` | `0004_door_in_service.sql` | A retired door gets no new grant (`trg_door_grants_door_in_service`) and no module put on it (`trg_modules_door_in_service`). The services check first and the stores check again inside the write; the triggers refuse it for any other writer |
 
 ### Current compatibility note
 

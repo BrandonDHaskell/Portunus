@@ -209,7 +209,10 @@ func TestPermanenceTriggers(t *testing.T) {
 	conn, ms, _ := newLifecycleStores(t)
 	seedDoor(t, conn, "door-t")
 	seedDoor(t, conn, "door-u")
+	seedDoor(t, conn, "door-v")
 	seedModule(t, conn, "acu-t")
+	seedModule(t, conn, "acu-new")
+	seedCredential(t, conn, "cred-t")
 	if err := ms.CommissionModule(ctx, "acu-t", "door-t", store.ModuleDetails{}, store.ModuleTypeACU); err != nil {
 		t.Fatal(err)
 	}
@@ -223,7 +226,7 @@ func TestPermanenceTriggers(t *testing.T) {
 	cases := map[string]string{
 		"delete module":    `DELETE FROM modules WHERE module_id = 'acu-t'`,
 		"delete door":      `DELETE FROM doors WHERE door_id = 'door-u'`,
-		"move module":      `UPDATE modules SET door_id = 'door-u' WHERE module_id = 'acu-t'`,
+		"move module":      `UPDATE modules SET door_id = 'door-v' WHERE module_id = 'acu-t'`,
 		"retype module":    `UPDATE modules SET module_type = 'provisioning_enrollment_unit' WHERE module_id = 'acu-t'`,
 		"un-revoke module": `UPDATE modules SET revoked_at_ms = NULL WHERE module_id = 'acu-t'`,
 		"re-enable module": `UPDATE modules SET enabled = 1 WHERE module_id = 'acu-t'`,
@@ -236,6 +239,16 @@ func TestPermanenceTriggers(t *testing.T) {
 				t.Errorf("%s: got %v, want trigger abort", stmt, err)
 			}
 		})
+	}
+
+	// Migration 0004: a retired door gets no new module and no new grant.
+	for name, stmt := range map[string]string{
+		"module onto retired door": `UPDATE modules SET door_id = 'door-u', commissioned_at_ms = 1 WHERE module_id = 'acu-new'`,
+		"grant on retired door":    `INSERT INTO door_grants(credential_id, door_id, granted_at_ms) VALUES ('cred-t', 'door-u', 1)`,
+	} {
+		if _, err := conn.ExecContext(ctx, stmt); err == nil || !strings.Contains(err.Error(), "retired door") {
+			t.Errorf("%s: got %v, want trigger abort", name, err)
+		}
 	}
 
 	// Heartbeat-style writes on a revoked module still work.

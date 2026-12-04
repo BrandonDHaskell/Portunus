@@ -111,23 +111,21 @@ func TestAdminREST_CredentialEnrollAndFirstDoor(t *testing.T) {
 	expectStatus(t, h.rest(http.MethodGet, "/admin/v1/credentials/no-such", nil, h.Admin), http.StatusNotFound, "not_found")
 }
 
-func TestAdminREST_CredentialDisableArchive(t *testing.T) {
+// Archive is the only hold on a credential: there is no disable route.
+func TestAdminREST_CredentialArchive(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	m := h.seedActiveCredential("dddddddd-0000-4000-8000-0000000000c1")
 
-	resp := h.rest(http.MethodPost, "/admin/v1/credentials/"+m+"/disable", nil, h.Admin)
-	expectStatus(t, resp, http.StatusOK, "")
-	rec, _ := h.Credentials.GetCredential(context.Background(), m)
-	if rec.Enabled {
-		t.Fatal("credential still enabled")
+	if resp := h.rest(http.MethodPost, "/admin/v1/credentials/"+m+"/disable", nil, h.Admin); resp.StatusCode != http.StatusNotFound && resp.StatusCode != http.StatusMethodNotAllowed {
+		t.Fatalf("disable route still served: %d", resp.StatusCode)
 	}
-	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/credentials/no-such/disable", nil, h.Admin), http.StatusNotFound, "not_found")
 
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/credentials/"+m+"/archive", nil, h.Admin), http.StatusOK, "")
-	rec, _ = h.Credentials.GetCredential(context.Background(), m)
+	rec, _ := h.Credentials.GetCredential(context.Background(), m)
 	if rec.State != store.CredentialStateArchived || rec.ArchivedByUUID != h.adminUUID() {
 		t.Fatalf("archive = state %q by %q", rec.State, rec.ArchivedByUUID)
 	}
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/credentials/"+m+"/archive", nil, h.Admin), http.StatusConflict, "already_archived")
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/credentials/no-such/archive", nil, h.Admin), http.StatusNotFound, "not_found")
 }
 
@@ -315,5 +313,17 @@ func TestAdminREST_HealthReportsAuditState(t *testing.T) {
 	}
 	if audit["consecutive_failures"] != float64(0) {
 		t.Fatalf("audit health = %v", audit)
+	}
+	if integrity, ok := body["integrity"].(map[string]any); !ok || integrity["errors"] != float64(0) || body["ok"] != true {
+		t.Fatalf("health body = %v, want integrity with no errors and ok", body)
+	}
+
+	// A contradictory record found anywhere holds ok false (audit Q6).
+	h.Integrity.Record(nil, "test contradiction")
+	resp = h.rest(http.MethodGet, "/admin/v1/health", nil, h.Admin)
+	body = nil
+	decodeJSON(t, resp, &body)
+	if integrity := body["integrity"].(map[string]any); integrity["errors"] != float64(1) || body["ok"] != false {
+		t.Fatalf("health after an integrity error = %v", body)
 	}
 }

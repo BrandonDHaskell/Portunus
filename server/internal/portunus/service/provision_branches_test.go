@@ -190,23 +190,23 @@ func TestProvision_SponsorEnrollsNewCard(t *testing.T) {
 
 // A sponsor brings back a credential that went inactive from no recent scans,
 // with its doors; it is let in again until its next scan makes it active.
-func TestProvision_SponsorReactivatesLapsedCredential(t *testing.T) {
+// Only an account brings back a lapsed credential (audit Q11): at a PEU an
+// inactive card is refused, whatever the sponsor, and nothing changes.
+func TestProvision_InactiveCredentialNeedsAnAccount(t *testing.T) {
 	f := newProvFixture(t)
 	const lapsed = "5a5a5a5a-0000-4000-8000-0000000000a1"
 	f.credential(t, lapsed, provUID, store.CredentialStateInactive)
 
 	resp := f.provision(t, sponsorReq(sponsorUID, provUID))
-	if resp.Status != types.ProvisionStatusReactivated || resp.CredentialID != lapsed {
-		t.Fatalf("reactivate = %+v", resp)
+	if resp.Status != types.ProvisionStatusNotReactivatable || resp.CredentialID != "" {
+		t.Fatalf("inactive card at a PEU = %+v, want not_reactivatable", resp)
 	}
-	if rec, _ := f.ms.GetCredential(context.Background(), lapsed); rec.State != store.CredentialStatePendingPermission || rec.InactiveReason != "" {
-		t.Fatalf("after reactivation = %+v", rec)
+	if rec, _ := f.ms.GetCredential(context.Background(), lapsed); rec.State != store.CredentialStateInactive {
+		t.Fatalf("credential changed state at a PEU: %+v", rec)
 	}
-	if _, ok, _ := f.doors.HasActiveAuthorization(context.Background(), lapsed, "front"); !ok {
-		t.Error("the credential's door did not come back with it")
-	}
-	if e, _ := f.lastAudit(t); e.Action != service.ActionCredentialSponsorReactivate || e.ActorUUID != sponsorCredential || e.Result != "success" {
-		t.Fatalf("audit entry = %+v", e)
+	e, d := f.lastAudit(t)
+	if e.Action != service.ActionCredentialSponsorEnroll || e.ActorUUID != sponsorCredential || e.Result != "failure" || d["reason"] != "credential_inactive" {
+		t.Fatalf("audit entry = %+v %v", e, d)
 	}
 }
 
@@ -226,8 +226,8 @@ func TestProvision_SponsorRefusals(t *testing.T) {
 		{"pending sponsor", func(t *testing.T, f provFixture) {
 			f.credential(t, "s-pending", []byte{0x04, 0x01}, store.CredentialStatePendingPermission)
 		}, sponsorReq([]byte{0x04, 0x01}, provUID), types.ProvisionStatusSponsorNotActive, "sponsor_not_active"},
-		{"disabled sponsor", func(t *testing.T, f provFixture) {
-			if err := f.ms.SetEnabled(ctx, sponsorCredential, false); err != nil {
+		{"archived sponsor", func(t *testing.T, f provFixture) {
+			if _, err := f.ms.ArchiveCredential(ctx, sponsorCredential, ""); err != nil {
 				t.Fatal(err)
 			}
 		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusSponsorNotActive, "sponsor_not_active"},
@@ -240,7 +240,7 @@ func TestProvision_SponsorRefusals(t *testing.T) {
 			if _, err := f.ms.InactivateByHardDeadline(ctx, time.Now()); err != nil {
 				t.Fatal(err)
 			}
-		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "hard_expiry"},
+		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "credential_inactive"},
 		{"lapsed credential whose expiry then passed", func(t *testing.T, f provFixture) {
 			f.credential(t, "m-exp", provUID, store.CredentialStateInactive)
 			past := time.Now().Add(-time.Hour)
@@ -248,13 +248,7 @@ func TestProvision_SponsorRefusals(t *testing.T) {
 			if err := f.ms.UpdateCredentialPolicy(ctx, "m-exp", &past, &days); err != nil {
 				t.Fatal(err)
 			}
-		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "expiry_passed"},
-		{"disabled lapsed credential", func(t *testing.T, f provFixture) {
-			f.credential(t, "m-off", provUID, store.CredentialStateInactive)
-			if err := f.ms.SetEnabled(ctx, "m-off", false); err != nil {
-				t.Fatal(err)
-			}
-		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "credential_disabled"},
+		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "credential_inactive"},
 		{"archived credential", func(t *testing.T, f provFixture) {
 			f.credential(t, "m-gone", provUID, store.CredentialStateArchived)
 		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusDuplicateInactive, "duplicate_inactive"},
@@ -415,5 +409,53 @@ func TestProvision_SponsorCopiesOnlyItsOwnLiveDoors(t *testing.T) {
 	}
 	if copies != 2 || fmt.Sprint(doors) != "[front lab]" {
 		t.Errorf("audit: %d door_grant.granted by the sponsor, sponsor_enroll doors %v; want 2 and [front lab]", copies, doors)
+	}
+}
+
+// A copied grant ends no later than the sponsor's grant or the sponsor's own
+// credential, whichever is first (audit Q12): a sponsor never hands out access
+// that outlives its own.
+func TestProvision_CopiedGrantEndsWithTheSponsor(t *testing.T) {
+	f := newProvFixture(t)
+	ctx := context.Background()
+	for _, d := range []string{"lab", "shop"} {
+		seedDoor(t, f.conn, d)
+	}
+	sponsorEnds := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Millisecond)
+	if err := f.ms.UpdateCredentialPolicy(ctx, sponsorCredential, &sponsorEnds, nil); err != nil {
+		t.Fatal(err)
+	}
+	labEnds := time.Now().Add(3 * 24 * time.Hour).UTC().Truncate(time.Millisecond)
+	shopEnds := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Millisecond)
+	for door, exp := range map[string]time.Time{"lab": labEnds, "shop": shopEnds} {
+		if _, err := f.doors.GrantAuthorization(ctx, sponsorCredential, door, "adm", &exp, schedule.Schedule{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resp := f.provision(t, sponsorReq(sponsorUID, provUID))
+	if resp.Status != types.ProvisionStatusEnrolled {
+		t.Fatalf("enroll = %+v", resp)
+	}
+	grants, err := f.doors.ListByCredential(ctx, resp.CredentialID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]time.Time{
+		"front": sponsorEnds, // sponsor grant has no expiry: the sponsor's own
+		"lab":   labEnds,     // the sponsor's grant ends first
+		"shop":  sponsorEnds, // the sponsor ends before its grant
+	}
+	if len(grants) != len(want) {
+		t.Fatalf("copied %d grants, want %d", len(grants), len(want))
+	}
+	for _, g := range grants {
+		if g.ExpiresAt == nil || !g.ExpiresAt.Equal(want[g.DoorID]) {
+			t.Errorf("%s copy expires %v, want %v", g.DoorID, g.ExpiresAt, want[g.DoorID])
+		}
+	}
+	rec, _ := f.ms.GetCredential(ctx, resp.CredentialID)
+	if rec.ExpiresAt != nil || rec.InactivityLimitDays != nil {
+		t.Errorf("new credential's own limits = %v, %v; want unset, for an account", rec.ExpiresAt, rec.InactivityLimitDays)
 	}
 }

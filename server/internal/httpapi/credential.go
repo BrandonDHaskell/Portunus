@@ -106,25 +106,6 @@ func (s *Server) handleAdminEnrollCredential(w http.ResponseWriter, r *http.Requ
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "credential": credentialRecordToInfo(rec)})
 }
 
-func (s *Server) handleAdminDisableCredential(w http.ResponseWriter, r *http.Request) {
-	credentialID := r.PathValue("credential_id")
-	if credentialID == "" {
-		writeError(w, http.StatusBadRequest, "missing_credential_id", "credential_id path parameter is required")
-		return
-	}
-	if err := s.credentialService.Disable(r.Context(), credentialID, actorOf(r)); err != nil {
-		if errors.Is(err, service.ErrCredentialNotFound) {
-			writeError(w, http.StatusNotFound, "not_found", "credential not found")
-			return
-		}
-		s.logger.Printf("admin disable credential: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "failed to disable credential")
-		return
-	}
-	s.logger.Printf("admin: disabled credential %s", credentialID)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "credential_id": credentialID, "enabled": false})
-}
-
 func (s *Server) handleAdminArchiveCredential(w http.ResponseWriter, r *http.Request) {
 	credentialID := r.PathValue("credential_id")
 	if credentialID == "" {
@@ -142,6 +123,10 @@ func (s *Server) handleAdminArchiveCredential(w http.ResponseWriter, r *http.Req
 	if err != nil {
 		if errors.Is(err, service.ErrCredentialNotFound) {
 			writeError(w, http.StatusNotFound, "not_found", "credential not found")
+			return
+		}
+		if errors.Is(err, service.ErrCredentialAlreadyArchived) {
+			writeError(w, http.StatusConflict, "already_archived", "credential is already archived")
 			return
 		}
 		s.logger.Printf("admin archive credential: %v", err)
@@ -166,7 +151,6 @@ func credentialRecordToInfo(rec *store.CredentialRecord) types.CredentialInfo {
 		State:               string(rec.State),
 		InactiveReason:      string(rec.InactiveReason),
 		StateChangedAt:      rec.StateChangedAt.Format(time.RFC3339),
-		Enabled:             rec.Enabled,
 		CreatedAt:           rec.CreatedAt.Format(time.RFC3339),
 		CreatedByUUID:       rec.CreatedByUUID,
 		InactivityLimitDays: rec.InactivityLimitDays,

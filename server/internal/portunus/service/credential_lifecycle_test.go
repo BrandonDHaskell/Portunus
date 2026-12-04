@@ -29,25 +29,6 @@ type doorDecision struct {
 	reason  string
 }
 
-func TestCredentialLifecycle_DisableEnable(t *testing.T) {
-	f := newBranchFixture(t)
-	ms := service.NewCredentialService(f.ma, nil)
-	ctx := context.Background()
-
-	if err := ms.Disable(ctx, f.credential, "test-admin"); err != nil {
-		t.Fatalf("Disable: %v", err)
-	}
-	if d := f.door(t); d.granted || d.reason != "credential_disabled" {
-		t.Fatalf("disabled credential at door: %+v", d)
-	}
-	if err := ms.Enable(ctx, f.credential, "test-admin"); err != nil {
-		t.Fatalf("Enable: %v", err)
-	}
-	if d := f.door(t); !d.granted {
-		t.Fatalf("re-enabled credential denied: %+v", d)
-	}
-}
-
 func TestCredentialLifecycle_ArchiveIsPermanentAtTheDoor(t *testing.T) {
 	f := newBranchFixture(t)
 	ms := service.NewCredentialService(f.ma, nil)
@@ -67,15 +48,12 @@ func TestCredentialLifecycle_ArchiveIsPermanentAtTheDoor(t *testing.T) {
 		t.Fatalf("archived credential at door: %+v", d)
 	}
 
-	// Neither enabling nor a policy edit brings an archived credential back.
-	if err := ms.Enable(ctx, f.credential, "test-admin"); err != nil {
-		t.Fatalf("Enable: %v", err)
-	}
+	// A policy edit does not bring an archived credential back.
 	if err := ms.UpdateCredentialPolicy(ctx, f.credential, nil, intPtr(365), "test-admin"); err != nil {
 		t.Fatalf("UpdateCredentialPolicy: %v", err)
 	}
 	if d := f.door(t); d.granted {
-		t.Fatalf("archived credential granted after enable/policy edit: %+v", d)
+		t.Fatalf("archived credential granted after a policy edit: %+v", d)
 	}
 }
 
@@ -108,8 +86,6 @@ func TestCredentialLifecycle_ErrorMapping(t *testing.T) {
 	ctx := context.Background()
 
 	calls := map[string]func(uuid string) error{
-		"Disable": func(u string) error { return ms.Disable(ctx, u, "test-admin") },
-		"Enable":  func(u string) error { return ms.Enable(ctx, u, "test-admin") },
 		"Archive": func(u string) error { _, err := ms.Archive(ctx, u, ""); return err },
 		"UpdateCredentialPolicy": func(u string) error {
 			return ms.UpdateCredentialPolicy(ctx, u, nil, nil, "test-admin")
