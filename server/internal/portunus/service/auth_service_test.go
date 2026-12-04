@@ -222,7 +222,7 @@ func TestAuthService_Login_AllRejectionPathsRunBcrypt(t *testing.T) {
 		}
 	}
 	mk("uuid-dis", "disabled")
-	if err := us.SetAdminUserEnabled(ctx, "uuid-dis", false); err != nil {
+	if err := us.ArchiveAdminUser(ctx, "uuid-dis", "", ""); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	mk("uuid-exp", "expired")
@@ -269,11 +269,11 @@ func TestAuthService_Login_DisabledAccountRejected(t *testing.T) {
 	if err := us.CreateAdminUser(ctx, "uuid-dis-2", "disabled2", hashPW(t, pass), "admin"); err != nil {
 		t.Fatalf("create: %v", err)
 	}
-	if err := us.SetAdminUserEnabled(ctx, "uuid-dis-2", false); err != nil {
+	if err := us.ArchiveAdminUser(ctx, "uuid-dis-2", "", ""); err != nil {
 		t.Fatalf("disable: %v", err)
 	}
 	_, err := svc.Login(ctx, "disabled2", pass)
-	if !errors.Is(err, service.ErrAccountDisabled) && !errors.Is(err, service.ErrInvalidCredentials) {
+	if !errors.Is(err, service.ErrAccountArchived) && !errors.Is(err, service.ErrInvalidCredentials) {
 		t.Fatalf("got %v, want ErrAccountDisabled or ErrInvalidCredentials", err)
 	}
 }

@@ -61,7 +61,7 @@ Portunus does not delete records. What looks like removal in the console keeps t
 | Credentials | Archived: `lifecycle_state = 'archived'`, with who and when, and the credential's active door grants revoked (marked `credential_archived`). The expiry worker also archives credentials inactive past `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS` and credentials never given a door | Yes: restored by an account with `credential.restore`, with the doors its archiving revoked |
 | Roles | Archived: the role keeps its name and permissions and cannot be given to an account | Yes, restored from the console |
 | Door grants (`door_grants`) | Revoked: `revoked_at_ms` and `revoked_by_uuid` are set and the row is kept | No; grant the door again, which adds a new row |
-| Accounts (`admin_users`) | Disabled or expired; never deleted | Yes, re-enabled |
+| Accounts (`admin_users`) | Archived (with who and when; it cannot sign in and its sessions end) or expired. The last active admin cannot be archived | Yes: restored by an account with `admin_user.archive` |
 | Access events and audit entries | Kept in the main database forever (until [log archiving](log_archive_plan.md) ships) | Not applicable |
 
 Database triggers enforce this for every one of them: `trg_modules_no_delete`, `trg_doors_no_delete`, `trg_roles_no_delete`, and since migration `0003` `trg_credentials_no_delete`, `trg_admin_users_no_delete` and `trg_door_grants_no_delete`. `trg_door_grants_revoke_permanent` keeps a revoked grant revoked.
@@ -353,7 +353,10 @@ Console accounts: the only people Portunus knows. An account has a username, a b
 | `password_hash` | TEXT | NOT NULL | bcrypt hash |
 | `must_change_pw` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Forces password reset on first login |
 | `role_id` | TEXT | nullable, FK → `roles(role_id)` | RBAC role |
-| `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Disabled accounts cannot log in |
+| `archived_at_ms` | INTEGER | nullable | When the account was archived; set while archived, cleared by a restore. An archived account cannot sign in |
+| `archived_by_uuid` | TEXT | nullable | The account that archived it; null when the system did (migration `0005`) |
+| `restored_at_ms` | INTEGER | nullable | When it was last restored |
+| `restored_by_uuid` | TEXT | nullable | The account that last restored it |
 | `expires_at_ms` | INTEGER | nullable | Account hard expiry; null means no expiry. Enforced at login and per-request session resolution. The last non-expired admin account is protected from expiry. |
 | `created_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `updated_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
@@ -555,6 +558,7 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 | `0002` | `0002_archived_is_the_hold.sql` | Drops `credentials.enabled`: archiving is the only hold on a credential. A credential that was disabled and not archived is archived, its active grants revoked as `credential_archived` at the same instant so a restore gives them back, each with a system `credential.archive` audit entry (`details.reason`: `disabled_becomes_archived`) |
 | `0003` | `0003_lifecycle_guards.sql` | The database enforces the credential lifecycle: `trg_credentials_transition` allows only the state changes listed under [Credential lifecycle states](#credential-lifecycle-states); `trg_credentials_inactive_reason_insert` and `_update` require `inactive_reason` exactly when a credential is `inactive`; `trg_credentials_state_time` starts a row written without `state_changed_at_ms` at its `created_at_ms` (backfilling existing rows the same way). Adds the no-delete triggers on `credentials`, `admin_users` and `door_grants`, and `trg_door_grants_revoke_permanent` |
 | `0004` | `0004_door_in_service.sql` | A retired door gets no new grant (`trg_door_grants_door_in_service`) and no module put on it (`trg_modules_door_in_service`). The services check first and the stores check again inside the write; the triggers refuse it for any other writer |
+| `0005` | `0005_account_archive.sql` | Console accounts are archived and restored instead of disabled: adds `archived_at_ms`, `archived_by_uuid`, `restored_at_ms` and `restored_by_uuid`, archives any disabled account (a system `admin_user.archived` audit entry each) and drops `enabled`. Gives `admin_user.archive` to every role that held `admin_user.disable`; the old rows stay as records and grant nothing |
 
 ### Current compatibility note
 

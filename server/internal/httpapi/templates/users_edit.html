@@ -22,10 +22,10 @@
     <div class="form-group">
       <label>Status</label>
       <div class="mt-xs">
-        {{if .User.Enabled}}
-          <span class="badge badge-green">Active</span>
+        {{if .User.Archived}}
+          <span class="badge">Archived</span>
         {{else}}
-          <span class="badge badge-red">Disabled</span>
+          <span class="badge badge-green">Active</span>
         {{end}}
         {{if .User.IsExpired}}<span class="badge badge-red">Expired</span>{{end}}
         {{if .User.MustChangePW}}<span class="badge badge-yellow">Password change required</span>{{end}}
@@ -46,14 +46,14 @@
   {{/* Separate forms, not inside the role form: HTML drops a nested
        <form>, so its button would submit the role form instead. */}}
   <div class="actions mt-2">
-    {{if .User.Enabled}}
-    <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/disable">
-      <button class="btn btn-danger" type="submit"
-        data-confirm="Disable this account?">Disable Account</button>
+    {{if .User.Archived}}
+    <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/restore">
+      <button class="btn btn-secondary" type="submit">Restore Account</button>
     </form>
     {{else}}
-    <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/enable">
-      <button class="btn btn-secondary" type="submit">Enable Account</button>
+    <form class="inline-form" method="POST" action="/admin/ui/users/{{.User.UUID}}/archive">
+      <button class="btn btn-danger" type="submit"
+        data-confirm="Archive this account? It can no longer sign in, and its sessions end, until it is restored.">Archive Account</button>
     </form>
     {{end}}
   </div>

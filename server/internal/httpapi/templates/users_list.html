@@ -18,11 +18,11 @@
     </select>
   </div>
   <div class="form-group m-0">
-    <label for="f-enabled">Status</label>
-    <select id="f-enabled" name="enabled">
-      <option value="" {{if eq ($.List.Filter.Get "enabled") ""}}selected{{end}}>Any</option>
-      <option value="yes" {{if eq ($.List.Filter.Get "enabled") "yes"}}selected{{end}}>Enabled</option>
-      <option value="no" {{if eq ($.List.Filter.Get "enabled") "no"}}selected{{end}}>Disabled</option>
+    <label for="f-archived">Status</label>
+    <select id="f-archived" name="archived">
+      <option value="" {{if eq ($.List.Filter.Get "archived") ""}}selected{{end}}>Any</option>
+      <option value="no" {{if eq ($.List.Filter.Get "archived") "no"}}selected{{end}}>Active</option>
+      <option value="yes" {{if eq ($.List.Filter.Get "archived") "yes"}}selected{{end}}>Archived</option>
     </select>
   </div>
   <button class="btn btn-primary" type="submit">Filter</button>
@@ -46,10 +46,10 @@
       <td class="font-mono">{{.Username}}</td>
       <td><span class="badge badge-blue">{{.RoleID}}</span></td>
       <td>
-        {{if .Enabled}}
-          <span class="badge badge-green">Active</span>
+        {{if .Archived}}
+          <span class="badge">Archived</span>
         {{else}}
-          <span class="badge badge-red">Disabled</span>
+          <span class="badge badge-green">Active</span>
         {{end}}
         {{if .IsExpired}}<span class="badge badge-red">Expired</span>{{end}}
         {{if .MustChangePW}}<span class="badge badge-yellow">PW change required</span>{{end}}
@@ -58,14 +58,14 @@
       <td>
         <div class="actions">
           <a class="btn btn-secondary btn-sm" href="/admin/ui/users/{{.UUID}}">Edit</a>
-          {{if .Enabled}}
-          <form method="POST" action="/admin/ui/users/{{.UUID}}/disable">
-            <button class="btn btn-danger btn-sm" type="submit"
-              data-confirm="Disable {{.Username}}?">Disable</button>
+          {{if .Archived}}
+          <form method="POST" action="/admin/ui/users/{{.UUID}}/restore">
+            <button class="btn btn-secondary btn-sm" type="submit">Restore</button>
           </form>
           {{else}}
-          <form method="POST" action="/admin/ui/users/{{.UUID}}/enable">
-            <button class="btn btn-secondary btn-sm" type="submit">Enable</button>
+          <form method="POST" action="/admin/ui/users/{{.UUID}}/archive">
+            <button class="btn btn-danger btn-sm" type="submit"
+              data-confirm="Archive {{.Username}}? It can no longer sign in until restored.">Archive</button>
           </form>
           {{end}}
         </div>

@@ -21,7 +21,7 @@ const (
 	AdminUserCreate  = "admin_user.create"
 	AdminUserList    = "admin_user.list"
 	AdminUserEdit    = "admin_user.edit"
-	AdminUserDisable = "admin_user.disable"
+	AdminUserArchive = "admin_user.archive" // archive and restore; replaced admin_user.disable (migration 0005)
 
 	// Role management
 	RoleList             = "role.list"
@@ -67,7 +67,7 @@ func All() []string {
 	return []string{
 		ModuleList, ModuleGet, ModuleRegister, ModuleRevoke, ModuleEdit,
 		DoorList, DoorRegister, DoorRetire,
-		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserDisable,
+		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserArchive,
 		RoleList, RoleCreate, RoleEdit, RoleArchive, RoleAssignPermission,
 		CredentialEnroll, CredentialList, CredentialView, CredentialEdit, CredentialArchive,
 		CredentialReactivate, CredentialRestore, CredentialActivate,

@@ -44,7 +44,7 @@ func getDummyHash() []byte {
 
 var (
 	ErrInvalidCredentials   = errors.New("invalid username or password")
-	ErrAccountDisabled      = errors.New("account is disabled")
+	ErrAccountArchived      = errors.New("account is archived")
 	ErrPasswordChangeFailed = errors.New("password change failed")
 )
 
@@ -175,8 +175,8 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (str
 		return "", ErrInvalidCredentials
 	}
 
-	if !user.Enabled {
-		return "", ErrAccountDisabled
+	if user.Archived {
+		return "", ErrAccountArchived
 	}
 
 	if user.ExpiresAt != nil && time.Now().UTC().After(*user.ExpiresAt) {
@@ -242,9 +242,9 @@ func (s *AuthService) ResolveSession(ctx context.Context, sessionID string) (*Ad
 		return nil, fmt.Errorf("resolve session: load user: %w", err)
 	}
 
-	// Reject sessions for disabled or expired accounts without invalidating the
+	// Reject sessions for archived or expired accounts without invalidating the
 	// session token (the user should see "invalid credentials" rather than a hint).
-	if !user.Enabled {
+	if user.Archived {
 		return nil, store.ErrNotFound
 	}
 

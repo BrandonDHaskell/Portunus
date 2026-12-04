@@ -222,7 +222,7 @@ func TestListAdminUsersPage(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if err := us.SetAdminUserEnabled(ctx, "u3", false); err != nil {
+	if err := us.ArchiveAdminUser(ctx, "u3", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	names := func(f store.AdminUserListFilter) []string {
@@ -236,7 +236,7 @@ func TestListAdminUsersPage(t *testing.T) {
 		}
 		return out
 	}
-	enabled, disabled := true, false
+	notArchived, archived := false, true
 	for _, tt := range []struct {
 		name string
 		f    store.AdminUserListFilter
@@ -246,8 +246,8 @@ func TestListAdminUsersPage(t *testing.T) {
 		{"search", store.AdminUserListFilter{Search: "O"}, []string{"victor", "oscar", "olivia_ops"}},
 		{"_ literal", store.AdminUserListFilter{Search: "a_o"}, []string{"olivia_ops"}},
 		{"role", store.AdminUserListFilter{RoleID: "operator"}, []string{"oscar", "olivia_ops"}},
-		{"enabled", store.AdminUserListFilter{RoleID: "operator", Enabled: &enabled}, []string{"olivia_ops"}},
-		{"disabled", store.AdminUserListFilter{Enabled: &disabled}, []string{"oscar"}},
+		{"active", store.AdminUserListFilter{RoleID: "operator", Archived: &notArchived}, []string{"olivia_ops"}},
+		{"archived", store.AdminUserListFilter{Archived: &archived}, []string{"oscar"}},
 	} {
 		if got := names(tt.f); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)

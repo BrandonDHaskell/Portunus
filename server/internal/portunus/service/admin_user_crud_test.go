@@ -45,7 +45,7 @@ func TestAdminUsers_CreateListGet(t *testing.T) {
 	if err != nil {
 		t.Fatalf("CreateUser: %v", err)
 	}
-	if info.Username != "heidi" || info.RoleID != "operator" || !info.MustChangePW || !info.Enabled || len(info.UUID) != 36 {
+	if info.Username != "heidi" || info.RoleID != "operator" || !info.MustChangePW || info.Archived || len(info.UUID) != 36 {
 		t.Fatalf("created = %+v", info)
 	}
 	rec, err := us.GetAdminUserByUsername(ctx, "heidi")

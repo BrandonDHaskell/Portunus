@@ -53,7 +53,7 @@ func TestAdminUserStore_CountEnabledAdminsWithRole_DisabledNotCounted(t *testing
 	if err := us.CreateAdminUser(ctx, "u2", "bob", "hash", "admin"); err != nil {
 		t.Fatalf("CreateAdminUser u2: %v", err)
 	}
-	if err := us.SetAdminUserEnabled(ctx, "u1", false); err != nil {
+	if err := us.ArchiveAdminUser(ctx, "u1", "", ""); err != nil {
 		t.Fatalf("SetAdminUserEnabled: %v", err)
 	}
 

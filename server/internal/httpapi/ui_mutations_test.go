@@ -307,10 +307,16 @@ func TestUIUsers_Lifecycle(t *testing.T) {
 	}
 	f.expectFlash(op+"/expiry", url.Values{"expires_at": {""}}, op, "success", "expiry cleared")
 
-	f.expectFlash(op+"/disable", nil, "/admin/ui/users", "success", "disabled")
-	f.expectFlash(op+"/enable", nil, "/admin/ui/users", "success", "enabled")
-	f.expectFlash("/admin/ui/users/"+f.adminUUID()+"/disable", nil, "/admin/ui/users", "error", "your own account")
-	f.expect404("/admin/ui/users/no-such/disable", nil)
+	f.expectFlash(op+"/archive", nil, op, "success", "Account archived")
+	if rec, _ := f.AdminUsers.GetAdminUserByUUID(ctx, f.operatorUUID); !rec.Archived || rec.ArchivedAt == nil || rec.ArchivedByUUID != f.adminUUID() {
+		t.Fatalf("archive not recorded on the account: %+v", rec)
+	}
+	f.expectFlash(op+"/archive", nil, op, "error", "already archived")
+	f.expectFlash(op+"/restore", nil, op, "success", "Account restored")
+	f.expectFlash(op+"/restore", nil, op, "error", "not archived")
+	self := "/admin/ui/users/" + f.adminUUID()
+	f.expectFlash(self+"/archive", nil, self, "error", "your own account")
+	f.expect404("/admin/ui/users/no-such/archive", nil)
 }
 
 // ── own password + logout ────────────────────────────────────────────────────

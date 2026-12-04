@@ -88,11 +88,11 @@ func TestAdminUserStore_WritesReportNotFound(t *testing.T) {
 	ctx := context.Background()
 	exp := time.Now().Add(time.Hour)
 	writes := map[string]error{
-		"UpdatePasswordHash":  us.UpdatePasswordHash(ctx, "ghost", "h"),
-		"SetAdminUserEnabled": us.SetAdminUserEnabled(ctx, "ghost", false),
-		"SetAdminUserRole":    us.SetAdminUserRole(ctx, "ghost", "admin"),
-		"SetAdminUserExpiry":  us.SetAdminUserExpiry(ctx, "ghost", &exp),
-		"SetMustChangePW":     us.SetMustChangePW(ctx, "ghost", true),
+		"UpdatePasswordHash": us.UpdatePasswordHash(ctx, "ghost", "h"),
+		"ArchiveAdminUser":   us.ArchiveAdminUser(ctx, "ghost", "", ""),
+		"SetAdminUserRole":   us.SetAdminUserRole(ctx, "ghost", "admin"),
+		"SetAdminUserExpiry": us.SetAdminUserExpiry(ctx, "ghost", &exp),
+		"SetMustChangePW":    us.SetMustChangePW(ctx, "ghost", true),
 	}
 	for name, err := range writes {
 		if !errors.Is(err, store.ErrNotFound) {

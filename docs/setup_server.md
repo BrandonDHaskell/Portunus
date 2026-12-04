@@ -619,7 +619,7 @@ sudo rm /var/lib/portunus/admin-reset.txt
 
 - `--db` must name the existing database. The command never creates a database or its directory, and refuses a database whose schema is not exactly what the binary expects: after an upgrade, start the server once so it applies its migrations, then retry.
 - `--out` must not exist; it is created readable only by the `portunus` user (`0600`). The password is written there and never printed, so it stays out of terminal scrollback and logs.
-- `--enable` also re-enables the account if it was disabled and clears an account expiry that has passed.
+- `--enable` also restores the account if it was archived and clears an account expiry that has passed.
 - The account must choose a new password at its next sign-in, and every session it had is ended. The reset appears in the audit log as a host command, with the OS user and host, never the password.
 
 The server can keep running while you do this.

@@ -30,7 +30,7 @@ func seedAdminUser(t *testing.T, us store.AdminUserStore, uuid, roleID string, e
 		t.Fatalf("seedAdminUser %q: %v", uuid, err)
 	}
 	if !enabled {
-		if err := us.SetAdminUserEnabled(ctx, uuid, false); err != nil {
+		if err := us.ArchiveAdminUser(ctx, uuid, "", ""); err != nil {
 			t.Fatalf("seedAdminUser disable %q: %v", uuid, err)
 		}
 	}
@@ -52,77 +52,77 @@ func requireAuditEntry(t *testing.T, as store.AuditStore, action, resourceID str
 	t.Errorf("no audit entry found with action=%q resourceID=%q (got %d entries)", action, resourceID, len(entries))
 }
 
-// ── SetEnabled ────────────────────────────────────────────────────────────────
+// ── Archive ────────────────────────────────────────────────────────────────
 
-func TestAdminUserService_SetEnabled_SelfDisableBlocked(t *testing.T) {
+func TestAdminUserService_Archive_SelfDisableBlocked(t *testing.T) {
 	svc, us, _, _ := newAdminUserSvc(t)
 	ctx := context.Background()
 	seedAdminUser(t, us, "uuid-self", "admin", true)
 
-	err := svc.SetEnabled(ctx, "uuid-self", "uuid-self", allPerms(), false)
-	if !errors.Is(err, service.ErrCannotSelfDisable) {
-		t.Fatalf("expected ErrCannotSelfDisable, got: %v", err)
+	err := svc.Archive(ctx, "uuid-self", "uuid-self", allPerms())
+	if !errors.Is(err, service.ErrCannotSelfArchive) {
+		t.Fatalf("expected ErrCannotSelfArchive, got: %v", err)
 	}
 }
 
-func TestAdminUserService_SetEnabled_LastAdminDisableBlocked(t *testing.T) {
+func TestAdminUserService_Archive_LastAdminDisableBlocked(t *testing.T) {
 	svc, us, _, _ := newAdminUserSvc(t)
 	ctx := context.Background()
 	seedAdminUser(t, us, "uuid-only", "admin", true)
 
 	// Different caller UUID so self-disable guard does not fire.
-	err := svc.SetEnabled(ctx, "uuid-only", "uuid-caller", allPerms(), false)
+	err := svc.Archive(ctx, "uuid-only", "uuid-caller", allPerms())
 	if !errors.Is(err, service.ErrLastAdmin) {
 		t.Fatalf("expected ErrLastAdmin, got: %v", err)
 	}
 }
 
-func TestAdminUserService_SetEnabled_NonLastAdminCanBeDisabled(t *testing.T) {
+func TestAdminUserService_Archive_NonLastAdminCanBeDisabled(t *testing.T) {
 	svc, us, _, _ := newAdminUserSvc(t)
 	ctx := context.Background()
 	seedAdminUser(t, us, "uuid-a", "admin", true)
 	seedAdminUser(t, us, "uuid-b", "admin", true)
 
 	// Disabling uuid-a is fine because uuid-b still holds the admin role.
-	if err := svc.SetEnabled(ctx, "uuid-a", "uuid-b", allPerms(), false); err != nil {
+	if err := svc.Archive(ctx, "uuid-a", "uuid-b", allPerms()); err != nil {
 		t.Fatalf("unexpected error disabling non-last admin: %v", err)
 	}
 }
 
-func TestAdminUserService_SetEnabled_NonAdminRoleUserCanBeDisabled(t *testing.T) {
+func TestAdminUserService_Archive_NonAdminRoleUserCanBeDisabled(t *testing.T) {
 	svc, us, _, _ := newAdminUserSvc(t)
 	ctx := context.Background()
 	seedAdminUser(t, us, "uuid-admin", "admin", true)
 	seedAdminUser(t, us, "uuid-op", "operator", true)
 
 	// Disabling an operator user is always allowed (they don't hold the admin role).
-	if err := svc.SetEnabled(ctx, "uuid-op", "uuid-admin", allPerms(), false); err != nil {
+	if err := svc.Archive(ctx, "uuid-op", "uuid-admin", allPerms()); err != nil {
 		t.Fatalf("unexpected error disabling operator user: %v", err)
 	}
 }
 
-func TestAdminUserService_SetEnabled_AuditDisable(t *testing.T) {
+func TestAdminUserService_Archive_AuditDisable(t *testing.T) {
 	svc, us, _, as := newAdminUserSvc(t)
 	ctx := context.Background()
 	seedAdminUser(t, us, "uuid-a", "admin", true)
 	seedAdminUser(t, us, "uuid-b", "admin", true)
 
-	if err := svc.SetEnabled(ctx, "uuid-a", "uuid-b", allPerms(), false); err != nil {
-		t.Fatalf("SetEnabled: %v", err)
+	if err := svc.Archive(ctx, "uuid-a", "uuid-b", allPerms()); err != nil {
+		t.Fatalf("Archive: %v", err)
 	}
-	requireAuditEntry(t, as, "admin_user.disabled", "uuid-a")
+	requireAuditEntry(t, as, "admin_user.archived", "uuid-a")
 }
 
-func TestAdminUserService_SetEnabled_AuditEnable(t *testing.T) {
+func TestAdminUserService_Archive_AuditEnable(t *testing.T) {
 	svc, us, _, as := newAdminUserSvc(t)
 	ctx := context.Background()
 	seedAdminUser(t, us, "uuid-admin", "admin", true)
 	seedAdminUser(t, us, "uuid-op", "operator", false)
 
-	if err := svc.SetEnabled(ctx, "uuid-op", "uuid-admin", allPerms(), true); err != nil {
-		t.Fatalf("SetEnabled: %v", err)
+	if err := svc.Restore(ctx, "uuid-op", "uuid-admin", allPerms()); err != nil {
+		t.Fatalf("Archive: %v", err)
 	}
-	requireAuditEntry(t, as, "admin_user.enabled", "uuid-op")
+	requireAuditEntry(t, as, "admin_user.restored", "uuid-op")
 }
 
 // ── AssignRole ────────────────────────────────────────────────────────────────
@@ -236,9 +236,9 @@ func TestAdminUserService_SetExpiry_AuditExpiryClear(t *testing.T) {
 	requireAuditEntry(t, as, "admin_user.expiry_set", "uuid-only")
 }
 
-// TestAdminUserService_SetEnabled_ExpiredAdminNotCounted verifies that an
+// TestAdminUserService_Archive_ExpiredAdminNotCounted verifies that an
 // expired admin account does not count toward the last-admin threshold.
-func TestAdminUserService_SetEnabled_ExpiredAdminNotCounted(t *testing.T) {
+func TestAdminUserService_Archive_ExpiredAdminNotCounted(t *testing.T) {
 	_, us, _, _ := newAdminUserSvc(t)
 	ctx := context.Background()
 
@@ -280,7 +280,7 @@ func limitedPerms() map[string]struct{} {
 	return map[string]struct{}{
 		permissions.AdminUserList:    {},
 		permissions.AdminUserEdit:    {},
-		permissions.AdminUserDisable: {},
+		permissions.AdminUserArchive: {},
 	}
 }
 
@@ -299,8 +299,8 @@ func TestAdminUserService_LimitedCaller_CannotActOnAdmin(t *testing.T) {
 		call func() error
 	}{
 		{"demote", func() error { return svc.AssignRole(ctx, "uuid-lim", limitedPerms(), "uuid-a", "empty") }},
-		{"disable", func() error { return svc.SetEnabled(ctx, "uuid-a", "uuid-lim", limitedPerms(), false) }},
-		{"enable", func() error { return svc.SetEnabled(ctx, "uuid-a", "uuid-lim", limitedPerms(), true) }},
+		{"disable", func() error { return svc.Archive(ctx, "uuid-a", "uuid-lim", limitedPerms()) }},
+		{"enable", func() error { return svc.Restore(ctx, "uuid-a", "uuid-lim", limitedPerms()) }},
 		{"set expiry", func() error { return svc.SetExpiry(ctx, "uuid-lim", limitedPerms(), "uuid-a", &future) }},
 		{"clear expiry", func() error { return svc.SetExpiry(ctx, "uuid-lim", limitedPerms(), "uuid-a", nil) }},
 	}
@@ -316,8 +316,8 @@ func TestAdminUserService_LimitedCaller_CannotActOnAdmin(t *testing.T) {
 	if err != nil {
 		t.Fatalf("GetAdminUserByUUID: %v", err)
 	}
-	if rec.RoleID != "admin" || !rec.Enabled || rec.ExpiresAt != nil {
-		t.Errorf("target changed despite rejection: role=%q enabled=%v expires=%v", rec.RoleID, rec.Enabled, rec.ExpiresAt)
+	if rec.RoleID != "admin" || rec.Archived || rec.ExpiresAt != nil {
+		t.Errorf("target changed despite rejection: role=%q archived=%v expires=%v", rec.RoleID, rec.Archived, rec.ExpiresAt)
 	}
 }
 
@@ -333,8 +333,8 @@ func TestAdminUserService_LimitedCaller_CanActOnEqualOrLesserAccount(t *testing.
 	if err := svc.SetExpiry(ctx, "uuid-lim", limitedPerms(), "uuid-low", &future); err != nil {
 		t.Fatalf("SetExpiry on lesser account: %v", err)
 	}
-	if err := svc.SetEnabled(ctx, "uuid-low", "uuid-lim", limitedPerms(), false); err != nil {
-		t.Fatalf("SetEnabled on lesser account: %v", err)
+	if err := svc.Archive(ctx, "uuid-low", "uuid-lim", limitedPerms()); err != nil {
+		t.Fatalf("Archive on lesser account: %v", err)
 	}
 	if err := svc.AssignRole(ctx, "uuid-lim", limitedPerms(), "uuid-low", "empty"); err != nil {
 		t.Fatalf("AssignRole on lesser account: %v", err)

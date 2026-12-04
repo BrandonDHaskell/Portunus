@@ -57,14 +57,14 @@ type HostActor struct {
 type HostResetResult struct {
 	Password      string
 	AdminUUID     string
-	Reenabled     bool // the account had been disabled
+	Restored      bool // the account had been archived
 	ExpiryCleared bool // the account's expiry had passed
 }
 
 // ResetPasswordFromHost is the break-glass reset, run on the server host by
 // `portunus-server admin reset-password` when no admin can sign in. It needs
 // no console session; its audit entry names the OS user and host as a cli
-// actor. With enable it also re-enables a disabled account and clears an
+// actor. With enable it also restores an archived account and clears an
 // expiry that has passed, so the account can sign in again.
 func (s *AdminUserService) ResetPasswordFromHost(ctx context.Context, actor HostActor, username string, enable bool) (HostResetResult, error) {
 	details := map[string]any{"os_user": actor.OSUser, "host": actor.Host, "username": username}
@@ -83,11 +83,11 @@ func (s *AdminUserService) ResetPasswordFromHost(ctx context.Context, actor Host
 		if res.Password, err = s.resetPassword(ctx, user.UUID); err != nil {
 			return err
 		}
-		if enable && !user.Enabled {
-			if err := s.users.SetAdminUserEnabled(ctx, user.UUID, true); err != nil {
-				return fmt.Errorf("re-enable: %w", err)
+		if enable && user.Archived {
+			if err := s.users.RestoreAdminUser(ctx, user.UUID, ""); err != nil {
+				return fmt.Errorf("restore: %w", err)
 			}
-			res.Reenabled = true
+			res.Restored = true
 		}
 		if enable && user.ExpiresAt != nil && time.Now().UTC().After(*user.ExpiresAt) {
 			if err := s.users.SetAdminUserExpiry(ctx, user.UUID, nil); err != nil {
@@ -105,7 +105,7 @@ func (s *AdminUserService) ResetPasswordFromHost(ctx context.Context, actor Host
 		}
 	} else {
 		details["sessions_ended"] = true
-		details["reenabled"] = res.Reenabled
+		details["restored"] = res.Restored
 		details["expiry_cleared"] = res.ExpiryCleared
 	}
 	writeAudit(ctx, s.auditStore, store.AuditEntry{

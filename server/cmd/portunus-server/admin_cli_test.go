@@ -116,7 +116,7 @@ func TestAdminCLI_Enable(t *testing.T) {
 		w := db.NewWorker(conn)
 		us := sqlitestore.NewAdminUserStore(conn, w)
 		past := time.Now().UTC().Add(-time.Hour)
-		_ = us.SetAdminUserEnabled(context.Background(), "uuid-root", false)
+		_ = us.ArchiveAdminUser(context.Background(), "uuid-root", "", "")
 		_ = us.SetAdminUserExpiry(context.Background(), "uuid-root", &past)
 		w.Close()
 		conn.Close()
@@ -125,12 +125,12 @@ func TestAdminCLI_Enable(t *testing.T) {
 	if code != exitOK {
 		t.Fatalf("exit %d: %s", code, stderr)
 	}
-	if !strings.Contains(stdout, "re-enabled") || !strings.Contains(stdout, "expiry had passed") {
+	if !strings.Contains(stdout, "has been restored") || !strings.Contains(stdout, "expiry had passed") {
 		t.Errorf("stdout = %q", stdout)
 	}
 	u, _ := cliState(t, dbPath)
-	if !u.Enabled || u.ExpiresAt != nil {
-		t.Errorf("after --enable: enabled=%v expires=%v", u.Enabled, u.ExpiresAt)
+	if u.Archived || u.ExpiresAt != nil {
+		t.Errorf("after --enable: archived=%v expires=%v", u.Archived, u.ExpiresAt)
 	}
 }
 
