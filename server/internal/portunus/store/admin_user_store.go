@@ -8,6 +8,13 @@ import (
 
 var (
 	ErrUsernameAlreadyExists = errors.New("username already exists")
+	// ErrAdminUserAlreadyArchived and ErrAdminUserNotArchived refuse an
+	// archive of an archived account and a restore of one that is not.
+	ErrAdminUserAlreadyArchived = errors.New("account is already archived")
+	ErrAdminUserNotArchived     = errors.New("account is not archived")
+	// ErrLastActiveAdmin refuses archiving the last active, unexpired
+	// account that holds the protected role.
+	ErrLastActiveAdmin = errors.New("the last active admin cannot be archived")
 )
 
 // AdminUserRecord represents a row in the admin_users table.
@@ -16,12 +23,15 @@ type AdminUserRecord struct {
 	Username     string
 	PasswordHash string
 	RoleID       string
-	Enabled      bool
-	MustChangePW bool
-	ExpiresAt    *time.Time // nil = no expiry
-	CreatedAt    time.Time
-	UpdatedAt    time.Time
-	LastLoginAt  *time.Time
+	// Archived accounts cannot sign in; restoring brings them back.
+	Archived       bool
+	ArchivedAt     *time.Time
+	ArchivedByUUID string // "" for the system (migration 0005)
+	MustChangePW   bool
+	ExpiresAt      *time.Time // nil = no expiry
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+	LastLoginAt    *time.Time
 }
 
 // AdminUserStore manages server operator accounts.
@@ -55,9 +65,15 @@ type AdminUserStore interface {
 	// UpdateLastLogin sets last_login_at_ms to the provided time.
 	UpdateLastLogin(ctx context.Context, uuid string, t time.Time) error
 
-	// SetAdminUserEnabled enables or disables an admin account.
-	// Disabled accounts cannot log in.
-	SetAdminUserEnabled(ctx context.Context, uuid string, enabled bool) error
+	// ArchiveAdminUser archives an account, recording who and when. When the
+	// account holds protectRole, it is refused with ErrLastActiveAdmin if no
+	// other active, unexpired account holds it, checked inside the same
+	// write. Returns ErrNotFound or ErrAdminUserAlreadyArchived.
+	ArchiveAdminUser(ctx context.Context, uuid, archivedByUUID, protectRole string) error
+
+	// RestoreAdminUser brings an archived account back, recording who and
+	// when. Returns ErrNotFound or ErrAdminUserNotArchived.
+	RestoreAdminUser(ctx context.Context, uuid, restoredByUUID string) error
 
 	// SetAdminUserRole assigns a role to an admin user.
 	SetAdminUserRole(ctx context.Context, uuid, roleID string) error
@@ -70,7 +86,7 @@ type AdminUserStore interface {
 	AnyAdminExists(ctx context.Context) (bool, error)
 
 	// CountEnabledAdminsWithRole returns the number of admin users with the given
-	// role that are enabled AND not yet expired. Used to enforce the last-admin
+	// role that are not archived AND not yet expired. Used to enforce the last-admin
 	// protection invariant across enable/disable, role-change, and expiry-set paths.
 	CountEnabledAdminsWithRole(ctx context.Context, roleID string) (int, error)
 }

@@ -45,8 +45,10 @@ const (
 	// Console accounts
 	ActionAdminUserCreated        = "admin_user.created"
 	ActionAdminUserRoleAssigned   = "admin_user.role_assigned"
-	ActionAdminUserEnabled        = "admin_user.enabled"
-	ActionAdminUserDisabled       = "admin_user.disabled"
+	ActionAdminUserEnabled        = "admin_user.enabled"  // older entries only: accounts are archived now
+	ActionAdminUserDisabled       = "admin_user.disabled" // older entries only
+	ActionAdminUserArchived       = "admin_user.archived"
+	ActionAdminUserRestored       = "admin_user.restored"
 	ActionAdminUserExpirySet      = "admin_user.expiry_set"
 	ActionAdminUserPasswordChange = "admin_user.password_change"
 	ActionAdminUserPasswordReset  = "admin_user.password_reset" // by another admin, or the host CLI
@@ -66,7 +68,7 @@ func AuditActions() []string {
 		ActionDoorGrantGranted, ActionDoorGrantRevoked, ActionDoorGrantScheduleSet,
 		ActionRoleCreate, ActionRoleUpdate, ActionRoleDelete, ActionRoleArchive, ActionRoleRestore, ActionRolePermissionsSet,
 		ActionAdminUserCreated, ActionAdminUserRoleAssigned, ActionAdminUserEnabled,
-		ActionAdminUserDisabled, ActionAdminUserExpirySet,
+		ActionAdminUserDisabled, ActionAdminUserArchived, ActionAdminUserRestored, ActionAdminUserExpirySet,
 		ActionAdminUserPasswordChange, ActionAdminUserPasswordReset, ActionAdminUserLogout,
 	}
 }

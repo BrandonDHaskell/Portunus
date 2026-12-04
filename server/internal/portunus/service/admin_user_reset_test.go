@@ -144,7 +144,7 @@ func TestResetPasswordFromHost(t *testing.T) {
 	ctx := context.Background()
 	actor := service.HostActor{OSUser: "portunus", Host: "epiphany"}
 	past := time.Now().UTC().Add(-time.Hour)
-	if err := f.users.SetAdminUserEnabled(ctx, "uuid-adm", false); err != nil {
+	if err := f.users.ArchiveAdminUser(ctx, "uuid-adm", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.users.SetAdminUserExpiry(ctx, "uuid-adm", &past); err != nil {
@@ -156,7 +156,7 @@ func TestResetPasswordFromHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if res.Reenabled || res.ExpiryCleared || res.AdminUUID != "uuid-adm" {
+	if res.Restored || res.ExpiryCleared || res.AdminUUID != "uuid-adm" {
 		t.Errorf("result without enable = %+v", res)
 	}
 	if _, err := f.auth.Login(ctx, "alice", res.Password); err == nil {
@@ -167,7 +167,7 @@ func TestResetPasswordFromHost(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !res.Reenabled || !res.ExpiryCleared {
+	if !res.Restored || !res.ExpiryCleared {
 		t.Errorf("result with enable = %+v", res)
 	}
 	sid, err := f.auth.Login(ctx, "alice", res.Password)
@@ -182,7 +182,7 @@ func TestResetPasswordFromHost(t *testing.T) {
 	if e.ActorType != store.ActorTypeCLI || e.ActorUUID != "" || e.ResourceID != "uuid-adm" || e.Result != "success" {
 		t.Errorf("audit entry = %+v", e)
 	}
-	for _, want := range []string{`"os_user":"portunus"`, `"host":"epiphany"`, `"reenabled":true`, `"expiry_cleared":true`} {
+	for _, want := range []string{`"os_user":"portunus"`, `"host":"epiphany"`, `"restored":true`, `"expiry_cleared":true`} {
 		if !strings.Contains(e.Details, want) {
 			t.Errorf("audit details lack %s: %s", want, e.Details)
 		}

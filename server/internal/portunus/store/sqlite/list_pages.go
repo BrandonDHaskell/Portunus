@@ -162,11 +162,11 @@ func (s *AdminUserStore) ListAdminUsersPage(ctx context.Context, f store.AdminUs
 	if f.RoleID != "" {
 		c.add("role_id = ?", f.RoleID)
 	}
-	if f.Enabled != nil {
-		if *f.Enabled {
-			c.add("COALESCE(enabled, 1) = 1")
+	if f.Archived != nil {
+		if *f.Archived {
+			c.add("archived_at_ms IS NOT NULL")
 		} else {
-			c.add("COALESCE(enabled, 1) = 0")
+			c.add("archived_at_ms IS NULL")
 		}
 	}
 	c.cursor("uuid", f.Before)
@@ -189,6 +189,6 @@ func (s *AdminUserStore) ListAdminUsersPage(ctx context.Context, f store.AdminUs
 
 // adminUserSelectSQL selects the columns scanAdminUserRow reads.
 const adminUserSelectSQL = `
-SELECT uuid, username, password_hash, COALESCE(role_id,''), COALESCE(enabled,1),
+SELECT uuid, username, password_hash, COALESCE(role_id,''), archived_at_ms, COALESCE(archived_by_uuid,''),
        must_change_pw, expires_at_ms, created_at_ms, updated_at_ms, last_login_at_ms
 FROM admin_users`

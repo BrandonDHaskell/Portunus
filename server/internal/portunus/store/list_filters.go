@@ -59,11 +59,11 @@ type DoorListFilter struct {
 
 // AdminUserListFilter selects a page of console accounts, newest first.
 type AdminUserListFilter struct {
-	Search  string // in the username
-	RoleID  string
-	Enabled *bool
-	Before  *ListCursor
-	Limit   int
+	Search   string // in the username
+	RoleID   string
+	Archived *bool
+	Before   *ListCursor
+	Limit    int
 }
 
 // The admin lists read a page at a time. Each method returns up to Limit

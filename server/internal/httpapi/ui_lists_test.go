@@ -125,7 +125,7 @@ func TestUILists_BadFilters(t *testing.T) {
 	for _, p := range []string{
 		"/admin/ui/credentials?state=bogus", "/admin/ui/credentials?state=pending_authorization",
 		"/admin/ui/modules?state=bogus", "/admin/ui/modules?type=x",
-		"/admin/ui/doors?state=x", "/admin/ui/users?enabled=maybe",
+		"/admin/ui/doors?state=x", "/admin/ui/users?archived=maybe",
 		"/admin/ui/credentials?before=123", "/admin/ui/doors?q=" + strings.Repeat("x", 101),
 		"/admin/ui/users?limit=0",
 	} {

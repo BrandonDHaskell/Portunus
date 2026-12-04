@@ -195,9 +195,9 @@ func (s *Server) handleUIUsersList(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
 	d.List = &UIList{Filter: q}
 	cur, limit, search, err := listParams(q)
-	var enabled string
+	var archived string
 	if err == nil {
-		enabled, err = oneOf(q, "enabled", "yes", "no")
+		archived, err = oneOf(q, "archived", "yes", "no")
 	}
 	role := q.Get("role")
 	if err == nil && len(role) > maxFilterValueLen {
@@ -213,9 +213,9 @@ func (s *Server) handleUIUsersList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	f := store.AdminUserListFilter{Search: search, RoleID: role, Before: cur, Limit: limit}
-	if enabled != "" {
-		e := enabled == "yes"
-		f.Enabled = &e
+	if archived != "" {
+		a := archived == "yes"
+		f.Archived = &a
 	}
 	users, next, err := s.adminUserService.ListUsersPage(r.Context(), f)
 	if err != nil {

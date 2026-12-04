@@ -54,6 +54,8 @@ var auditActionTexts = map[string]string{
 	service.ActionAdminUserCreated:            "Created console account",
 	service.ActionAdminUserRoleAssigned:       "Changed console account role",
 	service.ActionAdminUserEnabled:            "Enabled console account",
+	service.ActionAdminUserArchived:           "Archived console account",
+	service.ActionAdminUserRestored:           "Restored console account",
 	service.ActionAdminUserDisabled:           "Disabled console account",
 	service.ActionAdminUserExpirySet:          "Changed console account expiry",
 	service.ActionAdminUserPasswordChange:     "Changed password",

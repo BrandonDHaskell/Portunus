@@ -32,7 +32,7 @@ uses (PORTUNUS_DB_PATH).
   --out FILE       where to write the temporary password; must not exist,
                    created readable only by you (0600). The password is never
                    printed.
-  --enable         also re-enable the account if disabled, and clear an
+  --enable         also restore the account if archived, and clear an
                    expiry that has passed
 
 The account must choose a new password at its next sign-in, and every
@@ -121,8 +121,8 @@ func resetPasswordFromHost(ctx context.Context, dbPath, username, outPath string
 
 	_, _ = fmt.Fprintf(stdout, "Reset the password of %q. The temporary password is in %s (mode 0600); delete the file once it has been used.\n", username, outPath)
 	_, _ = fmt.Fprintln(stdout, "The account must choose a new password at its next sign-in. Its sessions were ended.")
-	if res.Reenabled {
-		_, _ = fmt.Fprintln(stdout, "The account was disabled and has been re-enabled.")
+	if res.Restored {
+		_, _ = fmt.Fprintln(stdout, "The account was archived and has been restored.")
 	}
 	if res.ExpiryCleared {
 		_, _ = fmt.Fprintln(stdout, "The account's expiry had passed and has been cleared.")

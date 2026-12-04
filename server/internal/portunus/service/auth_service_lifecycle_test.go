@@ -143,7 +143,7 @@ func TestAuth_ResolveSession_Rejections(t *testing.T) {
 	if err := f.sess.CreateSession(ctx, "sess-dis", "uuid-r1", time.Now().Add(time.Hour)); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.users.SetAdminUserEnabled(ctx, "uuid-r1", false); err != nil {
+	if err := f.users.ArchiveAdminUser(ctx, "uuid-r1", "", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.svc.ResolveSession(ctx, "sess-dis"); !errors.Is(err, store.ErrNotFound) {
@@ -166,7 +166,7 @@ func TestAuth_Bootstrap_LogMode(t *testing.T) {
 	if err != nil {
 		t.Fatalf("admin not created: %v", err)
 	}
-	if rec.RoleID != "admin" || !rec.MustChangePW || !rec.Enabled {
+	if rec.RoleID != "admin" || !rec.MustChangePW || rec.Archived {
 		t.Errorf("bootstrap admin = %+v, want enabled admin role with must_change_pw", rec)
 	}
 	m := bootstrapPassword.FindStringSubmatch(f.log.String())

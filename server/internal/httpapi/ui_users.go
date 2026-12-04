@@ -181,58 +181,56 @@ func (s *Server) handleUIUsersAssignRole(w http.ResponseWriter, r *http.Request)
 	flashRedirect(w, r, "/admin/ui/users/"+uuid, "Role updated.", "success")
 }
 
-// handleUIUsersDisable handles POST /admin/ui/users/{uuid}/disable.
-func (s *Server) handleUIUsersDisable(w http.ResponseWriter, r *http.Request) {
+// handleUIUsersArchive handles POST /admin/ui/users/{uuid}/archive.
+func (s *Server) handleUIUsersArchive(w http.ResponseWriter, r *http.Request) {
 	uuid := r.PathValue("uuid")
 	sess := sessionFromContext(r.Context())
+	back := "/admin/ui/users/" + uuid
 
-	if err := s.adminUserService.SetEnabled(r.Context(), uuid, sess.AdminUUID, sess.Permissions, false); err != nil {
-		if errors.Is(err, service.ErrCannotSelfDisable) {
-			flashRedirect(w, r, "/admin/ui/users", "You cannot disable your own account.", "error")
-			return
-		}
-		if errors.Is(err, service.ErrAdminUserNotFound) {
+	if err := s.adminUserService.Archive(r.Context(), uuid, sess.AdminUUID, sess.Permissions); err != nil {
+		switch {
+		case errors.Is(err, service.ErrAdminUserNotFound):
 			http.NotFound(w, r)
-			return
+		case errors.Is(err, service.ErrCannotSelfArchive):
+			flashRedirect(w, r, back, "You cannot archive your own account.", "error")
+		case errors.Is(err, service.ErrTargetOutranksCaller):
+			flashRedirect(w, r, back, "You cannot change an account that holds permissions you do not.", "error")
+		case errors.Is(err, service.ErrLastAdmin):
+			flashRedirect(w, r, back, "Cannot archive the last active admin account.", "error")
+		case errors.Is(err, service.ErrAdminUserAlreadyArchived):
+			flashRedirect(w, r, back, "The account is already archived.", "error")
+		default:
+			s.logger.Printf("ui archive user: %v", err)
+			flashRedirect(w, r, back, "Failed to archive the account.", "error")
 		}
-		if errors.Is(err, service.ErrTargetOutranksCaller) {
-			flashRedirect(w, r, "/admin/ui/users", "You cannot change an account that holds permissions you do not.", "error")
-			return
-		}
-		if errors.Is(err, service.ErrLastAdmin) {
-			flashRedirect(w, r, "/admin/ui/users", "Cannot disable the last enabled admin user.", "error")
-			return
-		}
-		s.logger.Printf("ui disable user: %v", err)
-		flashRedirect(w, r, "/admin/ui/users", "Failed to disable user.", "error")
 		return
 	}
-
-	s.logger.Printf("admin ui: disabled user %s", uuid)
-	flashRedirect(w, r, "/admin/ui/users", "Account disabled.", "success")
+	s.logger.Printf("admin ui: archived user %s", uuid)
+	flashRedirect(w, r, back, "Account archived. It can no longer sign in, and its sessions have ended.", "success")
 }
 
-// handleUIUsersEnable handles POST /admin/ui/users/{uuid}/enable.
-func (s *Server) handleUIUsersEnable(w http.ResponseWriter, r *http.Request) {
+// handleUIUsersRestore handles POST /admin/ui/users/{uuid}/restore.
+func (s *Server) handleUIUsersRestore(w http.ResponseWriter, r *http.Request) {
 	uuid := r.PathValue("uuid")
 	sess := sessionFromContext(r.Context())
+	back := "/admin/ui/users/" + uuid
 
-	if err := s.adminUserService.SetEnabled(r.Context(), uuid, sess.AdminUUID, sess.Permissions, true); err != nil {
-		if errors.Is(err, service.ErrAdminUserNotFound) {
+	if err := s.adminUserService.Restore(r.Context(), uuid, sess.AdminUUID, sess.Permissions); err != nil {
+		switch {
+		case errors.Is(err, service.ErrAdminUserNotFound):
 			http.NotFound(w, r)
-			return
+		case errors.Is(err, service.ErrTargetOutranksCaller):
+			flashRedirect(w, r, back, "You cannot change an account that holds permissions you do not.", "error")
+		case errors.Is(err, service.ErrAdminUserNotArchived):
+			flashRedirect(w, r, back, "The account is not archived.", "error")
+		default:
+			s.logger.Printf("ui restore user: %v", err)
+			flashRedirect(w, r, back, "Failed to restore the account.", "error")
 		}
-		if errors.Is(err, service.ErrTargetOutranksCaller) {
-			flashRedirect(w, r, "/admin/ui/users", "You cannot change an account that holds permissions you do not.", "error")
-			return
-		}
-		s.logger.Printf("ui enable user: %v", err)
-		flashRedirect(w, r, "/admin/ui/users", "Failed to enable user.", "error")
 		return
 	}
-
-	s.logger.Printf("admin ui: enabled user %s", uuid)
-	flashRedirect(w, r, "/admin/ui/users", "Account enabled.", "success")
+	s.logger.Printf("admin ui: restored user %s", uuid)
+	flashRedirect(w, r, back, "Account restored.", "success")
 }
 
 // handleUIUsersResetPassword handles POST /admin/ui/users/{uuid}/reset-password.
@@ -287,10 +285,10 @@ func (s *Server) uiUserRoutes(mux *http.ServeMux) {
 		perm(permissions.AdminUserList, s.handleUIUsersEdit))
 	mux.HandleFunc("POST /admin/ui/users/{uuid}/role",
 		perm(permissions.AdminUserEdit, s.handleUIUsersAssignRole))
-	mux.HandleFunc("POST /admin/ui/users/{uuid}/disable",
-		perm(permissions.AdminUserDisable, s.handleUIUsersDisable))
-	mux.HandleFunc("POST /admin/ui/users/{uuid}/enable",
-		perm(permissions.AdminUserDisable, s.handleUIUsersEnable))
+	mux.HandleFunc("POST /admin/ui/users/{uuid}/archive",
+		perm(permissions.AdminUserArchive, s.handleUIUsersArchive))
+	mux.HandleFunc("POST /admin/ui/users/{uuid}/restore",
+		perm(permissions.AdminUserArchive, s.handleUIUsersRestore))
 	mux.HandleFunc("POST /admin/ui/users/{uuid}/expiry",
 		perm(permissions.AdminUserEdit, s.handleUIUsersSetExpiry))
 	mux.HandleFunc("POST /admin/ui/users/{uuid}/reset-password",

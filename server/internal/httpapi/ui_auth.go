@@ -53,7 +53,7 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 
 	sessionID, err := s.authService.Login(r.Context(), username, password)
 	if err != nil {
-		if errors.Is(err, service.ErrInvalidCredentials) || errors.Is(err, service.ErrAccountDisabled) {
+		if errors.Is(err, service.ErrInvalidCredentials) || errors.Is(err, service.ErrAccountArchived) {
 			s.loginLimiter.RecordFailure(r.RemoteAddr)
 			d.Flash = "Invalid username or password."
 			d.FlashType = "error"
