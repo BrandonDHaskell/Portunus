@@ -242,9 +242,12 @@ func TestDoorGrantStore_ListByDoor(t *testing.T) {
 	}
 }
 
-// ── cascade delete ────────────────────────────────────────────────────────────
+// ── nothing is deleted ─────────────────────────────────────────────────────────
 
-func TestDoorGrantStore_CascadeOnCredentialDelete(t *testing.T) {
+// Nothing is deleted (DB-INT-03): the database refuses to delete a
+// credential, a grant or an account, so a credential's grants and history
+// cannot be cascaded away, and a revoked grant cannot be un-revoked.
+func TestDoorGrantStore_DeletesAndUnrevokeRefused(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	as := sqlitestore.NewDoorGrantStore(conn, w)
@@ -252,21 +255,31 @@ func TestDoorGrantStore_CascadeOnCredentialDelete(t *testing.T) {
 
 	seedDoor(t, conn, "mod-030")
 	seedCredential(t, conn, "ma-uuid-030")
-	_, _ = as.GrantAuthorization(ctx, "ma-uuid-030", "mod-030", "", nil, schedule.Schedule{})
-
-	_, err := conn.ExecContext(ctx, `DELETE FROM credentials WHERE credential_id = 'ma-uuid-030'`)
-	if err != nil {
-		t.Fatalf("delete credential: %v", err)
+	if _, err := as.GrantAuthorization(ctx, "ma-uuid-030", "mod-030", "", nil, schedule.Schedule{}); err != nil {
+		t.Fatal(err)
 	}
-
+	if _, err := conn.ExecContext(ctx, `INSERT INTO admin_users(uuid, username, password_hash, created_at_ms, updated_at_ms) VALUES ('acct-1', 'someone', 'x', 0, 0)`); err != nil {
+		t.Fatal(err)
+	}
+	for _, q := range []string{
+		`DELETE FROM credentials WHERE credential_id = 'ma-uuid-030'`,
+		`DELETE FROM door_grants WHERE credential_id = 'ma-uuid-030'`,
+		`DELETE FROM admin_users WHERE uuid = 'acct-1'`,
+	} {
+		if _, err := conn.ExecContext(ctx, q); err == nil {
+			t.Errorf("%s: allowed", q)
+		}
+	}
 	var count int
-	if err := conn.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM door_grants WHERE credential_id = 'ma-uuid-030'`,
-	).Scan(&count); err != nil {
-		t.Fatalf("count door_grants: %v", err)
+	if err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM door_grants WHERE credential_id = 'ma-uuid-030'`).Scan(&count); err != nil || count != 1 {
+		t.Fatalf("grants after refused deletes = %d, %v; want 1", count, err)
 	}
-	if count != 0 {
-		t.Errorf("expected cascade delete of authorizations, got %d rows", count)
+
+	if _, err := as.RevokeAuthorization(ctx, "ma-uuid-030", "mod-030", ""); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := conn.ExecContext(ctx, `UPDATE door_grants SET revoked_at_ms = NULL WHERE credential_id = 'ma-uuid-030'`); err == nil {
+		t.Error("un-revoking a grant was allowed")
 	}
 }
 

@@ -114,7 +114,7 @@ func TestHeartbeatPruner_LogsStoreErrors(t *testing.T) {
 type expiryStub struct {
 	store.CredentialStore
 	inactivityCalls, archiveCalls, staleCalls, repairCalls atomic.Int32
-	archived                                  int64
+	archived                                               int64
 }
 
 func (*expiryStub) InactivateByHardDeadline(context.Context, time.Time) ([]string, error) {

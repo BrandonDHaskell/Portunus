@@ -67,21 +67,25 @@ func TestIntegrity_DecisionTreatsMismatchAsArchived(t *testing.T) {
 }
 
 // The sweep settles both kinds of contradiction as archived, raises each,
-// and leaves the record so that a restore works.
+// and leaves the record so that a restore works. The database refuses an
+// illegal state change outright (migration 0003), so the contradiction left
+// to forge is an archive time on an active credential; settling it archives
+// the credential, which leaves its grant active on an archived credential,
+// the second kind, which the same sweep then revokes.
 func TestIntegrity_SweepRepairsAsArchived(t *testing.T) {
 	f, creds, audit := lapseFixture(t)
 	ctx := context.Background()
 	mon := service.NewIntegrityMonitor()
+	forgeArchiveMismatch(t, f)
 
-	// An archived credential whose grant was never revoked.
-	if _, err := f.conn.Exec(`UPDATE credentials SET lifecycle_state = 'archived', archived_at_ms = ? WHERE credential_id = ?`,
-		time.Now().Add(-time.Hour).UnixMilli(), doorCredential); err != nil {
-		t.Fatal(err)
-	}
 	w := service.NewExpiryWorker(creds, audit, service.ExpiryWorkerConfig{}, log.New(io.Discard, "", 0))
 	w.SetIntegrityMonitor(mon)
 	service.SweepNow(ctx, w)
 
+	rec, _ := creds.GetCredential(ctx, doorCredential)
+	if rec.State != store.CredentialStateArchived {
+		t.Fatalf("state after sweep = %s, want archived", rec.State)
+	}
 	var revokedAt, archivedAt int64
 	var reason string
 	if err := f.conn.QueryRow(`SELECT g.revoked_at_ms, g.revoked_reason, c.archived_at_ms FROM door_grants g JOIN credentials c USING (credential_id) WHERE credential_id = ?`,
@@ -91,20 +95,10 @@ func TestIntegrity_SweepRepairsAsArchived(t *testing.T) {
 	if revokedAt != archivedAt || reason != "credential_archived" {
 		t.Fatalf("grant revoked at %d (%s), archived at %d; want revoked at the archive time", revokedAt, reason, archivedAt)
 	}
-
-	// Then the other kind: not archived, but an archive never restored.
-	if _, err := f.conn.Exec(`UPDATE credentials SET lifecycle_state = 'active' WHERE credential_id = ?`, doorCredential); err != nil {
-		t.Fatal(err)
-	}
-	service.SweepNow(ctx, w)
-	rec, _ := creds.GetCredential(ctx, doorCredential)
-	if rec.State != store.CredentialStateArchived {
-		t.Fatalf("state after sweep = %s, want archived", rec.State)
-	}
 	if s := mon.Snapshot(); s.Errors != 2 {
-		t.Fatalf("integrity errors = %d, want 2", s.Errors)
+		t.Fatalf("integrity errors = %d, want 2 (the credential, then its grant)", s.Errors)
 	}
-	// Nothing left to repair: a third sweep raises nothing.
+	// Nothing left to repair: another sweep raises nothing.
 	service.SweepNow(ctx, w)
 	if s := mon.Snapshot(); s.Errors != 2 {
 		t.Fatalf("integrity errors after a clean sweep = %d, want 2", s.Errors)
