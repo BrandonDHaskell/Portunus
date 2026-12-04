@@ -35,6 +35,33 @@ func (s *DoorGrantStore) GrantAuthorization(ctx context.Context,
 	promoted := false
 	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		promoted = false
+		// The service checks these too, before the write, for its messages;
+		// checking them again here closes the gap between the two
+		// (DB-INT-04). A grant on a retired door is also refused by
+		// trg_door_grants_door_in_service.
+		var retired sql.NullInt64
+		if err := tx.QueryRowContext(ctx, `SELECT retired_at_ms FROM doors WHERE door_id = ?;`, doorID).Scan(&retired); err != nil {
+			// A missing door fails the foreign key below; doors are never deleted.
+			if err != sql.ErrNoRows {
+				return fmt.Errorf("GrantAuthorization door: %w", err)
+			}
+		}
+		if retired.Valid {
+			return store.ErrDoorRetired
+		}
+		var state string
+		if err := tx.QueryRowContext(ctx, `SELECT lifecycle_state FROM credentials WHERE credential_id = ?;`, credentialID).Scan(&state); err != nil {
+			if err == sql.ErrNoRows {
+				return store.ErrNotFound
+			}
+			return fmt.Errorf("GrantAuthorization credential: %w", err)
+		}
+		switch store.CredentialState(state) {
+		case store.CredentialStateInactive:
+			return store.ErrGrantCredentialInactive
+		case store.CredentialStateArchived:
+			return store.ErrGrantCredentialArchived
+		}
 		var existing int
 		err := tx.QueryRowContext(ctx, `
 SELECT 1 FROM door_grants

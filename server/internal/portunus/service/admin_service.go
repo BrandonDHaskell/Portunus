@@ -213,6 +213,9 @@ func (s *AdminService) commissionModule(ctx context.Context, moduleID string, re
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, ErrModuleNotFound
 		}
+		if errors.Is(err, store.ErrDoorRetired) {
+			return nil, ErrDoorRetired
+		}
 		return nil, fmt.Errorf("commission module: %w", err)
 	}
 

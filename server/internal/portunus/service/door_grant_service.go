@@ -112,8 +112,17 @@ func (s *DoorGrantService) GrantAuthorization(
 
 	promoted, err := s.authStore.GrantAuthorization(ctx, credentialID, doorID, actor.AdminUUID, expiresAt, sched)
 	if err != nil {
-		if errors.Is(err, store.ErrAuthorizationAlreadyExists) {
+		switch {
+		case errors.Is(err, store.ErrAuthorizationAlreadyExists):
 			return ErrAuthorizationAlreadyExists
+		case errors.Is(err, store.ErrDoorRetired):
+			return ErrDoorRetired
+		case errors.Is(err, store.ErrGrantCredentialInactive):
+			return ErrCredentialInactive
+		case errors.Is(err, store.ErrGrantCredentialArchived):
+			return ErrCredentialArchived
+		case errors.Is(err, store.ErrNotFound):
+			return ErrCredentialNotFound
 		}
 		return fmt.Errorf("grant authorization: %w", err)
 	}

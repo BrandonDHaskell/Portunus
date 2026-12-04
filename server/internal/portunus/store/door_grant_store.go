@@ -10,6 +10,15 @@ import (
 
 var ErrAuthorizationAlreadyExists = errors.New("authorization already exists for this credential and door")
 
+// ErrGrantCredentialInactive and ErrGrantCredentialArchived refuse a grant
+// to a credential that must be reactivated or restored first; checked inside
+// the grant's write, so a credential archived a moment earlier cannot slip
+// through (DB-INT-04).
+var (
+	ErrGrantCredentialInactive = errors.New("credential is inactive")
+	ErrGrantCredentialArchived = errors.New("credential is archived")
+)
+
 // DoorGrantRecord represents a row in the door_grants table.
 // Access is granted to a physical door, never to the module mounted on it, so
 // replacing or revoking a module leaves every grant on its door untouched.
