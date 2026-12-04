@@ -32,7 +32,7 @@ func (s *trailerStream) SetTrailer(md metadata.MD) error {
 
 func newAccessServer(t *testing.T, secret string) *grpcapi.Server {
 	t.Helper()
-	registry := service.NewDeviceRegistry(memory.NewDeviceStore([]string{"door-001"}))
+	registry := service.NewDeviceRegistry(memory.NewDeviceStore([]string{"ac-000000000001"}))
 	access := service.NewAccessService(registry, service.AccessPolicy{AllowAll: true},
 		memory.NewAccessEventStore())
 	return grpcapi.NewServer(grpcapi.Dependencies{
@@ -49,7 +49,7 @@ func requestAccess(t *testing.T, srv *grpcapi.Server, nonce []byte) string {
 	st := &trailerStream{}
 	ctx := grpc.NewContextWithServerTransportStream(context.Background(), st)
 	resp, err := srv.RequestAccess(ctx, &pb.AccessRequest{
-		ModuleId: "door-001", CardUid: "04:A3:2B:1C", Nonce: nonce,
+		ModuleId: "ac-000000000001", CardUid: "04:A3:2B:1C", Nonce: nonce,
 	})
 	if err != nil {
 		t.Fatalf("RequestAccess: %v", err)
@@ -72,10 +72,10 @@ func TestRequestAccess_TrailerSignsRequestNonce(t *testing.T) {
 
 	s1 := requestAccess(t, srv, n1)
 	s2 := requestAccess(t, srv, n2)
-	if want := devicesig.AccessResponseSig(accessSigSecret, "door-001", "04:A3:2B:1C", n1, true); s1 != want {
+	if want := devicesig.AccessResponseSig(accessSigSecret, "ac-000000000001", "04:A3:2B:1C", n1, true); s1 != want {
 		t.Errorf("trailer for n1 = %q, want %q", s1, want)
 	}
-	if want := devicesig.AccessResponseSig(accessSigSecret, "door-001", "04:A3:2B:1C", n2, true); s2 != want {
+	if want := devicesig.AccessResponseSig(accessSigSecret, "ac-000000000001", "04:A3:2B:1C", n2, true); s2 != want {
 		t.Errorf("trailer for n2 = %q, want %q", s2, want)
 	}
 	if s1 == s2 {

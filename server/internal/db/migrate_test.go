@@ -184,7 +184,7 @@ func TestSeedDev_IsIdempotentAndCommissions(t *testing.T) {
 	if err := db.SeedDev(ctx, conn2, db.SeedDevOptions{}); err != nil {
 		t.Fatal(err)
 	}
-	if err := conn2.QueryRow(`SELECT COUNT(*) FROM modules WHERE module_id = 'door-001'`).Scan(&n); err != nil || n != 1 {
+	if err := conn2.QueryRow(`SELECT COUNT(*) FROM modules WHERE module_id = 'ac-000000000001'`).Scan(&n); err != nil || n != 1 {
 		t.Fatalf("default dev module missing: %d, %v", n, err)
 	}
 }

@@ -112,6 +112,8 @@ func (s *Server) RequestAccess(ctx context.Context, req *pb.AccessRequest) (*pb.
 			return nil, status.Errorf(codes.InvalidArgument, "invalid module_id: %v", err)
 		case errors.Is(err, service.ErrInvalidCardUID):
 			return nil, status.Errorf(codes.InvalidArgument, "invalid card_uid: %v", err)
+		case errors.Is(err, context.DeadlineExceeded) || errors.Is(err, context.Canceled):
+			return nil, status.FromContextError(err).Err()
 		default:
 			s.logger.Printf("access_request gRPC error: %v", err)
 			return nil, status.Errorf(codes.Internal, "unexpected server error")

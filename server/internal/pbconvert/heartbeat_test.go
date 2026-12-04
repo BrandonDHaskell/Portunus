@@ -12,7 +12,7 @@ import (
 func TestHeartbeatRequestFromProto(t *testing.T) {
 	t.Run("all fields", func(t *testing.T) {
 		got := HeartbeatRequestFromProto(&pb.HeartbeatRequest{
-			ModuleId:        "door-001",
+			ModuleId:        "ac-000000000001",
 			FirmwareVersion: "1.2.3",
 			UptimeS:         42,
 			DoorClosed:      proto.Bool(true),
@@ -24,7 +24,7 @@ func TestHeartbeatRequestFromProto(t *testing.T) {
 			StrikeOk:        proto.Bool(false),
 			DroppedEvents:   3,
 		})
-		if got.ModuleID != "door-001" || got.FirmwareVersion != "1.2.3" || got.UptimeSeconds != 42 ||
+		if got.ModuleID != "ac-000000000001" || got.FirmwareVersion != "1.2.3" || got.UptimeSeconds != 42 ||
 			got.IP != "10.0.0.9" || got.FreeHeapBytes != 12345 || got.Sequence != 7 || got.DroppedEvents != 3 {
 			t.Errorf("scalar fields not mapped: %+v", got)
 		}
@@ -43,7 +43,7 @@ func TestHeartbeatRequestFromProto(t *testing.T) {
 	})
 
 	t.Run("optional fields omitted", func(t *testing.T) {
-		got := HeartbeatRequestFromProto(&pb.HeartbeatRequest{ModuleId: "door-001"})
+		got := HeartbeatRequestFromProto(&pb.HeartbeatRequest{ModuleId: "ac-000000000001"})
 		if got.DoorClosed != nil || got.RSSIDbm != nil || got.ReaderOK != nil || got.StrikeOK != nil {
 			t.Errorf("omitted optionals should be nil: %+v", got)
 		}

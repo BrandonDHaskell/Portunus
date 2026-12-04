@@ -261,6 +261,11 @@ func NewServer(d Dependencies) *Server {
 		Addr:              d.Addr,
 		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
+		// A client that sends headers and then trickles a body, or never
+		// reads the reply, must not hold a connection forever (SRV-CFG-03).
+		ReadTimeout:  15 * time.Second,
+		WriteTimeout: 30 * time.Second,
+		IdleTimeout:  120 * time.Second,
 	}
 
 	return s

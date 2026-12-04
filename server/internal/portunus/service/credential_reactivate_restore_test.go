@@ -136,14 +136,14 @@ func TestRestore_GivesBackDoorsAndIsAudited(t *testing.T) {
 	}
 
 	res, err := svc.Restore(ctx, f.credential, "adm-2")
-	if err != nil || res.State != store.CredentialStatePendingPermission || !slices.Equal(res.Restored, []string{"door-1"}) {
+	if err != nil || res.State != store.CredentialStatePendingPermission || !slices.Equal(res.Restored, []string{"ac-0000000001d1"}) {
 		t.Fatalf("Restore = %+v, %v", res, err)
 	}
 	if e := auditFor(t, f.audit, service.ActionCredentialRestore, f.credential); len(e) != 1 || e[0].ActorUUID != "adm-2" ||
-		!strings.Contains(e[0].Details, `"restored_doors":["door-1"]`) {
+		!strings.Contains(e[0].Details, `"restored_doors":["ac-0000000001d1"]`) {
 		t.Errorf("restore entry = %+v", e)
 	}
-	granted := auditFor(t, f.audit, service.ActionDoorGrantGranted, "door-1")
+	granted := auditFor(t, f.audit, service.ActionDoorGrantGranted, "ac-0000000001d1")
 	if len(granted) != 1 || !strings.Contains(granted[0].Details, `"via":"restore"`) {
 		t.Errorf("door grant entries = %+v", granted)
 	}

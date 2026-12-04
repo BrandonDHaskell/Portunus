@@ -39,18 +39,18 @@ func TestHeartbeatPruner_PrunesOldRecords(t *testing.T) {
 	// Insert an old heartbeat (40 days ago).
 	old := store.HeartbeatRecord{
 		ReceivedAt: time.Now().UTC().AddDate(0, 0, -40),
-		Request:    types.HeartbeatRequest{ModuleID: "door-old"},
+		Request:    types.HeartbeatRequest{ModuleID: "ac-0000000005a3"},
 	}
-	if err := ms.UpsertHeartbeat(ctx, "door-old", old); err != nil {
+	if err := ms.UpsertHeartbeat(ctx, "ac-0000000005a3", old); err != nil {
 		t.Fatalf("insert old: %v", err)
 	}
 
 	// Insert a recent heartbeat (1 day ago).
 	recent := store.HeartbeatRecord{
 		ReceivedAt: time.Now().UTC().AddDate(0, 0, -1),
-		Request:    types.HeartbeatRequest{ModuleID: "door-recent"},
+		Request:    types.HeartbeatRequest{ModuleID: "ac-0000000005a2"},
 	}
-	if err := ms.UpsertHeartbeat(ctx, "door-recent", recent); err != nil {
+	if err := ms.UpsertHeartbeat(ctx, "ac-0000000005a2", recent); err != nil {
 		t.Fatalf("insert recent: %v", err)
 	}
 

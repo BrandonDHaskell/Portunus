@@ -17,7 +17,7 @@ import (
 // only accepted if commissioned, and a card_uid containing '|' fails
 // ParseCardUID), so that case is only checked for panics.
 func FuzzHMACProjection(f *testing.F) {
-	f.Add("door-001", "04:A3:2B:1C", []byte("0123456789abcdef"), "2026-11-27T12:00:00Z", uint32(7), []byte{0x04, 0xA3})
+	f.Add("ac-000000000001", "04:A3:2B:1C", []byte("0123456789abcdef"), "2026-11-27T12:00:00Z", uint32(7), []byte{0x04, 0xA3})
 	f.Add("", "", []byte{}, "", uint32(0), []byte{})
 	f.Add("a|b", "c|d", []byte{0xff}, "|", uint32(4294967295), []byte{0x00})
 	f.Fuzz(func(t *testing.T, moduleID, cardUID string, nonce []byte, requestedAt string, seq uint32, uid []byte) {

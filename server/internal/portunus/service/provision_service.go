@@ -68,7 +68,7 @@ func (s *ProvisionService) Provision(
 	req types.ProvisionCredentialRequest,
 ) (types.ProvisionCredentialResponse, error) {
 	moduleID := strings.TrimSpace(req.ModuleID)
-	if moduleID == "" {
+	if !IsChipModuleID(moduleID) {
 		return types.ProvisionCredentialResponse{}, ErrInvalidModuleID
 	}
 	if len(req.CredentialUID) == 0 || len(req.CredentialUID) > maxUIDLen {

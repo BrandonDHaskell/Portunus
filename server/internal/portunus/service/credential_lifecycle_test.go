@@ -142,7 +142,7 @@ func TestCredentialLifecycle_GrantRefusesArchived(t *testing.T) {
 	if _, err := ms.Archive(ctx, f.credential, "admin-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := auth.GrantAuthorization(ctx, grantActor(), f.credential, "door-1", nil, schedule.Schedule{}); !errors.Is(err, service.ErrCredentialArchived) {
+	if err := auth.GrantAuthorization(ctx, grantActor(), f.credential, "ac-0000000001d1", nil, schedule.Schedule{}); !errors.Is(err, service.ErrCredentialArchived) {
 		t.Fatalf("granting an archived credential: got %v, want ErrCredentialArchived", err)
 	}
 	if rec, _ := ms.GetCredential(ctx, f.credential); rec.State != store.CredentialStateArchived {

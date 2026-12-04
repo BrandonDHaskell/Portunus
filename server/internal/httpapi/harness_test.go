@@ -3,7 +3,9 @@ package httpapi_test
 import (
 	"bytes"
 	"context"
+	"crypto/sha256"
 	"database/sql"
+	"encoding/hex"
 	"fmt"
 	"log"
 	"net/http"
@@ -212,12 +214,24 @@ var roleSeq atomic.Int64
 
 // seedKnownModule commissions an access control unit on a door of the same
 // ID, so DeviceRegistry reports it as known and a grant on that door opens it.
-func (h *harness) seedKnownModule(moduleID string) {
+// chipID is the module ID for a test door name: names already in chip form
+// are kept, others get a stable ac- ID, since a device request must carry a
+// chip-derived ID (audit Q5).
+func chipID(name string) string {
+	if service.IsChipModuleID(name) {
+		return name
+	}
+	sum := sha256.Sum256([]byte(name))
+	return "ac-" + hex.EncodeToString(sum[:6])
+}
+
+// seedKnownModule commissions a module, chipID(name), on a door named name.
+func (h *harness) seedKnownModule(name string) {
 	h.t.Helper()
-	h.seedDoor(moduleID)
-	_, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES (?,?,1,1,0,0)`, moduleID, moduleID)
+	h.seedDoor(name)
+	_, err := h.Conn.Exec(`INSERT INTO modules(module_id, door_id, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES (?,?,1,1,0,0)`, chipID(name), name)
 	if err != nil {
-		h.t.Fatalf("seedKnownModule %q: %v", moduleID, err)
+		h.t.Fatalf("seedKnownModule %q: %v", name, err)
 	}
 }
 
@@ -259,7 +273,7 @@ func (h *harness) grant(credentialID, doorID string) {
 // reach the service: the colon-formatted UID string the firmware sends.
 func (h *harness) decide(moduleID, cardUID string) types.AccessResponse {
 	h.t.Helper()
-	resp, err := h.Access.Decide(context.Background(), types.AccessRequest{ModuleID: moduleID, CardUID: cardUID})
+	resp, err := h.Access.Decide(context.Background(), types.AccessRequest{ModuleID: chipID(moduleID), CardUID: cardUID})
 	if err != nil {
 		h.t.Fatalf("Decide: %v", err)
 	}

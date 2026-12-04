@@ -17,14 +17,14 @@ import (
 func TestAccessEventStore_RecordEvent_InsertsRow(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
-	seedModule(t, conn, "door-001")
+	seedModule(t, conn, "ac-000000000001")
 	as := sqlitestore.NewAccessEventStore(conn, w)
 
 	now := time.Date(2026, 2, 15, 12, 0, 0, 0, time.UTC)
 	closed := true
 
 	err := as.RecordEvent(context.Background(), store.AccessEventRecord{
-		ModuleID:   "door-001",
+		ModuleID:   "ac-000000000001",
 		ReceivedAt: now,
 		DoorClosed: &closed,
 		Granted:    true,
@@ -37,7 +37,7 @@ func TestAccessEventStore_RecordEvent_InsertsRow(t *testing.T) {
 
 	var count int
 	err = conn.QueryRowContext(context.Background(),
-		`SELECT COUNT(*) FROM access_events WHERE module_id = ?`, "door-001",
+		`SELECT COUNT(*) FROM access_events WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&count)
 	if err != nil {
 		t.Fatalf("count: %v", err)
@@ -54,7 +54,7 @@ func TestAccessEventStore_RecordEvent_InsertsRow(t *testing.T) {
 func TestAccessEventStore_RecordEvent_ColumnsCorrect(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
-	seedModule(t, conn, "door-001")
+	seedModule(t, conn, "ac-000000000001")
 	as := sqlitestore.NewAccessEventStore(conn, w)
 
 	now := time.Date(2026, 2, 15, 12, 0, 0, 0, time.UTC)
@@ -62,7 +62,7 @@ func TestAccessEventStore_RecordEvent_ColumnsCorrect(t *testing.T) {
 	closed := false
 
 	err := as.RecordEvent(context.Background(), store.AccessEventRecord{
-		ModuleID:    "door-001",
+		ModuleID:    "ac-000000000001",
 		ReceivedAt:  now,
 		RequestedAt: &reqAt,
 		DoorClosed:  &closed,
@@ -85,7 +85,7 @@ func TestAccessEventStore_RecordEvent_ColumnsCorrect(t *testing.T) {
 	err = conn.QueryRowContext(context.Background(), `
 SELECT decision_granted, decision_reason, received_at_ms,
        requested_at_ms, door_closed, decided_at_ms
-FROM access_events WHERE module_id = ?`, "door-001",
+FROM access_events WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&granted, &reason, &receivedMs, &requestedMs, &doorClosed, &decidedMs)
 	if err != nil {
 		t.Fatalf("query: %v", err)
@@ -127,7 +127,7 @@ VALUES ('door_main', 'Main Door', 'Lobby', ?, ?);`, nowMs, nowMs)
 	}
 	_, err = conn.ExecContext(ctx, `
 INSERT INTO modules(module_id, door_id, enabled, commissioned_at_ms, created_at_ms, updated_at_ms)
-VALUES ('door-001', 'door_main', 1, ?, ?, ?);`, nowMs, nowMs, nowMs)
+VALUES ('ac-000000000001', 'door_main', 1, ?, ?, ?);`, nowMs, nowMs, nowMs)
 	if err != nil {
 		t.Fatalf("seed module: %v", err)
 	}
@@ -136,7 +136,7 @@ VALUES ('door-001', 'door_main', 1, ?, ?, ?);`, nowMs, nowMs, nowMs)
 	now := time.Date(2026, 2, 15, 12, 0, 0, 0, time.UTC)
 
 	err = as.RecordEvent(ctx, store.AccessEventRecord{
-		ModuleID:   "door-001",
+		ModuleID:   "ac-000000000001",
 		ReceivedAt: now,
 		Granted:    true,
 		Reason:     "allow_all",
@@ -148,7 +148,7 @@ VALUES ('door-001', 'door_main', 1, ?, ?, ?);`, nowMs, nowMs, nowMs)
 
 	var doorID sql.NullString
 	err = conn.QueryRowContext(ctx,
-		`SELECT door_id FROM access_events WHERE module_id = ?`, "door-001",
+		`SELECT door_id FROM access_events WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&doorID)
 	if err != nil {
 		t.Fatalf("query: %v", err)
@@ -165,14 +165,14 @@ VALUES ('door-001', 'door_main', 1, ?, ?, ?);`, nowMs, nowMs, nowMs)
 func TestAccessEventStore_RecordEvent_NullOptionalFields(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
-	seedModule(t, conn, "door-001")
+	seedModule(t, conn, "ac-000000000001")
 	as := sqlitestore.NewAccessEventStore(conn, w)
 
 	now := time.Date(2026, 2, 15, 12, 0, 0, 0, time.UTC)
 
 	// No RequestedAt, no DoorClosed, no CredentialHash.
 	err := as.RecordEvent(context.Background(), store.AccessEventRecord{
-		ModuleID:   "door-001",
+		ModuleID:   "ac-000000000001",
 		ReceivedAt: now,
 		Granted:    true,
 		Reason:     "allow_all",
@@ -189,7 +189,7 @@ func TestAccessEventStore_RecordEvent_NullOptionalFields(t *testing.T) {
 	)
 	err = conn.QueryRowContext(context.Background(), `
 SELECT requested_at_ms, door_closed, credential_hash
-FROM access_events WHERE module_id = ?`, "door-001",
+FROM access_events WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&requestedMs, &doorClosed, &credentialHash)
 	if err != nil {
 		t.Fatalf("query: %v", err)
@@ -212,7 +212,7 @@ FROM access_events WHERE module_id = ?`, "door-001",
 func TestAccessEventStore_RecordEvent_AppendOnly(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
-	seedModule(t, conn, "door-001")
+	seedModule(t, conn, "ac-000000000001")
 	as := sqlitestore.NewAccessEventStore(conn, w)
 	ctx := context.Background()
 
@@ -220,7 +220,7 @@ func TestAccessEventStore_RecordEvent_AppendOnly(t *testing.T) {
 
 	for i := 0; i < 3; i++ {
 		err := as.RecordEvent(ctx, store.AccessEventRecord{
-			ModuleID:   "door-001",
+			ModuleID:   "ac-000000000001",
 			ReceivedAt: now.Add(time.Duration(i) * time.Second),
 			Granted:    true,
 			Reason:     "allow_all",
@@ -233,7 +233,7 @@ func TestAccessEventStore_RecordEvent_AppendOnly(t *testing.T) {
 
 	var count int
 	err := conn.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM access_events WHERE module_id = ?`, "door-001",
+		`SELECT COUNT(*) FROM access_events WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&count)
 	if err != nil {
 		t.Fatalf("count: %v", err)

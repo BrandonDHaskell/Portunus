@@ -10,10 +10,10 @@ import (
 // store. It must never panic or return an undeclared error, and a fresh
 // in-window request must be accepted once and then refused as a replay.
 func FuzzCheck(f *testing.F) {
-	f.Add("door-001", "00112233445566778899aabbccddeeff", "2026-03-01T12:00:00Z", int64(0))
+	f.Add("ac-000000000001", "00112233445566778899aabbccddeeff", "2026-03-01T12:00:00Z", int64(0))
 	f.Add("", "", "", int64(-60))
 	f.Add("door:1", "zz", "9999-12-31T23:59:59.999999999Z", int64(60))
-	f.Add("door-001", "00", "0001-01-01T00:00:00Z", int64(-1<<40))
+	f.Add("ac-000000000001", "00", "0001-01-01T00:00:00Z", int64(-1<<40))
 	f.Fuzz(func(t *testing.T, moduleID, nonceHex, rawAt string, offsetSec int64) {
 		s, _ := newTestStore(time.Minute)
 

@@ -95,3 +95,23 @@ func TestCheck_EmptyNonceNotRecorded(t *testing.T) {
 		t.Fatalf("empty nonce recorded: %v", s.entries)
 	}
 }
+
+// A module whose clock runs ahead keeps its request valid until
+// requested_at + window, so its nonce must be remembered that long: the
+// replay S1 found, 61 s after first sight with the clock 30 s ahead, must
+// still be refused (SRV-DEV-02).
+func TestCheck_NonceOutlivesAClockAhead(t *testing.T) {
+	s, clock := newTestStore(time.Minute)
+	ahead := ts(clock.Add(30 * time.Second))
+	if err := s.Check("m1", "abcd", ahead); err != nil {
+		t.Fatalf("first use: %v", err)
+	}
+	*clock = clock.Add(61 * time.Second)
+	if err := s.Check("m1", "abcd", ahead); !errors.Is(err, ErrNonceSeen) {
+		t.Fatalf("replay 61 s later = %v, want ErrNonceSeen", err)
+	}
+	*clock = clock.Add(30 * time.Second)
+	if err := s.Check("m1", "abcd", ahead); !errors.Is(err, ErrTimestampWindow) {
+		t.Fatalf("after requested_at + window = %v, want ErrTimestampWindow", err)
+	}
+}

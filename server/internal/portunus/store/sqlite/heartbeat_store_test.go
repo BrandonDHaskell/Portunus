@@ -24,10 +24,10 @@ func TestHeartbeatStore_UpsertHeartbeat_InsertsRow(t *testing.T) {
 	now := time.Date(2026, 2, 15, 12, 0, 0, 0, time.UTC)
 	rssi := -55
 
-	err := hs.UpsertHeartbeat(context.Background(), "door-001", store.HeartbeatRecord{
+	err := hs.UpsertHeartbeat(context.Background(), "ac-000000000001", store.HeartbeatRecord{
 		ReceivedAt: now,
 		Request: types.HeartbeatRequest{
-			ModuleID:        "door-001",
+			ModuleID:        "ac-000000000001",
 			FirmwareVersion: "0.1.0-test",
 			UptimeSeconds:   300,
 			RSSIDbm:         &rssi,
@@ -41,7 +41,7 @@ func TestHeartbeatStore_UpsertHeartbeat_InsertsRow(t *testing.T) {
 	// Verify heartbeat row was inserted.
 	var count int
 	err = conn.QueryRowContext(context.Background(),
-		`SELECT COUNT(*) FROM module_heartbeats WHERE module_id = ?`, "door-001",
+		`SELECT COUNT(*) FROM module_heartbeats WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&count)
 	if err != nil {
 		t.Fatalf("count heartbeats: %v", err)
@@ -55,7 +55,7 @@ func TestHeartbeatStore_UpsertHeartbeat_InsertsRow(t *testing.T) {
 	var ip string
 	var wifiRSSI sql.NullInt64
 	err = conn.QueryRowContext(context.Background(),
-		`SELECT fw_version, ip, wifi_rssi FROM module_heartbeats WHERE module_id = ?`, "door-001",
+		`SELECT fw_version, ip, wifi_rssi FROM module_heartbeats WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&fw, &ip, &wifiRSSI)
 	if err != nil {
 		t.Fatalf("query heartbeat: %v", err)
@@ -88,11 +88,11 @@ func TestHeartbeatStore_UpsertHeartbeat_AppendOnly(t *testing.T) {
 		rec := store.HeartbeatRecord{
 			ReceivedAt: base.Add(time.Duration(i) * 10 * time.Second),
 			Request: types.HeartbeatRequest{
-				ModuleID:      "door-001",
+				ModuleID:      "ac-000000000001",
 				UptimeSeconds: uint64(i * 10),
 			},
 		}
-		if err := hs.UpsertHeartbeat(ctx, "door-001", rec); err != nil {
+		if err := hs.UpsertHeartbeat(ctx, "ac-000000000001", rec); err != nil {
 			t.Fatalf("heartbeat %d: %v", i, err)
 		}
 	}
@@ -100,7 +100,7 @@ func TestHeartbeatStore_UpsertHeartbeat_AppendOnly(t *testing.T) {
 	// Should have 3 separate rows — not 1 updated row.
 	var count int
 	err := conn.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM module_heartbeats WHERE module_id = ?`, "door-001",
+		`SELECT COUNT(*) FROM module_heartbeats WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&count)
 	if err != nil {
 		t.Fatalf("count: %v", err)
@@ -122,10 +122,10 @@ func TestHeartbeatStore_UpsertHeartbeat_UpdatesModuleSnapshot(t *testing.T) {
 	now := time.Date(2026, 2, 15, 12, 0, 0, 0, time.UTC)
 	rssi := -40
 
-	err := hs.UpsertHeartbeat(context.Background(), "door-001", store.HeartbeatRecord{
+	err := hs.UpsertHeartbeat(context.Background(), "ac-000000000001", store.HeartbeatRecord{
 		ReceivedAt: now,
 		Request: types.HeartbeatRequest{
-			ModuleID:        "door-001",
+			ModuleID:        "ac-000000000001",
 			FirmwareVersion: "0.2.0",
 			RSSIDbm:         &rssi,
 			IP:              "10.0.0.5",
@@ -141,7 +141,7 @@ func TestHeartbeatStore_UpsertHeartbeat_UpdatesModuleSnapshot(t *testing.T) {
 	var lastSeen sql.NullInt64
 	err = conn.QueryRowContext(context.Background(), `
 SELECT last_ip, last_fw_version, last_wifi_rssi, last_seen_at_ms
-FROM modules WHERE module_id = ?`, "door-001",
+FROM modules WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&lastIP, &lastFW, &lastRSSI, &lastSeen)
 	if err != nil {
 		t.Fatalf("query module snapshot: %v", err)
@@ -171,10 +171,10 @@ func TestHeartbeatStore_UpsertHeartbeat_SnapshotReflectsLatest(t *testing.T) {
 
 	// First heartbeat.
 	rssi1 := -70
-	err := hs.UpsertHeartbeat(ctx, "door-001", store.HeartbeatRecord{
+	err := hs.UpsertHeartbeat(ctx, "ac-000000000001", store.HeartbeatRecord{
 		ReceivedAt: base,
 		Request: types.HeartbeatRequest{
-			ModuleID:        "door-001",
+			ModuleID:        "ac-000000000001",
 			FirmwareVersion: "0.1.0",
 			RSSIDbm:         &rssi1,
 			IP:              "10.0.0.1",
@@ -186,10 +186,10 @@ func TestHeartbeatStore_UpsertHeartbeat_SnapshotReflectsLatest(t *testing.T) {
 
 	// Second heartbeat with updated values.
 	rssi2 := -45
-	err = hs.UpsertHeartbeat(ctx, "door-001", store.HeartbeatRecord{
+	err = hs.UpsertHeartbeat(ctx, "ac-000000000001", store.HeartbeatRecord{
 		ReceivedAt: base.Add(10 * time.Second),
 		Request: types.HeartbeatRequest{
-			ModuleID:        "door-001",
+			ModuleID:        "ac-000000000001",
 			FirmwareVersion: "0.2.0",
 			RSSIDbm:         &rssi2,
 			IP:              "10.0.0.2",
@@ -204,7 +204,7 @@ func TestHeartbeatStore_UpsertHeartbeat_SnapshotReflectsLatest(t *testing.T) {
 	var lastRSSI sql.NullInt64
 	err = conn.QueryRowContext(ctx, `
 SELECT last_fw_version, last_ip, last_wifi_rssi
-FROM modules WHERE module_id = ?`, "door-001",
+FROM modules WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&lastFW, &lastIP, &lastRSSI)
 	if err != nil {
 		t.Fatalf("query: %v", err)
@@ -231,10 +231,10 @@ func TestHeartbeatStore_UpsertHeartbeat_CreatesModuleIfMissing(t *testing.T) {
 	hs := sqlitestore.NewHeartbeatStore(conn, w)
 
 	// No module seeded — UpsertHeartbeat should create one.
-	err := hs.UpsertHeartbeat(context.Background(), "new-module", store.HeartbeatRecord{
+	err := hs.UpsertHeartbeat(context.Background(), "ac-000000000006", store.HeartbeatRecord{
 		ReceivedAt: time.Now().UTC(),
 		Request: types.HeartbeatRequest{
-			ModuleID: "new-module",
+			ModuleID: "ac-000000000006",
 		},
 	})
 	if err != nil {
@@ -245,7 +245,7 @@ func TestHeartbeatStore_UpsertHeartbeat_CreatesModuleIfMissing(t *testing.T) {
 	var enabled int
 	var commissioned sql.NullInt64
 	err = conn.QueryRowContext(context.Background(),
-		`SELECT enabled, commissioned_at_ms FROM modules WHERE module_id = ?`, "new-module",
+		`SELECT enabled, commissioned_at_ms FROM modules WHERE module_id = ?`, "ac-000000000006",
 	).Scan(&enabled, &commissioned)
 	if err != nil {
 		t.Fatalf("query module: %v", err)
@@ -281,16 +281,16 @@ func TestHeartbeatStore_UpsertHeartbeat_UptimeRange(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			conn := openTestDB(t)
 			hs := sqlitestore.NewHeartbeatStore(conn, newTestWriter(t, conn))
-			err := hs.UpsertHeartbeat(context.Background(), "door-001", store.HeartbeatRecord{
+			err := hs.UpsertHeartbeat(context.Background(), "ac-000000000001", store.HeartbeatRecord{
 				ReceivedAt: time.Now().UTC(),
-				Request:    types.HeartbeatRequest{ModuleID: "door-001", UptimeSeconds: tc.uptime},
+				Request:    types.HeartbeatRequest{ModuleID: "ac-000000000001", UptimeSeconds: tc.uptime},
 			})
 			if err != nil {
 				t.Fatalf("UpsertHeartbeat: %v", err)
 			}
 			var got sql.NullInt64
 			if err := conn.QueryRowContext(context.Background(),
-				`SELECT uptime_ms FROM module_heartbeats WHERE module_id = ?`, "door-001",
+				`SELECT uptime_ms FROM module_heartbeats WHERE module_id = ?`, "ac-000000000001",
 			).Scan(&got); err != nil {
 				t.Fatalf("query: %v", err)
 			}
@@ -307,10 +307,10 @@ func TestHeartbeatStore_UpsertHeartbeat_NilRSSI(t *testing.T) {
 	hs := sqlitestore.NewHeartbeatStore(conn, w)
 
 	// RSSI not provided — should be stored as NULL.
-	err := hs.UpsertHeartbeat(context.Background(), "door-001", store.HeartbeatRecord{
+	err := hs.UpsertHeartbeat(context.Background(), "ac-000000000001", store.HeartbeatRecord{
 		ReceivedAt: time.Now().UTC(),
 		Request: types.HeartbeatRequest{
-			ModuleID: "door-001",
+			ModuleID: "ac-000000000001",
 			RSSIDbm:  nil,
 		},
 	})
@@ -320,7 +320,7 @@ func TestHeartbeatStore_UpsertHeartbeat_NilRSSI(t *testing.T) {
 
 	var rssi sql.NullInt64
 	err = conn.QueryRowContext(context.Background(),
-		`SELECT wifi_rssi FROM module_heartbeats WHERE module_id = ?`, "door-001",
+		`SELECT wifi_rssi FROM module_heartbeats WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&rssi)
 	if err != nil {
 		t.Fatalf("query: %v", err)
@@ -353,10 +353,10 @@ func TestHeartbeatStore_UpsertHeartbeat_Health(t *testing.T) {
 			w := newTestWriter(t, conn)
 			hs := sqlitestore.NewHeartbeatStore(conn, w)
 
-			err := hs.UpsertHeartbeat(context.Background(), "door-001", store.HeartbeatRecord{
+			err := hs.UpsertHeartbeat(context.Background(), "ac-000000000001", store.HeartbeatRecord{
 				ReceivedAt: time.Now().UTC(),
 				Request: types.HeartbeatRequest{
-					ModuleID:      "door-001",
+					ModuleID:      "ac-000000000001",
 					DoorClosed:    tc.door,
 					ReaderOK:      tc.reader,
 					StrikeOK:      tc.strike,
@@ -370,7 +370,7 @@ func TestHeartbeatStore_UpsertHeartbeat_Health(t *testing.T) {
 			var door, reader, strike, dropped sql.NullInt64
 			err = conn.QueryRowContext(context.Background(),
 				`SELECT door_closed, reader_ok, strike_ok, dropped_events
-				   FROM module_heartbeats WHERE module_id = ?`, "door-001",
+				   FROM module_heartbeats WHERE module_id = ?`, "ac-000000000001",
 			).Scan(&door, &reader, &strike, &dropped)
 			if err != nil {
 				t.Fatalf("query: %v", err)
@@ -430,11 +430,11 @@ func TestHeartbeatStore_PruneOlderThan_DeletesOldRows(t *testing.T) {
 		rec := store.HeartbeatRecord{
 			ReceivedAt: ts,
 			Request: types.HeartbeatRequest{
-				ModuleID:      "door-001",
+				ModuleID:      "ac-000000000001",
 				UptimeSeconds: uint64(daysAgo * 86400),
 			},
 		}
-		if err := hs.UpsertHeartbeat(ctx, "door-001", rec); err != nil {
+		if err := hs.UpsertHeartbeat(ctx, "ac-000000000001", rec); err != nil {
 			t.Fatalf("insert heartbeat (-%dd): %v", daysAgo, err)
 		}
 	}
@@ -452,7 +452,7 @@ func TestHeartbeatStore_PruneOlderThan_DeletesOldRows(t *testing.T) {
 	// Should have 2 rows remaining.
 	var count int
 	err = conn.QueryRowContext(ctx,
-		`SELECT COUNT(*) FROM module_heartbeats WHERE module_id = ?`, "door-001",
+		`SELECT COUNT(*) FROM module_heartbeats WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&count)
 	if err != nil {
 		t.Fatalf("count: %v", err)
@@ -472,10 +472,10 @@ func TestHeartbeatStore_PruneOlderThan_NothingToDelete(t *testing.T) {
 	rec := store.HeartbeatRecord{
 		ReceivedAt: time.Now().UTC(),
 		Request: types.HeartbeatRequest{
-			ModuleID: "door-001",
+			ModuleID: "ac-000000000001",
 		},
 	}
-	if err := hs.UpsertHeartbeat(ctx, "door-001", rec); err != nil {
+	if err := hs.UpsertHeartbeat(ctx, "ac-000000000001", rec); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
@@ -517,13 +517,13 @@ func TestHeartbeatStore_PruneOlderThan_PreservesModuleSnapshot(t *testing.T) {
 	rec := store.HeartbeatRecord{
 		ReceivedAt: now.AddDate(0, 0, -60),
 		Request: types.HeartbeatRequest{
-			ModuleID:        "door-001",
+			ModuleID:        "ac-000000000001",
 			FirmwareVersion: "0.1.0",
 			RSSIDbm:         &rssi,
 			IP:              "10.0.0.1",
 		},
 	}
-	if err := hs.UpsertHeartbeat(ctx, "door-001", rec); err != nil {
+	if err := hs.UpsertHeartbeat(ctx, "ac-000000000001", rec); err != nil {
 		t.Fatalf("insert: %v", err)
 	}
 
@@ -539,7 +539,7 @@ func TestHeartbeatStore_PruneOlderThan_PreservesModuleSnapshot(t *testing.T) {
 	// The module row and its snapshot columns should still exist.
 	var lastIP string
 	err = conn.QueryRowContext(ctx,
-		`SELECT last_ip FROM modules WHERE module_id = ?`, "door-001",
+		`SELECT last_ip FROM modules WHERE module_id = ?`, "ac-000000000001",
 	).Scan(&lastIP)
 	if err != nil {
 		t.Fatalf("query module: %v", err)

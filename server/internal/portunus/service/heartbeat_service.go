@@ -13,7 +13,11 @@ import (
 )
 
 var (
-	ErrInvalidModuleID = errors.New("module_id is required")
+	// ErrInvalidModuleID refuses a device request whose module_id is not one
+	// the firmware derives from its chip (ac- or pm- and 12 hex digits),
+	// before anything is recorded about it: only such an ID can ever be
+	// commissioned, and a module row is never deleted (audit Q5, DB-SEC-02).
+	ErrInvalidModuleID = errors.New("module_id must be a chip-derived ID (ac- or pm- and 12 hex digits)")
 )
 
 type HeartbeatService struct {
@@ -46,7 +50,7 @@ func (s *HeartbeatService) SetLogger(l *log.Logger) { s.logger = l }
 
 func (s *HeartbeatService) Record(ctx context.Context, req types.HeartbeatRequest) (types.HeartbeatResponse, error) {
 	moduleID := strings.TrimSpace(req.ModuleID)
-	if moduleID == "" {
+	if !IsChipModuleID(moduleID) {
 		return types.HeartbeatResponse{}, ErrInvalidModuleID
 	}
 

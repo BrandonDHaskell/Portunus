@@ -85,7 +85,15 @@ func (s *Store) Check(moduleID, nonceHex, requestedAt string) error {
 		if _, seen := s.entries[key]; seen {
 			return ErrNonceSeen
 		}
-		s.entries[key] = now.Add(s.window)
+		// Remember the nonce for as long as the request itself would pass
+		// the window check: until requested_at + window, which is later than
+		// now + window when the module's clock runs ahead. Forgetting it at
+		// now + window left that difference open for a replay (SRV-DEV-02).
+		last := now
+		if ts.After(last) {
+			last = ts.UTC()
+		}
+		s.entries[key] = last.Add(s.window)
 	}
 
 	return nil

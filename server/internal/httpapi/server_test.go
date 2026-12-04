@@ -46,9 +46,9 @@ func newTestServer(t *testing.T, knownModules []string, policy service.AccessPol
 // ── Heartbeat ────────────────────────────────────────────────────────────────
 
 func TestHeartbeat_KnownModule_OK(t *testing.T) {
-	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{})
+	ts := newTestServer(t, []string{"ac-000000000001"}, service.AccessPolicy{})
 
-	body := []byte(`{"module_id":"door-001","uptime_s":42}`)
+	body := []byte(`{"module_id":"ac-000000000001","uptime_s":42}`)
 	resp, err := http.Post(ts.URL+"/v1/heartbeat", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -70,15 +70,15 @@ func TestHeartbeat_KnownModule_OK(t *testing.T) {
 	if !hbResp.Known {
 		t.Error("expected known=true for a configured module")
 	}
-	if hbResp.ModuleID != "door-001" {
+	if hbResp.ModuleID != "ac-000000000001" {
 		t.Errorf("expected module_id=door-001, got %q", hbResp.ModuleID)
 	}
 }
 
 func TestHeartbeat_UnknownModule_StillAccepted(t *testing.T) {
-	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{})
+	ts := newTestServer(t, []string{"ac-000000000001"}, service.AccessPolicy{})
 
-	body := []byte(`{"module_id":"unknown-device","uptime_s":1}`)
+	body := []byte(`{"module_id":"ac-00000000dead","uptime_s":1}`)
 	resp, err := http.Post(ts.URL+"/v1/heartbeat", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -135,9 +135,9 @@ func TestHeartbeat_InvalidJSON_400(t *testing.T) {
 // ── Access Request ───────────────────────────────────────────────────────────
 
 func TestAccessRequest_AllowAll_Granted(t *testing.T) {
-	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{AllowAll: true})
+	ts := newTestServer(t, []string{"ac-000000000001"}, service.AccessPolicy{AllowAll: true})
 
-	body := []byte(`{"module_id":"door-001","card_uid":"AABBCCDD"}`)
+	body := []byte(`{"module_id":"ac-000000000001","card_uid":"AABBCCDD"}`)
 	resp, err := http.Post(ts.URL+"/v1/access_request", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -165,11 +165,11 @@ func TestAccessRequest_AllowAll_Granted(t *testing.T) {
 // handler returns 500 (not a silent grant) when the access service is not
 // fully wired — both credential-access and module-auth stores must be set.
 func TestAccessRequest_MisconfiguredService_Returns500(t *testing.T) {
-	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{})
+	ts := newTestServer(t, []string{"ac-000000000001"}, service.AccessPolicy{})
 	// newTestServer does not wire credentialStore or doorGrantStore,
 	// so Decide will return an internal error.
 
-	body := []byte(`{"module_id":"door-001","card_uid":"04:AA:BB:CC"}`)
+	body := []byte(`{"module_id":"ac-000000000001","card_uid":"04:AA:BB:CC"}`)
 	resp, err := http.Post(ts.URL+"/v1/access_request", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -182,9 +182,9 @@ func TestAccessRequest_MisconfiguredService_Returns500(t *testing.T) {
 }
 
 func TestAccessRequest_UnknownModule_403(t *testing.T) {
-	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{AllowAll: true})
+	ts := newTestServer(t, []string{"ac-000000000001"}, service.AccessPolicy{AllowAll: true})
 
-	body := []byte(`{"module_id":"rogue-device","card_uid":"AABBCCDD"}`)
+	body := []byte(`{"module_id":"ac-000000000008","card_uid":"AABBCCDD"}`)
 	resp, err := http.Post(ts.URL+"/v1/access_request", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -197,9 +197,9 @@ func TestAccessRequest_UnknownModule_403(t *testing.T) {
 }
 
 func TestAccessRequest_MissingCredentialID_400(t *testing.T) {
-	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{})
+	ts := newTestServer(t, []string{"ac-000000000001"}, service.AccessPolicy{})
 
-	body := []byte(`{"module_id":"door-001"}`)
+	body := []byte(`{"module_id":"ac-000000000001"}`)
 	resp, err := http.Post(ts.URL+"/v1/access_request", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -215,7 +215,7 @@ func TestAccessRequest_MissingCredentialID_400(t *testing.T) {
 // the same projection as the gRPC trailer (internal/devicesig).
 func TestAccessRequest_ResponseSigSignsRequestNonce(t *testing.T) {
 	const secret = "test-secret-not-a-deployment-value"
-	registry := service.NewDeviceRegistry(memory.NewDeviceStore([]string{"door-001"}))
+	registry := service.NewDeviceRegistry(memory.NewDeviceStore([]string{"ac-000000000001"}))
 	srv := httpapi.NewServer(httpapi.Dependencies{
 		Logger: log.New(io.Discard, "", 0),
 		Addr:   ":0",
@@ -228,7 +228,7 @@ func TestAccessRequest_ResponseSigSignsRequestNonce(t *testing.T) {
 
 	sigFor := func(nonce []byte) string {
 		body, err := json.Marshal(types.AccessRequest{
-			ModuleID: "door-001", CardUID: "04:A3:2B:1C", Nonce: nonce,
+			ModuleID: "ac-000000000001", CardUID: "04:A3:2B:1C", Nonce: nonce,
 		})
 		if err != nil {
 			t.Fatal(err)
@@ -252,7 +252,7 @@ func TestAccessRequest_ResponseSigSignsRequestNonce(t *testing.T) {
 	n1 := bytes.Repeat([]byte{0x11}, 16)
 	n2 := bytes.Repeat([]byte{0x22}, 16)
 	s1, s2 := sigFor(n1), sigFor(n2)
-	if want := devicesig.AccessResponseSig(secret, "door-001", "04:A3:2B:1C", n1, true); s1 != want {
+	if want := devicesig.AccessResponseSig(secret, "ac-000000000001", "04:A3:2B:1C", n1, true); s1 != want {
 		t.Errorf("response sig for n1 = %q, want %q", s1, want)
 	}
 	if s1 == s2 {

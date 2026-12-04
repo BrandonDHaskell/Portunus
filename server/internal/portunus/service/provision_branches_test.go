@@ -152,7 +152,7 @@ func TestProvision_Validation(t *testing.T) {
 
 func TestProvision_UnknownModule_CreatesNothing(t *testing.T) {
 	f := newProvFixture(t)
-	resp := f.provision(t, types.ProvisionCredentialRequest{ModuleID: "ghost", SponsorUID: sponsorUID, CredentialUID: provUID})
+	resp := f.provision(t, types.ProvisionCredentialRequest{ModuleID: "pm-00000000dead", SponsorUID: sponsorUID, CredentialUID: provUID})
 	if resp.Known || resp.OK || resp.CredentialID != "" {
 		t.Fatalf("unknown module response = %+v", resp)
 	}

@@ -18,8 +18,6 @@ const (
 // memory without bound; the least recently seen id is evicted.
 const MaxTrackedDevices = 256
 
-const maxModuleIDLen = 64
-
 // DeviceAuthFailure summarizes signature failures for one claimed module id.
 type DeviceAuthFailure struct {
 	ModuleID      string    `json:"module_id"`
@@ -54,17 +52,18 @@ func NewDeviceAuthMonitor(logger *log.Logger) *DeviceAuthMonitor {
 }
 
 // RecordFailure notes one failed request. moduleID is the id the request
-// claimed, unverified; empty becomes "unknown". Neither the secret nor the
-// received signature is ever logged.
+// claimed, unverified. Anything but a chip-derived id is counted as
+// "unknown": no real module sends one, and a stream of made-up ids must not
+// evict the entry of a real misconfigured module (SRV-DEV-05). The log line
+// is written for the 1st, 2nd, 4th, 8th... failure of an id, so a flood
+// cannot fill the journal. Neither the secret nor the received signature is
+// ever logged.
 func (m *DeviceAuthMonitor) RecordFailure(moduleID, peer, transport, reason string) {
 	if m == nil {
 		return
 	}
-	if moduleID == "" {
+	if !IsChipModuleID(moduleID) {
 		moduleID = "unknown"
-	}
-	if len(moduleID) > maxModuleIDLen {
-		moduleID = moduleID[:maxModuleIDLen]
 	}
 	now := m.now().UTC()
 
@@ -87,7 +86,7 @@ func (m *DeviceAuthMonitor) RecordFailure(moduleID, peer, transport, reason stri
 	count := f.Count
 	m.mu.Unlock()
 
-	if m.logger != nil {
+	if m.logger != nil && count&(count-1) == 0 {
 		m.logger.Printf("WARN device auth failure module=%q peer=%s transport=%s reason=%s count=%d (check the module's NVS hmac_secret)",
 			moduleID, peer, transport, reason, count)
 	}

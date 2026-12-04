@@ -23,11 +23,11 @@ VALUES ('door_main', 'Main Door', 'Dev', ?, ?);`, now, now); err != nil {
 		return fmt.Errorf("seed doors: %w", err)
 	}
 
-	// Default to "door-001" if no modules are configured, so dev mode always
+	// Default to "ac-000000000001" if no modules are configured, so dev mode always
 	// has at least one commissioned module out of the box.
 	modules := opt.KnownModules
 	if len(modules) == 0 {
-		modules = []string{"door-001"}
+		modules = []string{"ac-000000000001"}
 	}
 
 	for _, mid := range modules {

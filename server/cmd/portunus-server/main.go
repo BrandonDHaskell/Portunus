@@ -281,7 +281,7 @@ func main() {
 			logger.Printf("gRPC HMAC auth: DISABLED (set PORTUNUS_HMAC_SECRET to enable)")
 		}
 
-		opts := []grpc.ServerOption{
+		opts := append(grpcapi.LimitOptions(cfg.HMACSecret != ""),
 			grpc.ChainUnaryInterceptor(interceptors...),
 			grpc.KeepaliveParams(keepalive.ServerParameters{
 				MaxConnectionIdle: 5 * time.Minute,
@@ -292,7 +292,7 @@ func main() {
 				MinTime:             30 * time.Second,
 				PermitWithoutStream: true,
 			}),
-		}
+		)
 
 		// TLS for gRPC: the same certificate the HTTP server serves.
 		if tlsEnabled {
@@ -330,7 +330,7 @@ func main() {
 				return
 			}
 			logger.Printf("gRPC listening on %s", cfg.GRPCAddr)
-			if err := grpcServer.Serve(lis); err != nil {
+			if err := grpcServer.Serve(grpcapi.LimitListener(lis)); err != nil {
 				logger.Printf("gRPC server error: %v", err)
 				stop()
 			}
