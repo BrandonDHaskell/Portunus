@@ -49,7 +49,8 @@ type AccessService struct {
 	location             *time.Location // site time zone for grant schedules
 	logger               *log.Logger
 	audit                auditState
-	auditStore           store.AuditStore // credential state changes; nil skips them
+	auditStore           store.AuditStore  // credential state changes; nil skips them
+	integrity            *IntegrityMonitor // contradictory records; nil only logs
 }
 
 func NewAccessService(reg *DeviceRegistry, policy AccessPolicy, es store.AccessEventStore) *AccessService {
@@ -64,6 +65,11 @@ func (s *AccessService) SetLogger(l *log.Logger) { s.logger = l }
 // making it active is recorded. Optional: nil skips those entries, never a
 // decision.
 func (s *AccessService) SetAuditStore(as store.AuditStore) { s.auditStore = as }
+
+// SetIntegrityMonitor attaches the monitor that counts records found
+// contradicting themselves. Optional: without one they are only logged, and
+// the decision is the same deny either way.
+func (s *AccessService) SetIntegrityMonitor(m *IntegrityMonitor) { s.integrity = m }
 
 // recordGrantedAccess records a granted scan for the inactivity policy and,
 // on a credential's first scan since it got its doors, its move to active. It runs
@@ -344,6 +350,14 @@ func (s *AccessService) decideCredential(
 			return false, ReasonCredentialNotFound, "", nil
 		}
 		return false, "", "", err
+	}
+
+	// A credential that is not archived but carries an archive that was never
+	// restored contradicts itself. That should never happen: raise it, and
+	// treat the credential as archived (audit Q6).
+	if p := archiveMismatch(credential); p != "" {
+		s.integrity.Record(s.logger, p)
+		return false, CredentialStateReason(store.CredentialStateArchived), credential.CredentialID, nil
 	}
 
 	// Only a credential with doors that is neither inactive nor archived may go

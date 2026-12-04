@@ -44,6 +44,9 @@ type Dependencies struct {
 	// missing or invalid, per claimed module id. Shared with the gRPC
 	// interceptor so both transports report into one place. May be nil.
 	DeviceAuthMonitor *service.DeviceAuthMonitor
+	// IntegrityMonitor counts records found contradicting themselves; shown
+	// on /admin/v1/health. Optional.
+	IntegrityMonitor *service.IntegrityMonitor
 	// CredentialHashSecret is the HMAC key used to hash credential UIDs before storage.
 	// Must match the key used by AccessService.  Leave nil only in dev/test.
 	CredentialHashSecret []byte
@@ -72,6 +75,7 @@ type Server struct {
 	replayStore          *replay.Store
 	loginLimiter         *loginLimiter
 	deviceAuthMonitor    *service.DeviceAuthMonitor
+	integrityMonitor     *service.IntegrityMonitor
 	tlsEnabled           bool
 }
 
@@ -97,6 +101,7 @@ func NewServer(d Dependencies) *Server {
 		hmacSecret:           d.HMACSecret,
 		replayStore:          d.ReplayStore,
 		deviceAuthMonitor:    d.DeviceAuthMonitor,
+		integrityMonitor:     d.IntegrityMonitor,
 		// 5 failures from one client host within 60 seconds triggers a 429,
 		// whatever usernames were tried.
 		loginLimiter: newLoginLimiter(60*time.Second, 5),

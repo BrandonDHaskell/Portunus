@@ -113,7 +113,7 @@ func TestHeartbeatPruner_LogsStoreErrors(t *testing.T) {
 // run.
 type expiryStub struct {
 	store.CredentialStore
-	inactivityCalls, archiveCalls, staleCalls atomic.Int32
+	inactivityCalls, archiveCalls, staleCalls, repairCalls atomic.Int32
 	archived                                  int64
 }
 
@@ -123,6 +123,11 @@ func (*expiryStub) InactivateByHardDeadline(context.Context, time.Time) ([]strin
 
 func (s *expiryStub) InactivateByInactivity(context.Context, time.Time) ([]string, error) {
 	s.inactivityCalls.Add(1)
+	return nil, nil
+}
+
+func (s *expiryStub) RepairArchiveMismatches(context.Context, time.Time) ([]store.ArchiveMismatch, error) {
+	s.repairCalls.Add(1)
 	return nil, nil
 }
 
@@ -150,9 +155,9 @@ func TestExpiryWorker_FailedStepDoesNotSkipTheRest(t *testing.T) {
 	eventually(t, "first sweep finished", func() bool { return strings.Contains(logs.String(), "audit write error") })
 	ew.Stop()
 
-	if stub.inactivityCalls.Load() == 0 || stub.archiveCalls.Load() == 0 || stub.staleCalls.Load() == 0 {
-		t.Fatalf("later steps skipped after the hard-deadline error: inactivity=%d archive=%d stale=%d",
-			stub.inactivityCalls.Load(), stub.archiveCalls.Load(), stub.staleCalls.Load())
+	if stub.inactivityCalls.Load() == 0 || stub.repairCalls.Load() == 0 || stub.archiveCalls.Load() == 0 || stub.staleCalls.Load() == 0 {
+		t.Fatalf("later steps skipped after the hard-deadline error: inactivity=%d repair=%d archive=%d stale=%d",
+			stub.inactivityCalls.Load(), stub.repairCalls.Load(), stub.archiveCalls.Load(), stub.staleCalls.Load())
 	}
 	out := logs.String()
 	for _, want := range []string{"hard-deadline sweep error: boom", "archived 2 credential(s) that never got a door", "audit write error: boom"} {

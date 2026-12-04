@@ -227,6 +227,10 @@ func (s *Server) handleUICredentialsArchive(w http.ResponseWriter, r *http.Reque
 			http.NotFound(w, r)
 			return
 		}
+		if errors.Is(err, service.ErrCredentialAlreadyArchived) {
+			flashRedirect(w, r, "/admin/ui/credentials/"+credentialID, "The credential is already archived.", "error")
+			return
+		}
 		s.logger.Printf("ui archive credential %s: %v", credentialID, err)
 		flashRedirect(w, r, "/admin/ui/credentials/"+credentialID, "Failed to archive credential.", "error")
 		return

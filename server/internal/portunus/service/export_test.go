@@ -1,5 +1,7 @@
 package service
 
+import "context"
+
 // SwapCompareHash replaces the bcrypt comparison used by Login and returns a
 // function that restores it. Tests use it to observe whether every login path
 // pays the bcrypt cost (F-2) without relying on wall-clock timing.
@@ -18,3 +20,6 @@ var CredentialLapse = credentialLapse
 
 // ClampDetail exposes the PEU detail clamp.
 var ClampDetail = clampDetail
+
+// SweepNow runs one expiry worker sweep synchronously.
+func SweepNow(ctx context.Context, w *ExpiryWorker) { w.sweep(ctx) }

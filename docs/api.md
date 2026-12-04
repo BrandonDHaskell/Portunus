@@ -527,6 +527,8 @@ Archive a credential. Moves it to `archived` and records `archived_at` and `arch
 { "ok": true, "credential_id": "550e8400-...", "status": "archived", "revoked_grants": 2, "revoked_doors": ["front", "lab"] }
 ```
 
+**Response (409):** `already_archived`. Archiving twice is refused, so a restore still gives back the doors the first archive revoked.
+
 #### POST /admin/v1/credentials/{credential_id}/activate
 
 Make a `pending_permission_assignment` credential `active` now, as its first successful scan would. An active credential can sponsor at a PEU, so this is how the first sponsor on a new database is made: enroll the card, grant it a door, then activate it. The credential must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `credential.activate` (admin and operator). No request body.
@@ -773,11 +775,12 @@ Requires a session. Reports whether access-event audit writes are failing and wh
 {
   "ok": true,
   "audit": { "consecutive_failures": 0, "total_failures": 0, "last_success": "2026-11-28T12:00:00Z" },
+  "integrity": { "errors": 0 },
   "device_auth_failures": []
 }
 ```
 
-`ok` is `false` while audit writes are failing (decisions are still served; audit writes are best-effort). `device_auth_failures` lists modules whose requests had a missing or invalid signature, most recent first; the module IDs are as claimed by the unauthenticated requests. The usual cause is an NVS `hmac_secret` that no longer matches `PORTUNUS_HMAC_SECRET`.
+`ok` is `false` while audit writes are failing (decisions are still served; audit writes are best-effort), and once any record has been found contradicting itself since the server started: `integrity` counts them, with `last_error` and `last_detail` (see [Database: credential lifecycle](database.md#credential-lifecycle-states)). Look in the server log for `ERROR integrity:` lines. `device_auth_failures` lists modules whose requests had a missing or invalid signature, most recent first; the module IDs are as claimed by the unauthenticated requests. The usual cause is an NVS `hmac_secret` that no longer matches `PORTUNUS_HMAC_SECRET`.
 
 ---
 

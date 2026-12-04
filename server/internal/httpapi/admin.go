@@ -249,9 +249,13 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 	if failures == nil {
 		failures = []service.DeviceAuthFailure{}
 	}
+	integrity := s.integrityMonitor.Snapshot()
 	writeJSON(w, http.StatusOK, map[string]any{
-		"ok":    audit.ConsecutiveFailures == 0,
-		"audit": audit,
+		// Any contradictory record since the server started is a fault that
+		// needs a look (audit Q6), so it holds ok false until a restart.
+		"ok":        audit.ConsecutiveFailures == 0 && integrity.Errors == 0,
+		"audit":     audit,
+		"integrity": integrity,
 		// Modules whose requests failed HMAC verification, most recent
 		// first. Ids are as claimed by the (unauthenticated) requests.
 		"device_auth_failures": failures,

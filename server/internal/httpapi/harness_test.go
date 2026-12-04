@@ -55,6 +55,7 @@ type harness struct {
 	Heartbeat   *service.HeartbeatService
 	Provision   *service.ProvisionService
 	DeviceAuth  *service.DeviceAuthMonitor
+	Integrity   *service.IntegrityMonitor
 	// Logs holds everything the server logged, for tests that check what
 	// must never be logged.
 	Logs      *lockedBuffer
@@ -103,6 +104,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	}
 
 	deviceAuth := service.NewDeviceAuthMonitor(logger)
+	integrity := service.NewIntegrityMonitor()
 	dashboardSvc, err := service.NewDashboardService(service.DashboardDeps{
 		Modules: moduleAdminStore, Health: heartbeatStore, Events: accessEventStore,
 		Credentials: credentialStore, AuthFailures: deviceAuth,
@@ -139,6 +141,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		HMACSecret:           opts.HMACSecret,
 		ReplayStore:          replayStore,
 		DeviceAuthMonitor:    deviceAuth,
+		IntegrityMonitor:     integrity,
 		CredentialHashSecret: testCredentialHashSecret,
 		TLSEnabled:           opts.TLSEnabled,
 	})
@@ -150,7 +153,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		t:    t, TS: ts, Conn: conn, Access: accessSvc,
 		AdminUsers: adminUserStore, Roles: roleStore, Credentials: credentialStore,
 		DoorGrants: doorGrantStore, Audit: auditStore, Auth: authSvc,
-		Heartbeat: heartbeatSvc, Provision: provisionSvc, DeviceAuth: deviceAuth, Dashboard: dashboardSvc,
+		Heartbeat: heartbeatSvc, Provision: provisionSvc, DeviceAuth: deviceAuth, Integrity: integrity, Dashboard: dashboardSvc,
 	}
 	h.Admin = h.loginAs("admin")
 	return h

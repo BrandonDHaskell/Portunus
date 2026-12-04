@@ -204,11 +204,23 @@ func (s *CredentialStore) ArchiveCredential(ctx context.Context, uuid, archivedB
 	now := time.Now().UTC().UnixMilli()
 	var revoked []string
 	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		revoked = nil
+		var state string
+		err := tx.QueryRowContext(ctx, `SELECT lifecycle_state FROM credentials WHERE credential_id = ?;`, uuid).Scan(&state)
+		if err == sql.ErrNoRows {
+			return store.ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("ArchiveCredential: %w", err)
+		}
+		if state == string(store.CredentialStateArchived) {
+			return store.ErrCredentialAlreadyArchived
+		}
 		res, err := tx.ExecContext(ctx, `
 UPDATE credentials
    SET lifecycle_state = 'archived', inactive_reason = NULL, state_changed_at_ms = ?,
        archived_at_ms = ?, archived_by_uuid = ?
- WHERE credential_id = ?;
+ WHERE credential_id = ? AND lifecycle_state <> 'archived';
 `, now, now, nullIfEmpty(archivedByUUID), uuid)
 		if err != nil {
 			return fmt.Errorf("ArchiveCredential: %w", err)
@@ -321,6 +333,69 @@ func (s *CredentialStore) InactivateIfLapsed(ctx context.Context, uuid string, n
 		return store.InactiveReasonNone, err
 	}
 	return reason, nil
+}
+
+func (s *CredentialStore) RepairArchiveMismatches(ctx context.Context, now time.Time) ([]store.ArchiveMismatch, error) {
+	nowMs := now.UTC().UnixMilli()
+	var found []store.ArchiveMismatch
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		found = nil
+		// The previous state is read first: RETURNING sees the new row.
+		rows, err := tx.QueryContext(ctx, `
+SELECT credential_id, lifecycle_state FROM credentials
+ WHERE lifecycle_state <> 'archived'
+   AND archived_at_ms IS NOT NULL
+   AND (restored_at_ms IS NULL OR restored_at_ms < archived_at_ms);`)
+		if err != nil {
+			return fmt.Errorf("RepairArchiveMismatches: %w", err)
+		}
+		for rows.Next() {
+			var m store.ArchiveMismatch
+			var state string
+			if err := rows.Scan(&m.CredentialID, &state); err != nil {
+				_ = rows.Close()
+				return fmt.Errorf("RepairArchiveMismatches: %w", err)
+			}
+			m.WasState = store.CredentialState(state)
+			found = append(found, m)
+		}
+		if err := rows.Close(); err != nil {
+			return fmt.Errorf("RepairArchiveMismatches: %w", err)
+		}
+		for _, m := range found {
+			if _, err := tx.ExecContext(ctx, `
+UPDATE credentials
+   SET lifecycle_state = 'archived', inactive_reason = NULL, state_changed_at_ms = ?
+ WHERE credential_id = ? AND lifecycle_state <> 'archived';`, nowMs, m.CredentialID); err != nil {
+				return fmt.Errorf("RepairArchiveMismatches: %w", err)
+			}
+		}
+
+		grants, err := tx.QueryContext(ctx, `
+UPDATE door_grants
+   SET revoked_at_ms = COALESCE((SELECT archived_at_ms FROM credentials c WHERE c.credential_id = door_grants.credential_id), ?),
+       revoked_by_uuid = NULL,
+       revoked_reason = 'credential_archived'
+ WHERE revoked_at_ms IS NULL
+   AND credential_id IN (SELECT credential_id FROM credentials WHERE lifecycle_state = 'archived')
+RETURNING credential_id, door_id;`, nowMs)
+		if err != nil {
+			return fmt.Errorf("RepairArchiveMismatches grants: %w", err)
+		}
+		defer grants.Close()
+		for grants.Next() {
+			var m store.ArchiveMismatch
+			if err := grants.Scan(&m.CredentialID, &m.DoorID); err != nil {
+				return fmt.Errorf("RepairArchiveMismatches grants: %w", err)
+			}
+			found = append(found, m)
+		}
+		return grants.Err()
+	})
+	if err != nil {
+		return nil, err
+	}
+	return found, nil
 }
 
 func (s *CredentialStore) ArchiveInactive(ctx context.Context, now time.Time, afterDays int) ([]string, error) {

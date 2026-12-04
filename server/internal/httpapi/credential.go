@@ -125,6 +125,10 @@ func (s *Server) handleAdminArchiveCredential(w http.ResponseWriter, r *http.Req
 			writeError(w, http.StatusNotFound, "not_found", "credential not found")
 			return
 		}
+		if errors.Is(err, service.ErrCredentialAlreadyArchived) {
+			writeError(w, http.StatusConflict, "already_archived", "credential is already archived")
+			return
+		}
 		s.logger.Printf("admin archive credential: %v", err)
 		writeError(w, http.StatusInternalServerError, "internal_error", "failed to archive credential")
 		return

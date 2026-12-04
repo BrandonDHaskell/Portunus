@@ -38,7 +38,12 @@ type ProvisionService struct {
 	accessEvents         store.AccessEventStore
 	auditStore           store.AuditStore // may be nil; writes are best-effort
 	credentialHashSecret []byte
+	integrity            *IntegrityMonitor // contradictory records; nil only logs
 }
+
+// SetIntegrityMonitor attaches the monitor that counts records found
+// contradicting themselves (see AccessService.SetIntegrityMonitor).
+func (s *ProvisionService) SetIntegrityMonitor(m *IntegrityMonitor) { s.integrity = m }
 
 func NewProvisionService(
 	registry *DeviceRegistry,
@@ -153,6 +158,10 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 		return types.ProvisionCredentialResponse{}, fmt.Errorf("sponsor lookup: %w", err)
 	}
 	ev.sponsorUUID = sponsor.CredentialID
+	if p := archiveMismatch(sponsor); p != "" {
+		s.integrity.Record(log.Default(), p)
+		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
+	}
 	// A sponsor past its expiry or inactivity limit is inactive now, as at a
 	// door (see AccessService.decideCredential).
 	if now := time.Now(); credentialLapse(sponsor, now) != store.InactiveReasonNone {
