@@ -251,9 +251,18 @@ func (s *CredentialService) ListCreated(ctx context.Context) ([]store.Credential
 // to clear a field. Editing an archived credential's policy is allowed but has no
 // effect at the door: archived credentials are always denied.
 func (s *CredentialService) UpdateCredentialPolicy(ctx context.Context, credentialID string, expiresAt *time.Time, inactivityLimitDays *int, actorUUID string) error {
+	var previous *store.CredentialRecord
 	return s.auditedCredential(ctx, actorUUID, ActionCredentialPolicyUpdate, credentialID, func(ctx context.Context) error {
+		previous, _ = s.credentialStore.GetCredential(ctx, strings.TrimSpace(credentialID))
 		return s.updateCredentialPolicy(ctx, credentialID, expiresAt, inactivityLimitDays)
-	}, func() map[string]any { return policyDetails(expiresAt, inactivityLimitDays) })
+	}, func() map[string]any {
+		d := policyDetails(expiresAt, inactivityLimitDays)
+		if previous != nil {
+			p := policyDetails(previous.ExpiresAt, previous.InactivityLimitDays)
+			d["previous_expires_at"], d["previous_inactivity_limit_days"] = p["expires_at"], p["inactivity_limit_days"]
+		}
+		return d
+	})
 }
 
 func (s *CredentialService) updateCredentialPolicy(ctx context.Context, credentialID string, expiresAt *time.Time, inactivityLimitDays *int) error {

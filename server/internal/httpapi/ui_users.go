@@ -292,5 +292,5 @@ func (s *Server) uiUserRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/ui/users/{uuid}/expiry",
 		perm(permissions.AdminUserEdit, s.handleUIUsersSetExpiry))
 	mux.HandleFunc("POST /admin/ui/users/{uuid}/reset-password",
-		perm(permissions.AdminUserEdit, s.handleUIUsersResetPassword))
+		perm(permissions.AdminUserResetPassword, s.handleUIUsersResetPassword))
 }

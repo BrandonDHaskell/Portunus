@@ -22,6 +22,9 @@ const (
 	AdminUserList    = "admin_user.list"
 	AdminUserEdit    = "admin_user.edit"
 	AdminUserArchive = "admin_user.archive" // archive and restore; replaced admin_user.disable (migration 0005)
+	// AdminUserResetPassword gives another account a temporary password.
+	// Seeded for admin only (migration 0006).
+	AdminUserResetPassword = "admin_user.reset_password" //nolint:gosec // G101: a permission name, not a secret
 
 	// Role management
 	RoleList             = "role.list"
@@ -67,7 +70,7 @@ func All() []string {
 	return []string{
 		ModuleList, ModuleGet, ModuleRegister, ModuleRevoke, ModuleEdit,
 		DoorList, DoorRegister, DoorRetire,
-		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserArchive,
+		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserArchive, AdminUserResetPassword,
 		RoleList, RoleCreate, RoleEdit, RoleArchive, RoleAssignPermission,
 		CredentialEnroll, CredentialList, CredentialView, CredentialEdit, CredentialArchive,
 		CredentialReactivate, CredentialRestore, CredentialActivate,

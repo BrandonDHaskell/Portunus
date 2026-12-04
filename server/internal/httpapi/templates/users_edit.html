@@ -59,7 +59,7 @@
   </div>
 </div>
 
-{{if and (.Session.HasPermission "admin_user.edit") (ne .Session.AdminUUID .User.UUID)}}
+{{if and (.Session.HasPermission "admin_user.reset_password") (ne .Session.AdminUUID .User.UUID)}}
 <div class="card maxw-480 mt-3" id="reset-password">
   <h2 class="mt-0">Password</h2>
   <p class="text-muted text-sm">If they are locked out, give them a temporary password. Their sessions end and they must choose a new password at sign-in.</p>
