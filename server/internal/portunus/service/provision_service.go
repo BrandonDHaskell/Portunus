@@ -8,6 +8,7 @@ import (
 	"log"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -91,7 +92,7 @@ func (s *ProvisionService) Provision(
 			OK:     true,
 			Known:  true,
 			Status: types.ProvisionStatusUnauthorized,
-			Detail: "module is not a Provisioning & Enrollment Unit (PEU)",
+			Detail: clampDetail("module is not a Provisioning & Enrollment Unit (PEU)"),
 		}, nil
 	}
 
@@ -114,7 +115,7 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 	respond := func(st types.ProvisionStatus, refusal, detail string) (types.ProvisionCredentialResponse, error) {
 		ev.status, ev.refusal = st, refusal
 		s.auditSponsor(ctx, ev)
-		resp := types.ProvisionCredentialResponse{OK: true, Known: true, Status: st, Detail: detail}
+		resp := types.ProvisionCredentialResponse{OK: true, Known: true, Status: st, Detail: clampDetail(detail)}
 		if refusal == "" {
 			resp.CredentialID = ev.credentialID
 		}
@@ -269,17 +270,37 @@ func (s *ProvisionService) recordAudit(ctx context.Context, e store.AuditEntry) 
 	writeAudit(ctx, s.auditStore, e)
 }
 
+// MaxProvisionDetailLen is the longest detail a PEU can decode:
+// ProvisionCredentialResponse.detail is max_size:64 in
+// proto/nanopb/portunus.options, which includes the NUL. A longer string
+// fails the whole decode and the PEU shows a communication error.
+const MaxProvisionDetailLen = 63
+
+// clampDetail cuts detail to MaxProvisionDetailLen bytes on a UTF-8
+// boundary. Every detail written here is meant to fit (a test checks); this
+// keeps one that does not from breaking the reply.
+func clampDetail(detail string) string {
+	if len(detail) <= MaxProvisionDetailLen {
+		return detail
+	}
+	cut := MaxProvisionDetailLen
+	for cut > 0 && !utf8.RuneStart(detail[cut]) {
+		cut--
+	}
+	return detail[:cut]
+}
+
 // provisionDuplicateStatus maps an existing credential record to the appropriate
 // ProvisionStatus and a human-readable detail string.
 func provisionDuplicateStatus(m *store.CredentialRecord) (types.ProvisionStatus, string) {
 	switch m.State {
 	case store.CredentialStateCreated, store.CredentialStatePendingPermission:
-		return types.ProvisionStatusDuplicatePending, "credential already assigned to a credential that has not scanned yet"
+		return types.ProvisionStatusDuplicatePending, "this card is enrolled and has not been scanned yet"
 	case store.CredentialStateActive:
-		return types.ProvisionStatusDuplicateActive, "credential already assigned to an active credential"
+		return types.ProvisionStatusDuplicateActive, "this card is already enrolled and active"
 	case store.CredentialStateInactive, store.CredentialStateArchived:
-		return types.ProvisionStatusDuplicateInactive, "credential already assigned to an inactive or archived credential"
+		return types.ProvisionStatusDuplicateInactive, "this card is enrolled but inactive or archived"
 	default:
-		return types.ProvisionStatusDuplicateActive, "credential already assigned to another credential"
+		return types.ProvisionStatusDuplicateActive, "this card is already enrolled"
 	}
 }

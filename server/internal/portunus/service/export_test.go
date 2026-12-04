@@ -15,3 +15,6 @@ func DummyHash() []byte { return getDummyHash() }
 // CredentialLapse exposes the scan-time lapse rule so tests can check it
 // against the sweep's SQL.
 var CredentialLapse = credentialLapse
+
+// ClampDetail exposes the PEU detail clamp.
+var ClampDetail = clampDetail
