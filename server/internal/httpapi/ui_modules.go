@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 )
@@ -195,26 +196,22 @@ func (s *Server) handleUIDoorsDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if s.doorAuthService != nil {
-		recs, err := s.doorAuthService.ListByDoor(r.Context(), doorID)
+	if s.doorGrantService != nil {
+		recs, err := s.doorGrantService.ListByDoor(r.Context(), doorID)
 		if err != nil {
 			s.logger.Printf("ui list authorizations for door %s: %v", doorID, err)
 		} else {
-			d.Authorizations = doorAuthInfos(recs)
+			d.Authorizations = doorGrantInfos(recs)
 		}
 	}
 
-	// Members: labels for the grants table, and the grant form's choices
-	// while the door is in service.
-	if s.memberAccessService != nil && (len(d.Authorizations) > 0 || !door.Retired) {
-		members, err := s.memberAccessService.ListMembers(r.Context())
+	// Credentials: the grant form's choices while the door is in service.
+	if s.credentialService != nil && !door.Retired {
+		credentials, err := s.credentialService.ListCredentials(r.Context())
 		if err != nil {
-			s.logger.Printf("ui list members for door %s: %v", doorID, err)
+			s.logger.Printf("ui list credentials for door %s: %v", doorID, err)
 		} else {
-			d.MemberLabels = memberLabels(members)
-			if !door.Retired {
-				d.Members = memberRecsToInfos(members)
-			}
+			d.Credentials = credentialRecsToInfos(credentials)
 		}
 	}
 
@@ -305,23 +302,23 @@ func (s *Server) handleUIDoorsRetire(w http.ResponseWriter, r *http.Request) {
 func (s *Server) grantErrorMessage(op string, err error) string {
 	switch {
 	case errors.Is(err, service.ErrAuthorizationAlreadyExists):
-		return "An active authorization already exists for that member and door."
+		return "An active authorization already exists for that credential and door."
 	case errors.Is(err, service.ErrAuthorizationNotFound):
-		return "No active authorization found for that member and door."
+		return "No active authorization found for that credential and door."
 	case errors.Is(err, service.ErrGrantOutOfScope):
-		return "Your linked member does not currently hold access to that door."
-	case errors.Is(err, service.ErrMemberInactive):
-		return "This member is inactive. Reactivate it before granting doors."
-	case errors.Is(err, service.ErrMemberArchived):
-		return "This member is archived. Restore it before granting doors."
-	case errors.Is(err, service.ErrMemberNotFound):
-		return "Member not found."
+		return "You do not have permission to change door access."
+	case errors.Is(err, service.ErrCredentialInactive):
+		return "This credential is inactive. Reactivate it before granting doors."
+	case errors.Is(err, service.ErrCredentialArchived):
+		return "This credential is archived. Restore it before granting doors."
+	case errors.Is(err, service.ErrCredentialNotFound):
+		return "Credential not found."
 	case errors.Is(err, service.ErrDoorNotFound):
 		return "Door not found."
 	case errors.Is(err, service.ErrDoorRetired):
 		return "That door is retired."
-	case errors.Is(err, service.ErrMemberUUIDRequired), errors.Is(err, service.ErrDoorIDRequired):
-		return "Member and door are required."
+	case errors.Is(err, service.ErrCredentialIDRequired), errors.Is(err, service.ErrDoorIDRequired):
+		return "Credential and door are required."
 	}
 	s.logger.Printf("ui %s: %v", op, err)
 	return "Failed to " + op + "."
@@ -348,7 +345,7 @@ func (s *Server) handleUIDoorsGrantAuthorization(w http.ResponseWriter, r *http.
 		return
 	}
 
-	memberUUID := r.FormValue("member_uuid")
+	credentialID := r.FormValue("credential_id")
 	expiresAt, ok := parseUIExpiry(r.FormValue("expires_at"))
 	if !ok {
 		flashRedirect(w, r, back, "Invalid expiry date format (use YYYY-MM-DD).", "error")
@@ -356,27 +353,27 @@ func (s *Server) handleUIDoorsGrantAuthorization(w http.ResponseWriter, r *http.
 	}
 
 	actor := grantActorFrom(r)
-	if err := s.doorAuthService.GrantAuthorization(r.Context(), actor, memberUUID, doorID, expiresAt); err != nil {
+	if err := s.doorGrantService.GrantAuthorization(r.Context(), actor, credentialID, doorID, expiresAt, schedule.Schedule{}); err != nil {
 		flashRedirect(w, r, back, s.grantErrorMessage("grant authorization", err), "error")
 		return
 	}
 
-	s.logger.Printf("admin ui: granted authorization door=%s member=%s by=%s", doorID, memberUUID, actor.AdminUUID)
+	s.logger.Printf("admin ui: granted authorization door=%s credential=%s by=%s", doorID, credentialID, actor.AdminUUID)
 	flashRedirect(w, r, back, "Authorization granted.", "success")
 }
 
 func (s *Server) handleUIDoorsRevokeAuthorization(w http.ResponseWriter, r *http.Request) {
 	doorID := r.PathValue("door_id")
-	memberUUID := r.PathValue("member_uuid")
+	credentialID := r.PathValue("credential_id")
 	back := "/admin/ui/doors/" + doorID
 
 	actor := grantActorFrom(r)
-	if err := s.doorAuthService.RevokeAuthorization(r.Context(), actor, memberUUID, doorID); err != nil {
+	if err := s.doorGrantService.RevokeAuthorization(r.Context(), actor, credentialID, doorID); err != nil {
 		flashRedirect(w, r, back, s.grantErrorMessage("revoke authorization", err), "error")
 		return
 	}
 
-	s.logger.Printf("admin ui: revoked authorization door=%s member=%s by=%s", doorID, memberUUID, actor.AdminUUID)
+	s.logger.Printf("admin ui: revoked authorization door=%s credential=%s by=%s", doorID, credentialID, actor.AdminUUID)
 	flashRedirect(w, r, back, "Authorization revoked.", "success")
 }
 
@@ -415,11 +412,15 @@ func (s *Server) uiModuleRoutes(mux *http.ServeMux) {
 	mux.HandleFunc("POST /admin/ui/doors/{door_id}/retire",
 		perm(permissions.DoorRetire, s.handleUIDoorsRetire))
 
-	// Door authorizations (either _held or _any passes the gate).
-	mux.HandleFunc("POST /admin/ui/doors/{door_id}/authorizations",
-		requireUIEitherPermission(permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny, s.handleUIDoorsGrantAuthorization))
-	mux.HandleFunc("POST /admin/ui/doors/{door_id}/authorizations/{member_uuid}/revoke",
-		requireUIEitherPermission(permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny, s.handleUIDoorsRevokeAuthorization))
+	// Door authorizations.
+	mux.HandleFunc("POST /admin/ui/doors/{door_id}/grants",
+		requireUIPermission(permissions.DoorGrantGrant, s.handleUIDoorsGrantAuthorization))
+	mux.HandleFunc("GET /admin/ui/doors/{door_id}/grants/{credential_id}/schedule",
+		perm(permissions.DoorGrantGrant, s.handleUIGrantSchedule))
+	mux.HandleFunc("POST /admin/ui/doors/{door_id}/grants/{credential_id}/schedule",
+		perm(permissions.DoorGrantGrant, s.handleUIGrantScheduleSave))
+	mux.HandleFunc("POST /admin/ui/doors/{door_id}/grants/{credential_id}/revoke",
+		requireUIPermission(permissions.DoorGrantRevoke, s.handleUIDoorsRevokeAuthorization))
 }
 
 // ── Module replacement ─────────────────────────────────────────────────────────

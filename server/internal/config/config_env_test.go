@@ -4,6 +4,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 )
 
 // clearEnv blanks every PORTUNUS_ variable FromEnv reads so the host
@@ -29,8 +30,9 @@ func TestFromEnv_Defaults(t *testing.T) {
 	}
 	want := Config{
 		HTTPAddr: ":8080", Env: EnvLocal, DBPath: "./data/portunus.db",
-		HeartbeatRetentionDays: 30, PruneIntervalHours: 6, ExpiryWorkerIntervalMinutes: 60, PendingTTLDays: 7, MemberArchiveAfterDays: 7,
+		HeartbeatRetentionDays: 30, PruneIntervalHours: 6, ExpiryWorkerIntervalMinutes: 60, PendingTTLDays: 7, CredentialArchiveAfterDays: 7,
 		ModuleStaleAfterSeconds: 120,
+		TimeZone:                time.UTC, // PORTUNUS_TIMEZONE unset
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("defaults:\n got %+v\nwant %+v", cfg, want)
@@ -165,5 +167,17 @@ func TestFromEnv_ModuleStaleAfter(t *testing.T) {
 		if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "PORTUNUS_MODULE_STALE_AFTER_SECONDS") {
 			t.Errorf("%q: err = %v, want an error naming the variable", v, err)
 		}
+	}
+}
+
+func TestFromEnv_TimeZone(t *testing.T) {
+	t.Setenv("PORTUNUS_TIMEZONE", "America/Los_Angeles")
+	cfg, err := FromEnv()
+	if err != nil || cfg.TimeZoneName != "America/Los_Angeles" || cfg.TimeZone.String() != "America/Los_Angeles" {
+		t.Fatalf("FromEnv = %v / %v, %v", cfg.TimeZoneName, cfg.TimeZone, err)
+	}
+	t.Setenv("PORTUNUS_TIMEZONE", "Mars/Olympus_Mons")
+	if _, err := FromEnv(); err == nil || !strings.Contains(err.Error(), "PORTUNUS_TIMEZONE") {
+		t.Fatalf("unknown zone: %v, want an error naming PORTUNUS_TIMEZONE", err)
 	}
 }

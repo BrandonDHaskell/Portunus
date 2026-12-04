@@ -28,9 +28,9 @@ func TestAuditStore_RecordAuditEntry_FullEntry(t *testing.T) {
 		OccurredAt:   now,
 		ActorUUID:    "admin-uuid-001",
 		ActorType:    store.ActorTypeAdmin,
-		Action:       "member.approve",
-		ResourceType: "member",
-		ResourceID:   "member-uuid-001",
+		Action:       "credential.approve",
+		ResourceType: "credential",
+		ResourceID:   "credential-uuid-001",
 		Details:      "approved via UI",
 		IPAddress:    "192.168.1.10",
 		Result:       "success",
@@ -88,7 +88,7 @@ func TestAuditStore_RecordAuditEntry_DefaultsFilled(t *testing.T) {
 
 	before := time.Now().UTC()
 	entry := store.AuditEntry{
-		Action: "member.enroll",
+		Action: "credential.enroll",
 	}
 	if err := s.RecordAuditEntry(ctx, entry); err != nil {
 		t.Fatalf("RecordAuditEntry: %v", err)

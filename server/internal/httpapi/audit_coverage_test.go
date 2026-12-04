@@ -9,7 +9,7 @@ import (
 )
 
 // Every revocation, archival and disable, and every other change to a
-// member, module, door or authorization, must leave an audit row naming the
+// credential, module, door or authorization, must leave an audit row naming the
 // admin who did it and where from, whether it came through the UI or REST.
 func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 	type step struct {
@@ -27,34 +27,28 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 	rest := func(method, path string, body any) func(f uiFixture) {
 		return func(f uiFixture) { f.rest(method, path, body, f.Admin) }
 	}
-	member := func(f uiFixture) string { return f.member }
+	credential := func(f uiFixture) string { return f.credential }
 	fixed := func(id string) func(uiFixture) string { return func(uiFixture) string { return id } }
 
 	steps := []step{
 		// UI
-		{"ui member disable", func(f uiFixture) { form("/admin/ui/members/"+f.member+"/disable", nil)(f) }, "member.disable", member},
-		{"ui member enable", func(f uiFixture) { form("/admin/ui/members/"+f.member+"/enable", nil)(f) }, "member.enable", member},
-		{"ui member policy", func(f uiFixture) {
-			form("/admin/ui/members/"+f.member+"/edit", url.Values{"inactivity_limit_days": {"45"}})(f)
-		}, "member.policy_update", member},
-		{"ui member label", func(f uiFixture) {
-			form("/admin/ui/members/"+f.member+"/edit", url.Values{"label": {"Alicia Example"}})(f)
-		}, "member.label", member},
-		{"ui attach credential", func(f uiFixture) {
-			form("/admin/ui/members/"+f.pending+"/credential", url.Values{"credential_id": {"04:11:22:33"}})(f)
-		}, "member.credential_attach", func(f uiFixture) string { return f.pending }},
-		{"ui first door (member page)", func(f uiFixture) {
-			form("/admin/ui/members/"+f.pending+"/authorizations", url.Values{"door_id": {"front"}})(f)
-		}, "member.state", func(f uiFixture) string { return f.pending }},
-		{"ui revoke grant (member page)", func(f uiFixture) {
-			form("/admin/ui/members/"+f.member+"/authorizations/front/revoke", nil)(f)
-		}, "door_auth.revoked", fixed("front")},
+		{"ui credential disable", func(f uiFixture) { form("/admin/ui/credentials/"+f.credential+"/disable", nil)(f) }, "credential.disable", credential},
+		{"ui credential enable", func(f uiFixture) { form("/admin/ui/credentials/"+f.credential+"/enable", nil)(f) }, "credential.enable", credential},
+		{"ui credential policy", func(f uiFixture) {
+			form("/admin/ui/credentials/"+f.credential+"/edit", url.Values{"inactivity_limit_days": {"45"}})(f)
+		}, "credential.policy_update", credential},
+		{"ui first door (credential page)", func(f uiFixture) {
+			form("/admin/ui/credentials/"+f.pending+"/grants", url.Values{"door_id": {"front"}})(f)
+		}, "credential.state", func(f uiFixture) string { return f.pending }},
+		{"ui revoke grant (credential page)", func(f uiFixture) {
+			form("/admin/ui/credentials/"+f.credential+"/grants/front/revoke", nil)(f)
+		}, "door_grant.revoked", fixed("front")},
 		{"ui grant (door page)", func(f uiFixture) {
-			form("/admin/ui/doors/front/authorizations", url.Values{"member_uuid": {f.member}})(f)
-		}, "door_auth.granted", fixed("front")},
+			form("/admin/ui/doors/front/grants", url.Values{"credential_id": {f.credential}})(f)
+		}, "door_grant.granted", fixed("front")},
 		{"ui revoke grant (door page)", func(f uiFixture) {
-			form("/admin/ui/doors/front/authorizations/"+f.member+"/revoke", nil)(f)
-		}, "door_auth.revoked", fixed("front")},
+			form("/admin/ui/doors/front/grants/"+f.credential+"/revoke", nil)(f)
+		}, "door_grant.revoked", fixed("front")},
 		{"ui door create", form("/admin/ui/doors", url.Values{"door_id": {"side"}, "name": {"Side"}}), "door.register", fixed("side")},
 		{"ui module commission", func(f uiFixture) {
 			f.discover("ac-0000000000b1")
@@ -63,10 +57,10 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 		{"ui module details", form("/admin/ui/modules/ac-0000000000b1/details", url.Values{"display_name": {"Side reader"}}), "module.update_details", fixed("ac-0000000000b1")},
 		{"ui module revoke", form("/admin/ui/modules/ac-0000000000b1/revoke", nil), "module.revoke", fixed("ac-0000000000b1")},
 		{"ui door retire", form("/admin/ui/doors/side/retire", nil), "door.retire", fixed("side")},
-		{"ui member archive", func(f uiFixture) { form("/admin/ui/members/"+f.member+"/archive", nil)(f) }, "member.archive", member},
+		{"ui credential archive", func(f uiFixture) { form("/admin/ui/credentials/"+f.credential+"/archive", nil)(f) }, "credential.archive", credential},
 
 		{"ui role update", form("/admin/ui/roles/crew", url.Values{"name": {"Crew leads"}, "description": {"renamed"}}), "role.update", fixed("crew")},
-		{"ui role permissions", form("/admin/ui/roles/crew/permissions", url.Values{"permission": {"member.list", "door.list"}}), "role.permissions_set", fixed("crew")},
+		{"ui role permissions", form("/admin/ui/roles/crew/permissions", url.Values{"permission": {"credential.list", "door.list"}}), "role.permissions_set", fixed("crew")},
 		{"ui role create", form("/admin/ui/roles", url.Values{"name": {"night"}}), "role.create", fixed("night")},
 		{"ui role archive", form("/admin/ui/roles/night/archive", nil), "role.archive", fixed("night")},
 		{"ui role restore", form("/admin/ui/roles/night/restore", nil), "role.restore", fixed("night")},
@@ -79,11 +73,11 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 		}, "module.commission", fixed("ac-0000000000b2")},
 		{"rest module details", rest(http.MethodPost, "/admin/v1/modules/ac-0000000000b2/details", map[string]string{"display_name": "Back reader"}), "module.update_details", fixed("ac-0000000000b2")},
 		{"rest grant", func(f uiFixture) {
-			rest(http.MethodPost, "/admin/v1/doors/back/authorizations", map[string]string{"member_uuid": f.pending})(f)
-		}, "door_auth.granted", fixed("back")},
+			rest(http.MethodPost, "/admin/v1/doors/back/grants", map[string]string{"credential_id": f.pending})(f)
+		}, "door_grant.granted", fixed("back")},
 		{"rest revoke grant", func(f uiFixture) {
-			rest(http.MethodDelete, "/admin/v1/doors/back/authorizations/"+f.pending, nil)(f)
-		}, "door_auth.revoked", fixed("back")},
+			rest(http.MethodDelete, "/admin/v1/doors/back/grants/"+f.pending, nil)(f)
+		}, "door_grant.revoked", fixed("back")},
 		{"rest module replace", func(f uiFixture) {
 			f.discover("ac-0000000000b3")
 			rest(http.MethodPost, "/admin/v1/modules/ac-0000000000b2/replace", map[string]string{"new_module_id": "ac-0000000000b3"})(f)
@@ -108,18 +102,17 @@ func TestAuditCoverage_EveryMutationIsRecorded(t *testing.T) {
 		}
 	}
 
-	// REST member operations on a fresh member.
+	// REST credential operations on a fresh credential.
 	var created struct {
-		Member struct {
-			UUID string `json:"uuid"`
-		} `json:"member"`
+		Credential struct {
+			UUID string `json:"credential_id"`
+		} `json:"credential"`
 	}
-	decodeJSON(t, f.rest(http.MethodPost, "/admin/v1/members", map[string]any{}, f.Admin), &created)
-	m := created.Member.UUID
-	f.rest(http.MethodPost, "/admin/v1/members/"+m+"/credential", map[string]string{"credential_id": "04:44:55:66"}, f.Admin)
-	f.rest(http.MethodPost, "/admin/v1/members/"+m+"/disable", nil, f.Admin)
-	f.rest(http.MethodPost, "/admin/v1/members/"+m+"/archive", nil, f.Admin)
-	for _, action := range []string{"member.create", "member.credential_attach", "member.disable", "member.archive"} {
+	decodeJSON(t, f.rest(http.MethodPost, "/admin/v1/credentials", map[string]any{"card_uid": "04:44:55:66"}, f.Admin), &created)
+	m := created.Credential.UUID
+	f.rest(http.MethodPost, "/admin/v1/credentials/"+m+"/disable", nil, f.Admin)
+	f.rest(http.MethodPost, "/admin/v1/credentials/"+m+"/archive", nil, f.Admin)
+	for _, action := range []string{"credential.create", "credential.disable", "credential.archive"} {
 		got := f.auditFor(action, m)
 		if len(got) != 1 || got[0].ActorUUID != admin || got[0].Result != "success" {
 			t.Errorf("REST %s: %d entries %+v", action, len(got), got)

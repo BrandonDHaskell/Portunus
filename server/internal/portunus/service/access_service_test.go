@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/memory"
@@ -32,8 +33,8 @@ func TestDecide_AllowAll_RecordsGrantEvent(t *testing.T) {
 	)
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "door-001",
-		CredentialID: "AABBCCDD",
+		ModuleID: "door-001",
+		CardUID:  "AABBCCDD",
 	})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -65,11 +66,11 @@ func TestDecide_AllowAll_RecordsGrantEvent(t *testing.T) {
 // that skips per-door authorization.
 func TestDecide_MisconfiguredService_ReturnsError(t *testing.T) {
 	svc, es := newTestAccessService([]string{"door-001"}, service.AccessPolicy{})
-	// Neither memberAccessStore nor moduleAuthStore is set — service is misconfigured.
+	// Neither credentialStore nor moduleAuthStore is set — service is misconfigured.
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "door-001",
-		CredentialID: "04:AA:BB:CC",
+		ModuleID: "door-001",
+		CardUID:  "04:AA:BB:CC",
 	})
 	if err == nil {
 		t.Fatal("expected error from misconfigured service, got nil")
@@ -106,26 +107,28 @@ func TestAccessService_Validate(t *testing.T) {
 	t.Run("missing moduleAuthStore", func(t *testing.T) {
 		dbConn, writer := openSvcTestDB(t)
 		svc := newSvc(service.AccessPolicy{})
-		svc.SetMemberAccessStore(sqlitestore.NewMemberAccessStore(dbConn, writer))
+		svc.SetCredentialStore(sqlitestore.NewCredentialStore(dbConn, writer))
 		if err := svc.Validate(); err == nil {
 			t.Error("expected error when moduleAuthStore is missing")
 		}
 	})
 
-	t.Run("missing memberAccessStore", func(t *testing.T) {
+	t.Run("missing credentialStore", func(t *testing.T) {
 		dbConn, writer := openSvcTestDB(t)
 		svc := newSvc(service.AccessPolicy{})
-		svc.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(dbConn, writer))
+		svc.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(dbConn, writer))
+		svc.SetTimeZone(time.UTC)
 		if err := svc.Validate(); err == nil {
-			t.Error("expected error when memberAccessStore is missing")
+			t.Error("expected error when credentialStore is missing")
 		}
 	})
 
 	t.Run("fully wired", func(t *testing.T) {
 		dbConn, writer := openSvcTestDB(t)
 		svc := newSvc(service.AccessPolicy{})
-		svc.SetMemberAccessStore(sqlitestore.NewMemberAccessStore(dbConn, writer))
-		svc.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(dbConn, writer))
+		svc.SetCredentialStore(sqlitestore.NewCredentialStore(dbConn, writer))
+		svc.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(dbConn, writer))
+		svc.SetTimeZone(time.UTC)
 		if err := svc.Validate(); err != nil {
 			t.Errorf("expected nil error when fully wired, got: %v", err)
 		}
@@ -145,8 +148,8 @@ func TestDecide_UnknownModule_RecordsDenyEvent(t *testing.T) {
 	)
 
 	resp, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "rogue-device",
-		CredentialID: "AABBCCDD",
+		ModuleID: "rogue-device",
+		CardUID:  "AABBCCDD",
 	})
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
@@ -178,9 +181,9 @@ func TestDecide_DoorClosedPassedThrough(t *testing.T) {
 
 	closed := true
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "door-001",
-		CredentialID: "AABBCCDD",
-		DoorClosed:   &closed,
+		ModuleID:   "door-001",
+		CardUID:    "AABBCCDD",
+		DoorClosed: &closed,
 	})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -202,9 +205,9 @@ func TestDecide_RequestedAtParsed(t *testing.T) {
 	)
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:     "door-001",
-		CredentialID: "AABBCCDD",
-		RequestedAt:  "2026-02-15T12:00:00Z",
+		ModuleID:    "door-001",
+		CardUID:     "AABBCCDD",
+		RequestedAt: "2026-02-15T12:00:00Z",
 	})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
@@ -231,8 +234,8 @@ func TestDecide_MultipleDecisions_AllRecorded(t *testing.T) {
 
 	for i := 0; i < 5; i++ {
 		_, _ = svc.Decide(ctx, types.AccessRequest{
-			ModuleID:     "door-001",
-			CredentialID: "AABBCCDD",
+			ModuleID: "door-001",
+			CardUID:  "AABBCCDD",
 		})
 	}
 
@@ -248,7 +251,7 @@ func TestDecide_MissingModuleID_NoEventRecorded(t *testing.T) {
 	svc, es := newTestAccessService(nil, service.AccessPolicy{})
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		CredentialID: "AABBCCDD",
+		CardUID: "AABBCCDD",
 	})
 	if err == nil {
 		t.Fatal("expected error for missing module_id")
@@ -267,25 +270,8 @@ func TestDecide_MissingModuleID_NoEventRecorded(t *testing.T) {
 func TestAccessReasonCodes_FitNanopbBound(t *testing.T) {
 	const maxLen = 32 // Nanopb max_size:33 reserves one byte for NUL
 
-	// All values that may appear in the wire AccessResponse.reason field.
-	// Keep this in sync with access_service.go Decide / decideMemberAccess.
-	wireCodes := []string{
-		"allow_all",
-		"denied",
-		"unknown_module",
-		"invalid_credential_format",
-		"credential_not_found",
-		"member_expired",
-		"member_suspended",
-		"member_archived",
-		"member_disabled",
-		"member_pending",
-		"member_not_provisioned",
-		"credential_not_authorized",
-		"authorization_revoked",
-		"authorization_expired",
-		"credential_allowed",
-	}
+	// Every value that may appear in the wire AccessResponse.reason field.
+	wireCodes := service.DecisionReasons()
 
 	for _, code := range wireCodes {
 		if len(code) > maxLen {
@@ -301,7 +287,7 @@ func TestDecide_MissingCredentialID_NoEventRecorded(t *testing.T) {
 		ModuleID: "door-001",
 	})
 	if err == nil {
-		t.Fatal("expected error for missing credential_id")
+		t.Fatal("expected error for missing card_uid")
 	}
 
 	if len(es.Events()) != 0 {

@@ -19,20 +19,20 @@ import (
 )
 
 type Dependencies struct {
-	Logger              *log.Logger
-	Addr                string
-	HeartbeatService    *service.HeartbeatService
-	AccessService       *service.AccessService
-	ProvisionService    *service.ProvisionService
-	AdminService        *service.AdminService
-	AuthService         *service.AuthService
-	AdminUserService    *service.AdminUserService
-	RoleService         *service.RoleService
-	MemberAccessService *service.MemberAccessService
-	DoorAuthService     *service.DoorAuthorizationService
-	DashboardService    *service.DashboardService
-	AccessLogService    *service.AccessLogService
-	AuditLogService     *service.AuditLogService
+	Logger            *log.Logger
+	Addr              string
+	HeartbeatService  *service.HeartbeatService
+	AccessService     *service.AccessService
+	ProvisionService  *service.ProvisionService
+	AdminService      *service.AdminService
+	AuthService       *service.AuthService
+	AdminUserService  *service.AdminUserService
+	RoleService       *service.RoleService
+	CredentialService *service.CredentialService
+	DoorGrantService  *service.DoorGrantService
+	DashboardService  *service.DashboardService
+	AccessLogService  *service.AccessLogService
+	AuditLogService   *service.AuditLogService
 	// HMACSecret is the pre-shared key for X-Portunus-Sig verification.
 	// Leave empty to disable HMAC enforcement (not recommended for production).
 	HMACSecret string
@@ -65,8 +65,8 @@ type Server struct {
 	accessLogService     *service.AccessLogService
 	auditLogService      *service.AuditLogService
 	roleService          *service.RoleService
-	memberAccessService  *service.MemberAccessService
-	doorAuthService      *service.DoorAuthorizationService
+	credentialService    *service.CredentialService
+	doorGrantService     *service.DoorGrantService
 	credentialHashSecret []byte
 	hmacSecret           string
 	replayStore          *replay.Store
@@ -91,8 +91,8 @@ func NewServer(d Dependencies) *Server {
 		accessLogService:     d.AccessLogService,
 		auditLogService:      d.AuditLogService,
 		roleService:          d.RoleService,
-		memberAccessService:  d.MemberAccessService,
-		doorAuthService:      d.DoorAuthService,
+		credentialService:    d.CredentialService,
+		doorGrantService:     d.DoorGrantService,
 		credentialHashSecret: d.CredentialHashSecret,
 		hmacSecret:           d.HMACSecret,
 		replayStore:          d.ReplayStore,
@@ -149,42 +149,40 @@ func NewServer(d Dependencies) *Server {
 		d.Logger.Printf("admin API: ENABLED")
 	}
 
-	// ── Member access endpoints (session + permission required) ──────────
-	if d.MemberAccessService != nil {
-		mux.HandleFunc("GET /admin/v1/members",
-			requirePermission(permissions.MemberList, s.handleAdminListMembers))
-		mux.HandleFunc("GET /admin/v1/members/pending",
-			requirePermission(permissions.MemberList, s.handleAdminListPendingAuthorizations))
-		mux.HandleFunc("GET /admin/v1/members/{member_uuid}",
-			requirePermission(permissions.MemberView, s.handleAdminGetMember))
-		mux.HandleFunc("POST /admin/v1/members",
-			requirePermission(permissions.MemberEnroll, s.handleAdminProvisionMember))
-		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/credential",
-			requirePermission(permissions.MemberEnroll, s.handleAdminAttachCredential))
-		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/approve",
-			requirePermission(permissions.MemberEnroll, s.handleAdminApprovePending))
-		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/disable",
-			requirePermission(permissions.MemberDisable, s.handleAdminDisableMember))
-		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/archive",
-			requirePermission(permissions.MemberArchive, s.handleAdminArchiveMember))
-		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/reactivate",
-			requirePermission(permissions.MemberReactivate, s.handleAdminReactivateMember))
-		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/restore",
-			requirePermission(permissions.MemberRestore, s.handleAdminRestoreMember))
-		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/activate",
-			requirePermission(permissions.MemberActivate, s.handleAdminActivateMember))
+	// ── Credential access endpoints (session + permission required) ──────────
+	if d.CredentialService != nil {
+		mux.HandleFunc("GET /admin/v1/credentials",
+			requirePermission(permissions.CredentialList, s.handleAdminListCredentials))
+		mux.HandleFunc("GET /admin/v1/credentials/pending",
+			requirePermission(permissions.CredentialList, s.handleAdminListPendingAuthorizations))
+		mux.HandleFunc("GET /admin/v1/credentials/{credential_id}",
+			requirePermission(permissions.CredentialView, s.handleAdminGetCredential))
+		mux.HandleFunc("POST /admin/v1/credentials",
+			requirePermission(permissions.CredentialEnroll, s.handleAdminEnrollCredential))
+		mux.HandleFunc("POST /admin/v1/credentials/{credential_id}/disable",
+			requirePermission(permissions.CredentialDisable, s.handleAdminDisableCredential))
+		mux.HandleFunc("POST /admin/v1/credentials/{credential_id}/archive",
+			requirePermission(permissions.CredentialArchive, s.handleAdminArchiveCredential))
+		mux.HandleFunc("POST /admin/v1/credentials/{credential_id}/reactivate",
+			requirePermission(permissions.CredentialReactivate, s.handleAdminReactivateCredential))
+		mux.HandleFunc("POST /admin/v1/credentials/{credential_id}/restore",
+			requirePermission(permissions.CredentialRestore, s.handleAdminRestoreCredential))
+		mux.HandleFunc("POST /admin/v1/credentials/{credential_id}/activate",
+			requirePermission(permissions.CredentialActivate, s.handleAdminActivateCredential))
 	}
 
 	// ── Door authorization endpoints (session + permission required) ──────
-	if d.DoorAuthService != nil {
-		mux.HandleFunc("GET /admin/v1/doors/{door_id}/authorizations",
-			requirePermission(permissions.DoorAuthList, s.handleAdminListAuthorizationsByDoor))
-		mux.HandleFunc("POST /admin/v1/doors/{door_id}/authorizations",
-			requireEitherPermission(permissions.DoorAuthGrantHeld, permissions.DoorAuthGrantAny, s.handleAdminGrantDoorAuthorization))
-		mux.HandleFunc("DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}",
-			requireEitherPermission(permissions.DoorAuthRevokeHeld, permissions.DoorAuthRevokeAny, s.handleAdminRevokeDoorAuthorization))
-		mux.HandleFunc("GET /admin/v1/members/{member_uuid}/authorizations",
-			requirePermission(permissions.DoorAuthList, s.handleAdminListAuthorizationsByMember))
+	if d.DoorGrantService != nil {
+		mux.HandleFunc("GET /admin/v1/doors/{door_id}/grants",
+			requirePermission(permissions.DoorGrantList, s.handleAdminListAuthorizationsByDoor))
+		mux.HandleFunc("POST /admin/v1/doors/{door_id}/grants",
+			requirePermission(permissions.DoorGrantGrant, s.handleAdminGrantDoorGrant))
+		mux.HandleFunc("DELETE /admin/v1/doors/{door_id}/grants/{credential_id}",
+			requirePermission(permissions.DoorGrantRevoke, s.handleAdminRevokeDoorGrant))
+		mux.HandleFunc("PUT /admin/v1/doors/{door_id}/grants/{credential_id}/schedule",
+			requirePermission(permissions.DoorGrantGrant, s.handleAdminSetGrantSchedule))
+		mux.HandleFunc("GET /admin/v1/credentials/{credential_id}/grants",
+			requirePermission(permissions.DoorGrantList, s.handleAdminListAuthorizationsByCredential))
 	}
 
 	// ── Access log (session + access_log.list) ────────────────────────────
@@ -218,8 +216,8 @@ func NewServer(d Dependencies) *Server {
 	if d.RoleService != nil {
 		s.uiRoleRoutes(mux)
 	}
-	if d.MemberAccessService != nil {
-		s.uiMemberRoutes(mux)
+	if d.CredentialService != nil {
+		s.uiCredentialRoutes(mux)
 	}
 	if d.AdminService != nil {
 		s.uiModuleRoutes(mux)
@@ -385,8 +383,8 @@ func (s *Server) handleAccessRequest(w http.ResponseWriter, r *http.Request) {
 		case errors.Is(err, service.ErrInvalidModuleID):
 			writeError(w, http.StatusBadRequest, "invalid_module_id", err.Error())
 			return
-		case errors.Is(err, service.ErrInvalidCredentialID):
-			writeError(w, http.StatusBadRequest, "invalid_credential_id", err.Error())
+		case errors.Is(err, service.ErrInvalidCardUID):
+			writeError(w, http.StatusBadRequest, "invalid_card_uid", err.Error())
 			return
 		default:
 			s.logger.Printf("access_request error: %v", err)
@@ -395,7 +393,7 @@ func (s *Server) handleAccessRequest(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	if sig := devicesig.AccessResponseSig(s.hmacSecret, req.ModuleID, req.CredentialID, req.Nonce, resp.Granted); sig != "" {
+	if sig := devicesig.AccessResponseSig(s.hmacSecret, req.ModuleID, req.CardUID, req.Nonce, resp.Granted); sig != "" {
 		w.Header().Set("X-Portunus-Sig", sig)
 	}
 

@@ -30,62 +30,61 @@ func walk[T any](t *testing.T, page func(*store.ListCursor) []T, cursorOf func(T
 	return nil
 }
 
-func TestListMembersPage(t *testing.T) {
+func TestListCredentialsPage(t *testing.T) {
 	conn := openTestDB(t)
-	ms := sqlitestore.NewMemberAccessStore(conn, newTestWriter(t, conn))
+	ms := sqlitestore.NewCredentialStore(conn, newTestWriter(t, conn))
 	ctx := context.Background()
 	// Created in pairs within the same millisecond: the uuid breaks ties.
-	for i, m := range []struct{ uuid, state, label string }{
-		{"m-a", "active", "Ada 100%"},
-		{"m-b", "active", "Bob"},
-		{"m-c", "archived", "Cy_ril"},
-		{"m-d", "created", ""},
-		{"m-e", "inactive", "Ada Two"},
+	for i, m := range []struct{ uuid, state string }{
+		{"m-a", "active"},
+		{"m-b", "active"},
+		{"m_c", "archived"},
+		{"m-d", "created"},
+		{"m%e", "inactive"},
 	} {
-		if _, err := conn.Exec(`INSERT INTO member_access(uuid, lifecycle_state, enabled, label, created_at_ms) VALUES (?,?,1,NULLIF(?,''),?)`,
-			m.uuid, m.state, m.label, 1000+i/2); err != nil {
+		if _, err := conn.Exec(`INSERT INTO credentials(credential_id, credential_hash, lifecycle_state, enabled, created_at_ms) VALUES (?,?,?,1,?)`,
+			m.uuid, testHash(m.uuid), m.state, 1000+i/2); err != nil {
 			t.Fatal(err)
 		}
 	}
-	ids := func(f store.MemberListFilter) []string {
-		got, err := ms.ListMembersPage(ctx, f)
+	ids := func(f store.CredentialListFilter) []string {
+		got, err := ms.ListCredentialsPage(ctx, f)
 		if err != nil {
 			t.Fatal(err)
 		}
 		var out []string
 		for _, r := range got {
-			out = append(out, r.UUID)
+			out = append(out, r.CredentialID)
 		}
 		return out
 	}
 	for _, tt := range []struct {
 		name string
-		f    store.MemberListFilter
+		f    store.CredentialListFilter
 		want []string
 	}{
-		{"all, newest first", store.MemberListFilter{}, []string{"m-e", "m-d", "m-c", "m-b", "m-a"}},
-		{"label search, case-insensitive", store.MemberListFilter{Search: "ada"}, []string{"m-e", "m-a"}},
-		{"uuid prefix", store.MemberListFilter{Search: "m-c"}, []string{"m-c"}},
-		{"% is literal", store.MemberListFilter{Search: "100%"}, []string{"m-a"}},
-		{"_ is literal", store.MemberListFilter{Search: "y_r"}, []string{"m-c"}},
-		{"_ does not match any character", store.MemberListFilter{Search: "B_b"}, nil},
-		{"archived", store.MemberListFilter{State: store.MemberStateArchived}, []string{"m-c"}},
-		{"waiting for a door", store.MemberListFilter{State: store.MemberStateCreated}, []string{"m-d"}},
+		{"all, newest first", store.CredentialListFilter{}, []string{"m%e", "m_c", "m-d", "m-b", "m-a"}},
+		{"uuid prefix, case-insensitive", store.CredentialListFilter{Search: "M-A"}, []string{"m-a"}},
+		{"prefix only, not contains", store.CredentialListFilter{Search: "-a"}, nil},
+		{"% is literal", store.CredentialListFilter{Search: "m%"}, []string{"m%e"}},
+		{"_ is literal", store.CredentialListFilter{Search: "m_"}, []string{"m_c"}},
+		{"archived", store.CredentialListFilter{State: store.CredentialStateArchived}, []string{"m_c"}},
+		{"waiting for a door", store.CredentialListFilter{State: store.CredentialStateCreated}, []string{"m-d"}},
 	} {
 		if got := ids(tt.f); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: %v, want %v", tt.name, got, tt.want)
 		}
 	}
-	walked := walk(t, func(c *store.ListCursor) []store.MemberAccessRecord {
-		got, err := ms.ListMembersPage(ctx, store.MemberListFilter{Before: c, Limit: 2})
+	walked := walk(t, func(c *store.ListCursor) []store.CredentialRecord {
+		got, err := ms.ListCredentialsPage(ctx, store.CredentialListFilter{Before: c, Limit: 2})
 		if err != nil {
 			t.Fatal(err)
 		}
 		return got
-	}, func(r store.MemberAccessRecord) store.ListCursor {
-		return store.ListCursor{CreatedAtMS: r.CreatedAt.UnixMilli(), ID: r.UUID}
-	}, func(r store.MemberAccessRecord) string { return r.UUID })
-	if want := []string{"m-e", "m-d", "m-c", "m-b", "m-a"}; !slices.Equal(walked, want) {
+	}, func(r store.CredentialRecord) store.ListCursor {
+		return store.ListCursor{CreatedAtMS: r.CreatedAt.UnixMilli(), ID: r.CredentialID}
+	}, func(r store.CredentialRecord) string { return r.CredentialID })
+	if want := []string{"m%e", "m_c", "m-d", "m-b", "m-a"}; !slices.Equal(walked, want) {
 		t.Errorf("walked %v, want %v", walked, want)
 	}
 }

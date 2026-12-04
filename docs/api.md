@@ -5,7 +5,7 @@
 The Portunus server exposes:
 
 - **Device API** over gRPC (`PortunusService`, see [gRPC API](#grpc-api)), which is what current firmware uses, and the same three operations over HTTP/1.1 (`/v1/*`). Authenticated with HMAC-SHA256 request signing. The HTTP endpoints accept JSON or protobuf (`application/x-protobuf`).
-- **Admin API** (`/admin/v1/*`): used by administrators to manage modules, doors, members, and authorizations. Authenticated via session cookie. JSON only.
+- **Admin API** (`/admin/v1/*`): used by administrators to manage modules, doors, credentials, and authorizations. Authenticated via session cookie. JSON only.
 
 An **Admin UI** is also available at `/admin/ui/` for browser-based management.
 
@@ -17,7 +17,7 @@ An **Admin UI** is also available at `/admin/ui/` for browser-based management.
 
 When `PORTUNUS_HMAC_SECRET` is set (always in `prod`), every `POST` to `/v1/*` must include an `X-Portunus-Sig` header containing `HMAC-SHA256(secret, request_body)` hex-encoded. The server rejects requests with missing or invalid signatures with HTTP 401.
 
-Access requests must also carry a 16-byte `nonce` and a `requested_at` timestamp. The server rejects a reused nonce, or a timestamp missing or more than 60 seconds from its clock, with HTTP 401 (`missing_nonce` or `replay`). It signs its decision: the response carries `X-Portunus-Sig` over `access_resp|{module_id}|{credential_id}|{nonce_hex}|{1 or 0}`, and firmware treats a missing or wrong signature as a deny. See [Security: request authentication](security.md#request-authentication-with-hmac-sha256).
+Access requests must also carry a 16-byte `nonce` and a `requested_at` timestamp. The server rejects a reused nonce, or a timestamp missing or more than 60 seconds from its clock, with HTTP 401 (`missing_nonce` or `replay`). It signs its decision: the response carries `X-Portunus-Sig` over `access_resp|{module_id}|{card_uid}|{nonce_hex}|{1 or 0}`, and firmware treats a missing or wrong signature as a deny. See [Security: request authentication](security.md#request-authentication-with-hmac-sha256).
 
 Set the shared secret via `PORTUNUS_HMAC_SECRET` on the server and the `hmac_secret` NVS key on each module (see [Firmware setup: Device configuration and secrets](setup_firmware.md#device-configuration-and-secrets-nvs)).
 
@@ -77,7 +77,7 @@ Credential tap event: the module sends the credential UID and receives a grant/d
 ```json
 {
   "module_id": "door-001",
-  "credential_id": "04:A3:2B:1C",
+  "card_uid": "04:A3:2B:1C",
   "door_closed": true,
   "requested_at": "2026-03-23T12:00:00Z",
   "nonce": "q83vEjRWeJCrze8SNFZ4kA=="
@@ -129,37 +129,38 @@ Credential tap event: the module sends the credential UID and receives a grant/d
 
 1. If the module is not commissioned/enabled → deny with `unknown_module`.
 2. If `PORTUNUS_ALLOW_ALL=true` → grant with `allow_all`.
-3. Member access + door authorization path (production, when member stores are configured):
+3. Credential access + door authorization path (production, when credential stores are configured):
    - Parse the colon-separated UID; if malformed → deny with `invalid_credential_format`.
    - Find the door the module opens. A PEU → deny with `module_not_access_point`; an access control unit with no door → `module_unassigned`; a retired door → `door_retired`.
-   - Hash the raw UID bytes (`HashCredentialID`), look up the member in `member_access`.
+   - Hash the raw UID bytes (`HashCardUID`), look up the credential in `credentials`.
    - If not found → deny with `credential_not_found`.
-   - If the member is `created` (no door yet), `inactive` or `archived` → deny with `member_created`, `member_inactive` or `member_archived`. Only `pending_permission_assignment` and `active` members go on (see [Member lifecycle states](database.md#member-lifecycle-states)).
-   - If member `enabled=false` → deny with `member_disabled`.
-   - Look up the authorization for this member and the module's door.
+   - If the credential is `created` (no door yet), `inactive` or `archived` → deny with `credential_created`, `credential_inactive` or `credential_archived`. Only `pending_permission_assignment` and `active` credentials go on (see [Credential lifecycle states](database.md#credential-lifecycle-states)).
+   - If credential `enabled=false` → deny with `credential_disabled`.
+   - Look up the authorization for this credential and the module's door.
    - If none found → deny with `credential_not_authorized`.
    - If authorization is revoked → deny with `authorization_revoked`.
    - If authorization is expired → deny with `authorization_expired`.
-   - Otherwise → grant with `credential_allowed`. A `pending_permission_assignment` member's first grant makes it `active`; that write follows the decision and never changes it.
+   - If the grant's schedule applies: no usable day → deny with `schedule_empty`; no window covers the scan in the site time zone (`PORTUNUS_TIMEZONE`) → deny with `outside_schedule`. The schedule is checked last, so a card refused for another reason never learns the schedule.
+   - Otherwise → grant with `credential_allowed`. A `pending_permission_assignment` credential's first grant makes it `active`; that write follows the decision and never changes it.
 
 A store failure during the lookup returns an error (HTTP 500 / gRPC `Internal`), never a grant.
 
 ### POST /v1/provision_credential
 
-Used by the PEU (PROVISIONING_CONSOLE firmware) for the sponsor flow: an active member, the sponsor, scans their card, the member scans theirs, and the sponsor scans again to confirm. The module must be a commissioned PEU (`module_type` `provisioning_enrollment_unit`).
+Used by the PEU (PROVISIONING_CONSOLE firmware) for the sponsor flow: an active credential, the sponsor, scans their card, the credential scans theirs, and the sponsor scans again to confirm. The module must be a commissioned PEU (`module_type` `provisioning_enrollment_unit`).
 
-The firmware sends `module_id`, **`sponsor_credential_uid`** (field 8) and **`credential_uid`** (field 5), the raw UID bytes of both cards (1 to 10 bytes each), and the replay fields **`nonce`** (field 9, 16 random bytes) and **`requested_at`** (field 10), checked as on access requests. The server hashes both UIDs with `HashCredentialID`, the same keyed HMAC-SHA256 the door lookup uses, and answers with one `status`:
+The firmware sends `module_id`, **`sponsor_credential_uid`** (field 8) and **`credential_uid`** (field 5), the raw UID bytes of both cards (1 to 10 bytes each), and the replay fields **`nonce`** (field 9, 16 random bytes) and **`requested_at`** (field 10), checked as on access requests. The server hashes both UIDs with `HashCardUID`, the same keyed HMAC-SHA256 the door lookup uses, and answers with one `status`:
 
 | `status` | When |
 |---|---|
-| `ENROLLED` | The member card is unknown: a new member is created in the `created` state, recording the sponsor and the PEU. It opens nothing until an account grants it a door; one never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS` |
-| `REACTIVATED` | The member is `inactive` from no recent scans, enabled, and its expiry (if any) has not passed: it returns to `pending_permission_assignment` with its doors |
-| `SPONSOR_NOT_ACTIVE` | The sponsor card is unknown, disabled, or not an `active` member |
-| `NOT_REACTIVATABLE` | The member is inactive after a hard expiry or with its expiry passed, or disabled: an account must reactivate it |
-| `DUPLICATE_PENDING`, `DUPLICATE_ACTIVE`, `DUPLICATE_INACTIVE` | The member card already belongs to a member that has not scanned yet, an active one, or an archived one |
-| `UNAUTHORIZED` | No sponsor was sent (firmware older than the sponsor flow), the sponsor and member cards are the same, or the module is not a PEU |
+| `ENROLLED` | The credential card is unknown: a new credential is created, recording the sponsor and the PEU, with a copy of each of the sponsor's active, unexpired grants on a door in service (same schedule and expiry, `granted_by_credential_id` = the sponsor). A sponsor never hands out more than it holds; only an account grants beyond that. With a door the credential starts `pending_permission_assignment`, otherwise `created`, and one never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS`. Each copied grant is audited as `door_grant.granted` against its door, and the `credential.sponsor_enroll` entry lists the doors. After enrollment the credential is managed on its own: later changes to the sponsor's access do not affect it |
+| `REACTIVATED` | The credential is `inactive` from no recent scans, enabled, and its expiry (if any) has not passed: it returns to `pending_permission_assignment` with its doors |
+| `SPONSOR_NOT_ACTIVE` | The sponsor card is unknown, disabled, or not an `active` credential |
+| `NOT_REACTIVATABLE` | The credential is inactive after a hard expiry or with its expiry passed, or disabled: an account must reactivate it |
+| `DUPLICATE_PENDING`, `DUPLICATE_ACTIVE`, `DUPLICATE_INACTIVE` | The credential card already belongs to a credential that has not scanned yet, an active one, or an archived one |
+| `UNAUTHORIZED` | No sponsor was sent (firmware older than the sponsor flow), the sponsor and credential cards are the same, or the module is not a PEU |
 
-Every outcome, refusals included, is audited (`member.sponsor_enroll` or `member.sponsor_reactivate`) with the sponsor as the actor. `PENDING_CREATED` (7) is retired: the unsponsored capture path that returned it is gone.
+Every outcome, refusals included, is audited (`credential.sponsor_enroll` or `credential.sponsor_reactivate`) with the sponsor as the actor. `PENDING_CREATED` (7) is retired: the unsponsored capture path that returned it is gone.
 
 Fields 1, 3, 4, 6 and 7 (`operator_uuid`, `credential_hash`, `role_id`, `operator_credential_uid`, `provision_mode`) are reserved; they belonged to the retired two-scan flow.
 
@@ -177,9 +178,9 @@ Current firmware uses this API, not the HTTP device endpoints. Enable it with `P
 
 The messages carry the same fields as the HTTP bodies above; both transports call the same service layer, so decisions and reasons are identical.
 
-- **Request signing:** when HMAC is enabled, each call carries `x-portunus-sig` metadata: hex `HMAC-SHA256(secret, projection)`, where the projection is `heartbeat|{module_id}|{sequence}`, `access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}` or `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`. The golden vectors in `proto/testdata/hmac_vectors.txt` pin these formats on both sides.
+- **Request signing:** when HMAC is enabled, each call carries `x-portunus-sig` metadata: hex `HMAC-SHA256(secret, projection)`, where the projection is `heartbeat|{module_id}|{sequence}`, `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}` or `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`. The golden vectors in `proto/testdata/hmac_vectors.txt` pin these formats on both sides.
 - **Response signing:** `RequestAccess` returns the decision signature in the `x-portunus-sig` trailer, over the same `access_resp|...` projection as HTTP.
-- **Errors:** a missing or bad signature, a missing nonce or a replayed request returns `Unauthenticated`; a malformed `module_id`, `credential_id` or `credential_uid` returns `InvalidArgument`; `ProvisionCredential` from an unregistered module returns `NotFound`; store failures return `Internal`.
+- **Errors:** a missing or bad signature, a missing nonce or a replayed request returns `Unauthenticated`; a malformed `module_id`, `card_uid` or `credential_uid` returns `InvalidArgument`; `ProvisionCredential` from an unregistered module returns `NotFound`; store failures return `Internal`.
 - **Reflection** is enabled only outside the `prod` profile.
 
 ---
@@ -337,7 +338,7 @@ Change a module's human-facing `display_name` and `location`. Requires `module.e
 
 #### POST /admin/v1/modules/{module_id}/revoke
 
-Permanently revoke a module (sets `enabled=0`, records `revoked_at`). The module receives `known=false` on subsequent heartbeats and access requests, forever. Member grants are on doors, so revoking a module changes nobody's access.
+Permanently revoke a module (sets `enabled=0`, records `revoked_at`). The module receives `known=false` on subsequent heartbeats and access requests, forever. Credential grants are on doors, so revoking a module changes nobody's access.
 
 **Response (200):**
 
@@ -426,28 +427,26 @@ Permanently retire a door. Requires `door.retire`. Every active grant on the doo
 
 ---
 
-### Members
+### Credentials
 
-Members represent physical people enrolled in the access system. A member has a lifecycle status, optionally a credential (RFID UID hash), and per-door authorizations; members have no role (roles apply only to accounts).
+Credentials represent physical people enrolled in the access system. A credential has a lifecycle status, optionally a credential (RFID UID hash), and per-door authorizations; credentials have no role (roles apply only to accounts).
 
-Member records are created in two ways:
-- **Admin-provisioned:** `POST /admin/v1/members` creates the member directly.
-- **Console-provisioned:** A PROVISIONING_CONSOLE firmware device submits a credential and the server creates a pending member. An admin then reviews and grants authorizations via the pending queue.
+Credential records are created in two ways:
+- **Admin-provisioned:** `POST /admin/v1/credentials` creates the credential directly.
+- **Console-provisioned:** A PROVISIONING_CONSOLE firmware device submits a credential and the server creates a pending credential. An admin then reviews and grants authorizations via the pending queue.
 
-#### GET /admin/v1/members
+#### GET /admin/v1/credentials
 
-List all members.
+List all credentials.
 
 **Response (200):**
 
 ```json
 {
   "ok": true,
-  "members": [
+  "credentials": [
     {
-      "uuid": "550e8400-e29b-41d4-a716-446655440000",
-      "label": "Ada Lovelace",
-      "credential_hash": "a1b2c3d4e5f6ab78…",
+      "credential_id": "550e8400-e29b-41d4-a716-446655440000",
       "state": "active",
       "state_changed_at": "2026-03-02T09:00:00Z",
       "enabled": true,
@@ -462,51 +461,52 @@ List all members.
 }
 ```
 
-`credential_hash` is an 8-byte (16 hex character) prefix followed by `…`: enough to cross-reference without exposing the full hash. `state` is one of `created`, `pending_permission_assignment`, `active`, `inactive` and `archived` (see [Member lifecycle states](database.md#member-lifecycle-states)); an inactive member also carries `inactive_reason` (`hard_expiry` or `inactivity`), and an archived one `archived_at` and `archived_by_uuid`. `activated_at` is the member's first successful scan.
+`credential_id` is the opaque key an external system joins on; no part of the card's hash is ever returned. `state` is one of `created`, `pending_permission_assignment`, `active`, `inactive` and `archived` (see [Credential lifecycle states](database.md#credential-lifecycle-states)); an inactive credential also carries `inactive_reason` (`hard_expiry` or `inactivity`), and an archived one `archived_at` and `archived_by_uuid`. `activated_at` is the credential's first successful scan.
 
-#### GET /admin/v1/members/pending
+#### GET /admin/v1/credentials/pending
 
-List the members waiting for a door (state `created`), whether captured at a PEU or created over the API. Oldest first.
+List the credentials waiting for a door (state `created`), whether captured at a PEU or created over the API. Oldest first.
 
-**Response (200):** Same shape as `GET /admin/v1/members`.
+**Response (200):** Same shape as `GET /admin/v1/credentials`.
 
-#### GET /admin/v1/members/{member_uuid}
+#### GET /admin/v1/credentials/{credential_id}
 
-Get a single member record.
+Get a single credential record.
 
 **Response (200):**
 
 ```json
 {
   "ok": true,
-  "member": { "...same fields as list..." }
+  "credential": { "...same fields as list..." }
 }
 ```
 
-**Response (404):** Member not found.
+**Response (404):** Credential not found.
 
-#### POST /admin/v1/members
+#### POST /admin/v1/credentials
 
-Create a new member. It starts in the `created` state and opens no door until it is granted one ([`POST /admin/v1/doors/{door_id}/authorizations`](#post-adminv1doorsdoor_idauthorizations)). Both request fields are optional; send `{}` for none.
+Enroll a card. The request carries the card's raw RFID UID; the server hashes it with HMAC-SHA256, producing the same hash as the PEU enrollment path, and stores only the hash. A credential never exists without its card. It starts in the `created` state and opens no door until it is granted one ([`POST /admin/v1/doors/{door_id}/grants`](#post-adminv1doorsdoor_idgrants)).
 
 **Request:**
 
 ```json
 {
+  "card_uid": "04:A3:2B:1C",
   "expires_at": "2027-01-01T00:00:00Z",
   "inactivity_limit_days": 90
 }
 ```
 
-`expires_at` (RFC 3339) and `inactivity_limit_days` are optional. Omit for no hard deadline or inactivity policy.
+`card_uid` is required. `expires_at` (RFC 3339) and `inactivity_limit_days` are optional: omit them for no hard deadline or inactivity policy. A precomputed hash is never accepted.
 
 **Response (201):**
 
 ```json
 {
   "ok": true,
-  "member": {
-    "uuid": "550e8400-e29b-41d4-a716-446655440000",
+  "credential": {
+    "credential_id": "550e8400-e29b-41d4-a716-446655440000",
     "state": "created",
     "state_changed_at": "2026-04-22T10:00:00Z",
     "enabled": true,
@@ -515,69 +515,41 @@ Create a new member. It starts in the `created` state and opens no door until it
 }
 ```
 
-**Response (400):** invalid JSON or `expires_at` not RFC 3339.
+**Response (400):** `bad_json`, `invalid_credential_id` (missing or not colon-separated hex) or `invalid_expires_at`.
 
-#### POST /admin/v1/members/{member_uuid}/credential
+**Response (409):** The card is already enrolled: `duplicate_credential_pending` (it has not scanned yet), `duplicate_credential_active`, or `duplicate_credential_inactive` (inactive or archived: reactivate or restore it instead of enrolling it again).
 
-Attach a credential to a member by supplying the raw RFID UID. The server hashes it with HMAC-SHA256 before storing, producing the same hash as the PEU enrollment path.
+#### POST /admin/v1/credentials/{credential_id}/disable
 
-**Request:**
-
-```json
-{
-  "credential_id": "04:A3:2B:1C"
-}
-```
+Disable a credential. The credential record is retained but `enabled` is set to `false`. Access requests for this credential's credential will be denied with `credential_disabled`.
 
 **Response (200):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-..." }
+{ "ok": true, "credential_id": "550e8400-...", "enabled": false }
 ```
 
-**Response (404):** Member not found.
+#### POST /admin/v1/credentials/{credential_id}/archive
 
-**Response (409):** The credential is already assigned to another member: `duplicate_credential_pending` (a member that has not scanned yet), `duplicate_credential_active` or `duplicate_credential_inactive` (inactive or archived: reactivate or restore that member instead of enrolling the card again).
-
-#### POST /admin/v1/members/{member_uuid}/approve
-
-Retired: members are no longer approved. Granting a member its first door moves it to `pending_permission_assignment`, and its first successful scan makes it `active`. Expiry and inactivity limits are set when the member is created, or later on the member's Edit page in the console.
-
-**Response (410):** `approval_retired`, pointing to the door grant route.
-
-#### POST /admin/v1/members/{member_uuid}/disable
-
-Disable a member. The member record is retained but `enabled` is set to `false`. Access requests for this member's credential will be denied with `member_disabled`.
+Archive a credential. Moves it to `archived` and records `archived_at` and `archived_by_uuid` from the session. In the same transaction it revokes the credential's active door grants (`revoked_reason = 'credential_archived'`), so no door lists an archived credential as having access; each revocation is audited as `door_grant.revoked` against its door. [Restore](#post-adminv1credentialscredential_idrestore) brings the credential back with those doors.
 
 **Response (200):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-...", "enabled": false }
+{ "ok": true, "credential_id": "550e8400-...", "status": "archived", "revoked_grants": 2, "revoked_doors": ["front", "lab"] }
 ```
 
-#### POST /admin/v1/members/{member_uuid}/archive
+#### POST /admin/v1/credentials/{credential_id}/activate
 
-Archive a member. Moves it to `archived` and records `archived_at` and `archived_by_uuid` from the session. In the same transaction it revokes the member's active door grants (`revoked_reason = 'member_archived'`), so no door lists an archived member as having access; each revocation is audited as `door_auth.revoked` against its door. [Restore](#post-adminv1membersmember_uuidrestore) brings the member back with those doors.
+Make a `pending_permission_assignment` credential `active` now, as its first successful scan would. An active credential can sponsor at a PEU, so this is how the first sponsor on a new database is made: enroll the card, grant it a door, then activate it. The credential must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `credential.activate` (admin and operator). A disabled credential stays disabled. No request body.
 
-Optional query parameter `clear_label=true` also clears the member's `label` in the same transaction. Members are never deleted, so this is how their name leaves the system. Default `false`; any other value returns `400 invalid_clear_label`.
+**Response (200):** `{"ok": true, "credential": {...}}` with the credential as `GET /admin/v1/credentials/{credential_id}` returns it.
 
-**Response (200):**
+**Response (404):** `not_found`. **Response (409):** `credential_not_pending` (any other state; a `created` credential needs a door first) or `credential_no_active_door` (its grants have all expired). Audited as `credential.activate`, refusals included.
 
-```json
-{ "ok": true, "member_uuid": "550e8400-...", "status": "archived", "revoked_grants": 2, "revoked_doors": ["front", "lab"] }
-```
+#### POST /admin/v1/credentials/{credential_id}/reactivate
 
-#### POST /admin/v1/members/{member_uuid}/activate
-
-Make a `pending_permission_assignment` member `active` now, as its first successful scan would. An active member can sponsor at a PEU, so this is how the first sponsor on a new database is made: create the member with its card's UID, grant it a door, then activate it. The member must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `member.activate` (admin and operator). A disabled member stays disabled. No request body.
-
-**Response (200):** `{"ok": true, "member": {...}}` with the member as `GET /admin/v1/members/{member_uuid}` returns it.
-
-**Response (404):** `not_found`. **Response (409):** `member_not_pending` (any other state; a `created` member needs a door first) or `member_no_active_door` (its grants have all expired). Audited as `member.activate`, refusals included.
-
-#### POST /admin/v1/members/{member_uuid}/reactivate
-
-Bring an `inactive` member back to `pending_permission_assignment`, with the doors it kept while inactive. It is let in again at once; its next successful scan makes it `active`, and the inactivity clock starts again. Requires `member.reactivate` (admin and operator). A disabled member stays disabled.
+Bring an `inactive` credential back to `pending_permission_assignment`, with the doors it kept while inactive. It is let in again at once; its next successful scan makes it `active`, and the inactivity clock starts again. Requires `credential.reactivate` (admin and operator). A disabled credential stays disabled.
 
 **Request:** both fields optional.
 
@@ -585,32 +557,32 @@ Bring an `inactive` member back to `pending_permission_assignment`, with the doo
 { "expires_at": "2027-06-01T00:00:00Z", "no_expiry": false }
 ```
 
-If the member's expiry has passed (always so after a hard expiry), the request must carry a future `expires_at` or `"no_expiry": true`; otherwise the expiry is left as it is unless one of them is sent. Unknown fields are rejected.
+If the credential's expiry has passed (always so after a hard expiry), the request must carry a future `expires_at` or `"no_expiry": true`; otherwise the expiry is left as it is unless one of them is sent. Unknown fields are rejected.
 
-**Response (200):** `{"ok": true, "member": {...}}` with the member as `GET /admin/v1/members/{member_uuid}` returns it.
+**Response (200):** `{"ok": true, "credential": {...}}` with the credential as `GET /admin/v1/credentials/{credential_id}` returns it.
 
-**Response (400):** `bad_json`, `invalid_expires_at`, `new_expiry_required`, `expiry_in_past` or `expiry_conflict` (both fields sent). **Response (404):** `not_found`. **Response (409):** `member_not_inactive`. Audited as `member.reactivate`.
+**Response (400):** `bad_json`, `invalid_expires_at`, `new_expiry_required`, `expiry_in_past` or `expiry_conflict` (both fields sent). **Response (404):** `not_found`. **Response (409):** `credential_not_inactive`. Audited as `credential.reactivate`.
 
-#### POST /admin/v1/members/{member_uuid}/restore
+#### POST /admin/v1/credentials/{credential_id}/restore
 
-Bring an `archived` member back. The doors its most recent archiving revoked are granted again as new rows (the revoked rows are kept); doors since retired, grants past their own expiry and doors it already holds are skipped. The member returns to `pending_permission_assignment`, or to `created` if no door came back. A label cleared at archiving is not recovered. Requires `member.restore` (admin only).
+Bring an `archived` credential back. The doors its most recent archiving revoked are granted again as new rows (the revoked rows are kept); each comes back with the schedule archiving revoked with it; doors since retired, grants past their own expiry and doors it already holds are skipped. The credential returns to `pending_permission_assignment`, or to `created` if no door came back. Requires `credential.restore` (admin only).
 
 **Response (200):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-...", "state": "pending_permission_assignment",
+{ "ok": true, "credential_id": "550e8400-...", "state": "pending_permission_assignment",
   "restored_doors": ["front"], "skipped_doors": [{"door_id": "lab", "reason": "door_retired"}] }
 ```
 
-`reason` is `door_retired`, `grant_expired` or `already_held`. **Response (404):** `not_found`. **Response (409):** `member_not_archived`. Audited as `member.restore`, and each door given back as `door_auth.granted` (`via: restore`) against that door.
+`reason` is `door_retired`, `grant_expired` or `already_held`. **Response (404):** `not_found`. **Response (409):** `credential_not_archived`. Audited as `credential.restore`, and each door given back as `door_grant.granted` (`via: restore`) against that door.
 
 ---
 
 ### Door Authorizations
 
-A door authorization grants a specific member access to a specific physical door, through every access control unit on that door. A member may be authorized on many doors. Authorizations can optionally include an expiry time.
+A door authorization grants a specific credential access to a specific physical door, through every access control unit on that door. A credential may be authorized on many doors. Authorizations can optionally include an expiry time.
 
-#### GET /admin/v1/doors/{door_id}/authorizations
+#### GET /admin/v1/doors/{door_id}/grants
 
 List all authorizations for a door (active and revoked). Optional fields (`expires_at`, `revoked_at`, `revoked_by_uuid`) are omitted when unset.
 
@@ -619,61 +591,88 @@ List all authorizations for a door (active and revoked). Optional fields (`expir
 ```json
 {
   "ok": true,
-  "authorizations": [
+  "grants": [
     {
-      "authorization_id": 42,
-      "member_uuid": "550e8400-...",
+      "grant_id": 42,
+      "credential_id": "550e8400-...",
       "door_id": "door_main",
       "granted_at": "2026-03-01T00:00:00Z",
       "granted_by_uuid": "admin-uuid",
       "expires_at": "2027-01-01T00:00:00Z",
       "revoked_at": "2026-06-01T00:00:00Z",
-      "revoked_by_uuid": "admin-uuid"
+      "revoked_by_uuid": "admin-uuid",
+      "schedule": { "applies": false, "summary": "24/7" }
     }
   ]
 }
 ```
 
-#### POST /admin/v1/doors/{door_id}/authorizations
+#### POST /admin/v1/doors/{door_id}/grants
 
-Grant a member access to a door.
+Grant a credential access to a door.
 
 **Request:**
 
 ```json
 {
-  "member_uuid": "550e8400-...",
-  "expires_at": "2027-01-01T00:00:00Z"
+  "credential_id": "550e8400-...",
+  "expires_at": "2027-01-01T00:00:00Z",
+  "schedule": {
+    "applies": true,
+    "days": {
+      "mon": { "on": true, "start": "08:00", "duration_minutes": 600 },
+      "fri": { "on": true, "start": "22:00", "duration_minutes": 480 }
+    }
+  }
 }
 ```
 
-`expires_at` is optional. Unknown fields are rejected: time-of-day restrictions are not supported, so a request carrying `time_restriction` fails with `bad_json` instead of granting at all hours. `granted_by_uuid` is filled automatically from the session. A member's first door moves it from `created` to `pending_permission_assignment` in the same write. An `inactive` or `archived` member cannot be given a door. An admin holding only `door_auth.grant_held` (the `operator` role) can grant only doors its own linked member currently holds (see [Security: grant-scoping model](security.md#grant-scoping-model)).
+`expires_at` and `schedule` are optional; without a schedule the grant opens the door at all hours. A schedule's `days` are keyed `mon` to `sun` (a missing day is off); `start` is ISO 8601 `HH:MM` site time and `duration_minutes` is 1 to 1440. See [Grant schedules](database.md#grant-schedules). Unknown fields and day keys are rejected, never ignored. `granted_by_uuid` is filled automatically from the session. A credential's first door moves it from `created` to `pending_permission_assignment` in the same write. An `inactive` or `archived` credential cannot be given a door. Requires `door_grant.grant`.
 
 **Response (201):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-...", "door_id": "door_main" }
+{ "ok": true, "credential_id": "550e8400-...", "door_id": "door_main" }
 ```
 
-**Response (400):** `bad_json`, `missing_member_uuid` or `invalid_expires_at`. **Response (403):** `grant_out_of_scope`. **Response (404):** `not_found` (member) or `door_not_found`. **Response (409):** `authorization_exists` (an active authorization already exists), `member_inactive`, `member_archived` or `door_retired`.
+**Response (400):** `bad_json`, `missing_credential_id`, `invalid_expires_at` or `invalid_schedule`. **Response (403):** `grant_out_of_scope`. **Response (404):** `not_found` (credential) or `door_not_found`. **Response (409):** `authorization_exists` (an active authorization already exists), `credential_inactive`, `credential_archived` or `door_retired`.
 
-#### DELETE /admin/v1/doors/{door_id}/authorizations/{member_uuid}
+#### PUT /admin/v1/doors/{door_id}/grants/{credential_id}/schedule
 
-Revoke a member's access to a door. Despite the method, nothing is deleted: the grant row is kept, with `revoked_at_ms`, `revoked_by_uuid` (from the session) and `revoked_reason = 'account'` set, and stays in the door's and member's history. If it was the last door of a member that has not scanned yet, the member goes back to `created`. The route keeps the `DELETE` method for API compatibility. See [Records are kept](database.md#records-are-kept).
+Replace the schedule on a credential's active grant at a door. The body is a schedule, as in the grant request above; `{"applies": false}` opens the door at all hours again. Requires `door_grant.grant`. Audited as `door_grant.schedule_set`, with the old and new schedule.
 
 **Response (200):**
 
 ```json
-{ "ok": true, "member_uuid": "550e8400-...", "door_id": "door_main", "status": "revoked" }
+{
+  "ok": true, "credential_id": "550e8400-...", "door_id": "lab",
+  "schedule": {
+    "applies": true,
+    "days": { "mon": { "on": true, "start": "08:00", "duration_minutes": 600, "end": "18:00" } },
+    "summary": "Mon 08:00-18:00"
+  }
+}
 ```
 
-**Response (403):** `grant_out_of_scope` (scoped revoke, as for grants). **Response (404):** No active authorization found for this member and door.
+**Response (400):** `bad_json` or `invalid_schedule`. **Response (403):** `grant_out_of_scope`. **Response (404):** `not_found` (no active grant).
 
-#### GET /admin/v1/members/{member_uuid}/authorizations
+#### DELETE /admin/v1/doors/{door_id}/grants/{credential_id}
 
-List all door authorizations for a member.
+Revoke a credential's access to a door. Despite the method, nothing is deleted: the grant row is kept, with `revoked_at_ms`, `revoked_by_uuid` (from the session) and `revoked_reason = 'account'` set, and stays in the door's and credential's history. If it was the last door of a credential that has not scanned yet, the credential goes back to `created`. The route keeps the `DELETE` method for API compatibility. See [Records are kept](database.md#records-are-kept).
 
-**Response (200):** Same shape as `GET /admin/v1/doors/{door_id}/authorizations`.
+**Response (200):**
+
+```json
+{ "ok": true, "credential_id": "550e8400-...", "door_id": "door_main", "status": "revoked" }
+```
+
+**Response (403):** `grant_out_of_scope` (the session lacks `door_grant.revoke`). **Response (404):** No active authorization found for this credential and door.
+
+#### GET /admin/v1/credentials/{credential_id}/grants
+
+List all door authorizations for a credential.
+
+**Response (200):** Same shape as `GET /admin/v1/doors/{door_id}/grants`.
 
 ---
 
@@ -689,7 +688,7 @@ All query parameters are optional and combine with AND:
 |---|---|
 | `door` | Door ID |
 | `module` | Module ID |
-| `member` | Member UUID. Decisions are attributed to the member whose credential matched, so a member's history survives a reissued card |
+| `credential` | Credential UUID. Decisions are attributed to the credential whose credential matched, so a credential's history survives a reissued card |
 | `result` | `granted` or `denied` |
 | `reason` | One decision reason from the table in `docs/database.md` |
 | `since`, `until` | A date (`2026-12-01`), a minute (`2026-12-01T08:30`) or RFC 3339; zone-less values are UTC. `since` is inclusive, `until` exclusive, and a date in `until` includes that whole day |
@@ -710,8 +709,7 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
       "door_id": "front",
       "door_name": "Front Door",
       "module_id": "ac-a1b2c3d4e5f6",
-      "member_uuid": "550e8400-e29b-41d4-a716-446655440000",
-      "member_label": "Ada Lovelace",
+      "credential_id": "550e8400-e29b-41d4-a716-446655440000",
       "granted": false,
       "reason": "credential_not_authorized"
     }
@@ -720,13 +718,13 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
 }
 ```
 
-`member_uuid` and `member_label` are omitted when no enrolled member matched the card (or the member has no label); `door_id` and `door_name` when the module had no door. `next_before` is omitted on the last page. The credential hash is never returned. Events recorded before migration `0034` were attributed to members best effort (see `docs/database.md`).
+`credential_id` is omitted when no enrolled credential matched the card; `door_id` and `door_name` when the module had no door. `next_before` is omitted on the last page. The credential hash is never returned.
 
 ---
 
 ### Audit log
 
-Changes made through the console and the system's automatic actions, newest first. Read-only: there is no route to edit or delete entries. Requires `audit_log.list` (seeded for `admin`, `operator` and `viewer`). The admin UI shows the same data at `/admin/ui/audit`, and a History panel on each member, door, module, console account and role page.
+Changes made through the console and the system's automatic actions, newest first. Read-only: there is no route to edit or delete entries. Requires `audit_log.list` (seeded for `admin`, `operator` and `viewer`). The admin UI shows the same data at `/admin/ui/audit`, and a History panel on each credential, door, module, console account and role page.
 
 #### GET /admin/v1/audit
 
@@ -735,9 +733,9 @@ All query parameters are optional and combine with AND:
 | Parameter | Meaning |
 |---|---|
 | `actor` | Account UUID |
-| `action` | One action, such as `door_auth.granted` (the list is `service.AuditActions()`; `docs/security.md` groups them by area) |
-| `resource_type`, `resource` | The entry's resource: `member` (also matches the older `member_access` entries), `door`, `door_authorization` (resource is the door), `module`, `admin_user` or `role`, and its ID |
-| `subject`, `subject_id` | A History panel's selection: `member`, `door`, `module`, `admin_user` or `role`, and its ID. Wider than the resource: a member's History includes door grants naming it, and a door's includes grants on it |
+| `action` | One action, such as `door_grant.granted` (the list is `service.AuditActions()`; `docs/security.md` groups them by area) |
+| `resource_type`, `resource` | The entry's resource: `credential` (also matches the older `credentials` entries), `door`, `door_grant` (resource is the door), `module`, `admin_user` or `role`, and its ID |
+| `subject`, `subject_id` | A History panel's selection: `credential`, `door`, `module`, `admin_user` or `role`, and its ID. Wider than the resource: a credential's History includes door grants naming it, and a door's includes grants on it |
 | `result` | `success` or `failure` |
 | `since`, `until` | As for the access log: a date, a minute or RFC 3339, UTC; `until` exclusive, a date in `until` includes that day |
 | `before` | Page cursor: the `next_before` of the previous page (`<occurred_at_ms>.<id>`) |
@@ -757,14 +755,13 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
       "actor_uuid": "a1b2c3d4-...",
       "actor_type": "admin",
       "actor_username": "olivia",
-      "action": "door_auth.granted",
-      "resource_type": "door_authorization",
+      "action": "door_grant.granted",
+      "resource_type": "door_grant",
       "resource_id": "front",
       "resource_name": "Front Door",
-      "member_uuid": "550e8400-e29b-41d4-a716-446655440000",
-      "member_label": "Ada Lovelace",
+      "credential_id": "550e8400-e29b-41d4-a716-446655440000",
       "result": "success",
-      "details": "{\"member_uuid\":\"550e8400-...\",\"door_id\":\"front\"}",
+      "details": "{\"credential_id\":\"550e8400-...\",\"door_id\":\"front\"}",
       "ip_address": "10.0.0.12:51544"
     }
   ],
@@ -772,7 +769,7 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
 }
 ```
 
-`details` is the recorded text: JSON for most actions, plain text for some older console-account entries. `member_uuid` and `member_label` are set on door grant entries, whose resource is the door. `actor_type` is `system` for automatic actions (expiry, stale capture cleanup), with no actor UUID.
+`details` is the recorded text: JSON for most actions, plain text for some older console-account entries. `credential_id` is set on door grant entries, whose resource is the door. `actor_type` is `system` for automatic actions (expiry, stale capture cleanup), with no actor UUID.
 
 ---
 
@@ -796,9 +793,9 @@ Requires a session. Reports whether access-event audit writes are failing and wh
 
 ---
 
-### Account Member Link
+### Accounts hold no credential
 
-An account may be linked to a member identity via `member_uuid` in `admin_users`. This link is used to resolve grant scope for `door_auth.grant_held`; it does not involve RFID badge registration on the account itself.
+A console account is a person with a username and password. It is never linked to a credential and opens no door; credentials are cards, and who holds one is known only to the external system that maps credential IDs to people.
 
 ---
 
@@ -818,9 +815,9 @@ An account may be linked to a member identity via `member_uuid` in `admin_users`
 | `PORTUNUS_KNOWN_MODULES` | (empty) | CSV of module IDs for dev seeding |
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat record retention |
 | `PORTUNUS_PRUNE_INTERVAL_HOURS` | `6` | Pruner run interval |
-| `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the member expiry worker runs |
-| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a member may wait for a door (state `created`) before it is archived (`0` disables) |
-| `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` | `7` | Days a member stays `inactive` before it is archived and its grants revoked (`0` disables) |
+| `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the credential expiry worker runs |
+| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a credential may wait for a door (state `created`) before it is archived (`0` disables) |
+| `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS` | `7` | Days a credential stays `inactive` before it is archived and its grants revoked (`0` disables) |
 | `PORTUNUS_MODULE_STALE_AFTER_SECONDS` | `120` | Seconds after a module's last contact before the admin dashboard shows it as stale. Firmware sends a heartbeat every 10 s by default. Must be at least `1` |
 | `PORTUNUS_GRPC_ADDR` | (empty — disabled) | gRPC listen address (e.g. `:50051`) |
 
@@ -851,18 +848,16 @@ curl -s -c cookies.txt -X POST http://localhost:8080/admin/v1/login \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "<new>"}' | jq .
 
-# Enroll a card: create a member, attach the UID, grant door_main
-UUID=$(curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members \
-  -H "Content-Type: application/json" -d '{}' | jq -r .member.uuid)
-curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/members/$UUID/credential \
-  -H "Content-Type: application/json" -d '{"credential_id": "04:A3:2B:1C"}' | jq .
-curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/doors/door_main/authorizations \
-  -H "Content-Type: application/json" -d "{\"member_uuid\": \"$UUID\"}" | jq .
+# Enroll a card, then grant it door_main
+CRED=$(curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/credentials \
+  -H "Content-Type: application/json" -d '{"card_uid": "04:A3:2B:1C"}' | jq -r .credential.credential_id)
+curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/doors/door_main/grants \
+  -H "Content-Type: application/json" -d "{\"credential_id\": \"$CRED\"}" | jq .
 
 # Simulate the door's access request (no HMAC in local mode): granted, credential_allowed
 curl -s -X POST http://localhost:8080/v1/access_request \
   -H "Content-Type: application/json" \
-  -d '{"module_id": "door-001", "credential_id": "04:A3:2B:1C"}' | jq .
+  -d '{"module_id": "door-001", "card_uid": "04:A3:2B:1C"}' | jq .
 ```
 
 For browser-based management, navigate to `http://localhost:8080/admin/ui/`.

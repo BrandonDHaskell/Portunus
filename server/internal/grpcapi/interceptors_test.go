@@ -38,7 +38,7 @@ func sign(req interface{}, secret string) string {
 	case *pb.AccessRequest:
 		proj = fmt.Sprintf("access|%s|%s|%s|%s",
 			m.ModuleId,
-			m.CredentialId,
+			m.CardUid,
 			hex.EncodeToString(m.Nonce),
 			m.RequestedAt,
 		)
@@ -73,16 +73,16 @@ func assertCode(t *testing.T, err error, want codes.Code) {
 
 // freshAccessRequest returns an AccessRequest with a unique nonce and a
 // current timestamp — the minimum valid payload for replay-protected requests.
-func freshAccessRequest(moduleID, credentialID string) *pb.AccessRequest {
+func freshAccessRequest(moduleID, cardUID string) *pb.AccessRequest {
 	nonce := make([]byte, 16)
 	for i := range nonce {
 		nonce[i] = byte(i + 1) // deterministic but unique per test call if args differ
 	}
 	return &pb.AccessRequest{
-		ModuleId:     moduleID,
-		CredentialId: credentialID,
-		Nonce:        nonce,
-		RequestedAt:  time.Now().UTC().Format(time.RFC3339Nano),
+		ModuleId:    moduleID,
+		CardUid:     cardUID,
+		Nonce:       nonce,
+		RequestedAt: time.Now().UTC().Format(time.RFC3339Nano),
 	}
 }
 
@@ -340,7 +340,7 @@ func TestHMACInterceptor_ReportsFailuresPerModule(t *testing.T) {
 
 // Provision requests carry replay protection like access requests: a nonce is
 // required, and a replayed one is refused. A replay could otherwise enroll a
-// card again or bring back a member who has lapsed again.
+// card again or bring back a credential who has lapsed again.
 func TestHMACInterceptor_ProvisionReplayProtection(t *testing.T) {
 	store := replay.NewStore(time.Minute)
 	interceptor := grpcapi.HMACInterceptor(testHMACSecret, store, nil)

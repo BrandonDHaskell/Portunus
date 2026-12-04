@@ -270,7 +270,7 @@ func TestAdminUserService_SetEnabled_ExpiredAdminNotCounted(t *testing.T) {
 	}
 }
 
-// ── SetMemberLink ─────────────────────────────────────────────────────────────
+// ── SetCredentialLink ─────────────────────────────────────────────────────────────
 
 // ── Target privilege guard (no acting on a more-privileged account) ──────────
 

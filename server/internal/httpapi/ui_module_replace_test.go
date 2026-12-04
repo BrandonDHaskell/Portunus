@@ -7,7 +7,7 @@ import (
 	"testing"
 )
 
-// Replacing the front reader's hardware keeps everyone's access: the member
+// Replacing the front reader's hardware keeps everyone's access: the credential
 // granted on the door opens it through the new module with no new grant, and
 // the old module is no longer trusted.
 func TestUIReplaceModule_KeepsDoorAccess(t *testing.T) {

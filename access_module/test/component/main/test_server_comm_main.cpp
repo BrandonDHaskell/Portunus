@@ -153,7 +153,7 @@ static grpc_fake_responder access_responder(bool granted, const char *reason, Si
         char nonce_hex[33];
         proto_hex_lower(req.nonce.bytes, req.nonce.size, nonce_hex, sizeof nonce_hex);
         char proj[PROTO_RESPONSE_PROJECTION_CAP];
-        access_response_projection(proj, sizeof proj, req.module_id, req.credential_id,
+        access_response_projection(proj, sizeof proj, req.module_id, req.card_uid,
                                    nonce_hex, sig == Sig::WRONG ? !granted : granted);
         if (sig != Sig::MISSING) reply.sig = hmac_hex(proj);
         return reply;
@@ -484,7 +484,7 @@ static void sync_clock(void) {
 static void assert_denied(const portunus_event_t &e, const char *reason) {
     TEST_ASSERT_EQUAL(EVENT_ACCESS_DENIED, e.id);
     TEST_ASSERT_EQUAL_STRING(reason, e.payload.access_decision.reason);
-    TEST_ASSERT_EQUAL_STRING(card_log_id().c_str(), e.payload.access_decision.credential_id);
+    TEST_ASSERT_EQUAL_STRING(card_log_id().c_str(), e.payload.access_decision.card_fingerprint);
     TEST_ASSERT_FALSE(e.payload.access_decision.granted);
 }
 
@@ -535,7 +535,7 @@ void test_deinit_denies_queued_cards(void) {
     for (size_t i = 0; event_bus_fake_copy(i, &e); ++i) {
         if (e.id == EVENT_ACCESS_DENIED &&
             strcmp(e.payload.access_decision.reason, "shutdown") == 0) {
-            TEST_ASSERT_EQUAL_STRING(card_log_id().c_str(), e.payload.access_decision.credential_id);
+            TEST_ASSERT_EQUAL_STRING(card_log_id().c_str(), e.payload.access_decision.card_fingerprint);
             ++shutdown;
         }
     }
@@ -633,7 +633,7 @@ void test_signed_decisions(void) {
     TEST_ASSERT_TRUE(e.payload.access_decision.granted);
     TEST_ASSERT_TRUE(e.payload.access_decision.known);
     TEST_ASSERT_EQUAL_STRING("credential_allowed", e.payload.access_decision.reason);
-    TEST_ASSERT_EQUAL_STRING(card_log_id().c_str(), e.payload.access_decision.credential_id);
+    TEST_ASSERT_EQUAL_STRING(card_log_id().c_str(), e.payload.access_decision.card_fingerprint);
 
     tearDown();
     setUp();
@@ -825,7 +825,7 @@ void test_provision_round_trip(void) {
     TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
     portunus_v1_ProvisionCredentialResponse r = portunus_v1_ProvisionCredentialResponse_init_zero;
     r.status = portunus_v1_ProvisionStatus_PROVISION_STATUS_ENROLLED;
-    snprintf(r.member_uuid, sizeof r.member_uuid, "%s", "11111111-2222-3333-4444-555555555555");
+    snprintf(r.credential_id, sizeof r.credential_id, "%s", "11111111-2222-3333-4444-555555555555");
     grpc_fake_reply reply;
     reply.body = encode(portunus_v1_ProvisionCredentialResponse_fields, r);
     grpc_fake_push_reply(PROVISION_RPC, reply);
@@ -834,7 +834,7 @@ void test_provision_round_trip(void) {
     TEST_ASSERT_EQUAL(EVENT_PROVISION_SUCCESS, e.id);
     TEST_ASSERT_EQUAL(PROVISION_RESULT_ENROLLED, e.payload.provision_result.reason);
     TEST_ASSERT_EQUAL_STRING("11111111-2222-3333-4444-555555555555",
-                             e.payload.provision_result.member_uuid);
+                             e.payload.provision_result.credential_id);
 
     const std::vector<grpc_fake_call> calls = calls_to(PROVISION_RPC);
     TEST_ASSERT_EQUAL_size_t(1, calls.size());

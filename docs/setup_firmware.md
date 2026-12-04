@@ -25,12 +25,12 @@ The standard door-control module. Provides:
 
 ### PROVISIONING_CONSOLE
 
-The PEU (provisioning/enrollment unit), where an existing member sponsors a new one, or brings back one who went inactive. No door-strike hardware required. Provides:
+The PEU (provisioning/enrollment unit), where an existing credential sponsors a new one, or brings back one who went inactive. No door-strike hardware required. Provides:
 
 - MFRC522 RFID credential reading over SPI
 - an optional arm button that wakes the console, starts the sponsor flow, and cancels it
 - WiFi station connectivity
-- a `ProvisioningFSM` that reads the sponsor's card, the member's card and the sponsor's card again, then sends both raw UIDs to the server (`ProvisionCredential` over gRPC, with a nonce and timestamp); the server hashes them with the same `HashCredentialID` the door lookup uses, and enrolls the member (waiting for a door, which an account grants) or brings back a lapsed one
+- a `ProvisioningFSM` that reads the sponsor's card, the credential's card and the sponsor's card again, then sends both raw UIDs to the server (`ProvisionCredential` over gRPC, with a nonce and timestamp); the server hashes them with the same `HashCardUID` the door lookup uses, and enrolls the credential (waiting for a door, which an account grants) or brings back a lapsed one
 - HMAC-SHA256 request signing
 
 ---
@@ -372,7 +372,7 @@ When `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` is selected, a **PEU Settings**
 |---|---|---|---|
 | `PORTUNUS_PROVISION_TIMEOUT_MS` | int | `30000` | How long (ms) the console waits for the server's answer to a capture before showing the error pattern and returning to Idle (or Armed without an arm button). Range: 5000 to 120000. |
 
-The arm button (`PORTUNUS_ENABLE_ARM_BUTTON` and its pin and idle/arm timeouts) is configured in the same menu tree. The console needs no operator identity or role: who may approve a capture is decided on the server.
+The arm button (`PORTUNUS_ENABLE_ARM_BUTTON` and its pin and idle/arm timeouts) is configured in the same menu tree. The console needs no operator identity or role: the server checks the sponsor and copies the sponsor's doors to the new card.
 
 ### Feature Toggles
 
@@ -608,10 +608,10 @@ On a healthy build with WiFi enabled, the common startup sequence is:
 
 ### PROVISIONING_CONSOLE runtime behavior
 
-States: `SLEEP`, `IDLE`, `ARMED` (waiting for the sponsor), `AWAIT_MEMBER`, `AWAIT_CONFIRM`, `CAPTURE_SEND`, `RESULT` (see `core/provisioning_fsm/include/provisioning_fsm.hpp`).
+States: `SLEEP`, `IDLE`, `ARMED` (waiting for the sponsor), `AWAIT_CREDENTIAL`, `AWAIT_CONFIRM`, `CAPTURE_SEND`, `RESULT` (see `core/provisioning_fsm/include/provisioning_fsm.hpp`).
 
 - the arm button wakes the console from `SLEEP` to `IDLE`, and a press in `IDLE` starts the flow (`ARMED`); a press in any waiting step cancels it
-- the sponsor scans (`AWAIT_MEMBER`), the member scans (`AWAIT_CONFIRM`; the sponsor's own card is ignored here), and the sponsor scans again to confirm, which publishes `EVENT_PROVISION_REQUEST` with both raw UIDs and moves to `CAPTURE_SEND`. Any other card at the confirm step cancels, with the cancelled pattern
+- the sponsor scans (`AWAIT_CREDENTIAL`), the credential scans (`AWAIT_CONFIRM`; the sponsor's own card is ignored here), and the sponsor scans again to confirm, which publishes `EVENT_PROVISION_REQUEST` with both raw UIDs and moves to `CAPTURE_SEND`. Any other card at the confirm step cancels, with the cancelled pattern
 - each waiting step times out after `PORTUNUS_ARM_TIMEOUT_MS` and forgets the cards it read
 - `server_comm` syncs the clock if needed (the request must carry `requested_at`), sends a `ProvisionCredential` gRPC call and publishes `EVENT_PROVISION_SUCCESS` (enrolled or reactivated) or `EVENT_PROVISION_FAILED`
 - the FSM shows the result (`RESULT`), then returns to `IDLE`; with no answer within `PORTUNUS_PROVISION_TIMEOUT_MS` it shows the error pattern instead
@@ -622,12 +622,12 @@ Feedback, by `feedback_type_t` (the LED driver's patterns; a builder's own `IFee
 | Step | Feedback |
 |---|---|
 | Waiting for the sponsor | `PEU_ARMED_CAPTURE` |
-| Waiting for the member | `PEU_AWAIT_MEMBER` |
+| Waiting for the credential | `PEU_AWAIT_CREDENTIAL` |
 | Waiting for the sponsor to confirm | `PEU_AWAIT_CONFIRM` |
 | Sending | `CARD_READ` |
 | Enrolled or reactivated | `PEU_RESULT_SUCCESS` |
 | Card already in use | `PEU_RESULT_DUPLICATE` |
-| Sponsor not active, member needs an account, or refused | `PEU_RESULT_UNAUTHORIZED` |
+| Sponsor not active, credential needs an account, or refused | `PEU_RESULT_UNAUTHORIZED` |
 | Cancelled at the confirm step | `PEU_RESULT_CANCELLED` |
 | No answer or a transport error | `PEU_RESULT_ERROR` |
 

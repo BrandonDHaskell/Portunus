@@ -57,25 +57,26 @@ type ProvisionStatus int32
 
 const (
 	ProvisionStatus_PROVISION_STATUS_UNSPECIFIED ProvisionStatus = 0
-	// credential_hash is already assigned to an active member.
+	// The card is already enrolled and active.
 	ProvisionStatus_PROVISION_STATUS_DUPLICATE_ACTIVE ProvisionStatus = 2
-	// credential_hash exists but belongs to an expired or archived member.
+	// The card is already enrolled, inactive or archived.
 	ProvisionStatus_PROVISION_STATUS_DUPLICATE_INACTIVE ProvisionStatus = 3
-	// credential_hash is attached to a pending_authorization record.
+	// The card is already enrolled and has not scanned yet.
 	ProvisionStatus_PROVISION_STATUS_DUPLICATE_PENDING ProvisionStatus = 4
 	// Request denied (PEU gate, module type check).
 	ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED ProvisionStatus = 5
-	// Retired: the unsponsored capture path created a member awaiting
+	// Retired: the unsponsored capture path created a record awaiting
 	// approval. Old firmware may still decode it; the server no longer sends it.
 	ProvisionStatus_PROVISION_STATUS_PENDING_CREATED ProvisionStatus = 7
-	// Sponsored enrollment: a new member was created, waiting for a door.
+	// Sponsored enrollment: a new credential was created with a copy of the
+	// sponsor's doors, or with none if the sponsor holds none.
 	ProvisionStatus_PROVISION_STATUS_ENROLLED ProvisionStatus = 8
-	// Sponsored reactivation: a member inactive from no recent scans is back,
+	// Sponsored reactivation: a credential inactive from no recent scans is back,
 	// with its doors.
 	ProvisionStatus_PROVISION_STATUS_REACTIVATED ProvisionStatus = 9
-	// The sponsor card is unknown, disabled, or not an active member.
+	// The sponsor card is unknown, disabled, or not an active credential.
 	ProvisionStatus_PROVISION_STATUS_SPONSOR_NOT_ACTIVE ProvisionStatus = 10
-	// The member card belongs to a member a sponsor cannot bring back: inactive
+	// The new card belongs to a credential a sponsor cannot bring back: inactive
 	// after a hard expiry or with its expiry passed, archived, or disabled. An
 	// account must reactivate or restore it.
 	ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE ProvisionStatus = 11
@@ -365,8 +366,10 @@ type AccessRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Unique identifier for the access module (required).
 	ModuleId string `protobuf:"bytes,1,opt,name=module_id,json=moduleId,proto3" json:"module_id,omitempty"`
-	// Hex-encoded credential UID, e.g. "04:A3:2B:1C" (required).
-	CredentialId string `protobuf:"bytes,2,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	// The card's raw UID, hex-encoded, e.g. "04:A3:2B:1C" (required). Renamed
+	// from credential_id, keeping its number: "credential ID" now names the
+	// server's opaque credential record ID, which a device never sees.
+	CardUid string `protobuf:"bytes,2,opt,name=card_uid,json=cardUid,proto3" json:"card_uid,omitempty"`
 	// Reed-switch state at the moment of the read.
 	DoorClosed *bool `protobuf:"varint,3,opt,name=door_closed,json=doorClosed,proto3,oneof" json:"door_closed,omitempty"`
 	// Device-local timestamp of the read (ISO 8601 / RFC 3339).
@@ -419,9 +422,9 @@ func (x *AccessRequest) GetModuleId() string {
 	return ""
 }
 
-func (x *AccessRequest) GetCredentialId() string {
+func (x *AccessRequest) GetCardUid() string {
 	if x != nil {
-		return x.CredentialId
+		return x.CardUid
 	}
 	return ""
 }
@@ -464,14 +467,14 @@ type AccessResponse struct {
 	//
 	//	| "module_not_access_point" | "module_unassigned" | "door_retired"
 	//	| "credential_not_found"
-	//	| "member_expired" | "member_suspended" | "member_archived"
-	//	| "member_disabled" | "member_pending" | "member_not_provisioned"
-	//	| "credential_not_authorized"
+	//	| "credential_created" | "credential_inactive" | "credential_archived"
+	//	| "credential_disabled" | "credential_not_authorized"
 	//	| "authorization_revoked" | "authorization_expired"
+	//	| "schedule_empty" | "outside_schedule"
 	//
 	// Longest value: "invalid_credential_format" | "credential_not_authorized" (25 chars).
 	// Nanopb max_size:33 (32 chars + NUL) — never add a reason longer than 32.
-	// Note: "module_lookup_error", "member_lookup_error" and
+	// Note: "module_lookup_error", "credential_lookup_error" and
 	// "service_misconfigured" appear in the
 	// audit log only; the service returns an error to the transport in those
 	// cases and does not populate this field.
@@ -557,7 +560,7 @@ func (x *AccessResponse) GetServerTime() string {
 }
 
 // Sent by a provisioning console (capture path only).
-// The device sends raw RFID UID bytes for the new member's card; the server
+// The device sends raw RFID UID bytes for the new card; the server
 // applies HMAC-SHA256 and parks the credential as pending_authorization.
 //
 // Server Go equivalent: types.ProvisionCredentialRequest
@@ -565,10 +568,10 @@ type ProvisionCredentialRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Module ID of the provisioning console.
 	ModuleId string `protobuf:"bytes,2,opt,name=module_id,json=moduleId,proto3" json:"module_id,omitempty"`
-	// Raw RFID UID bytes read from the new-member card (1–10 bytes).
+	// Raw RFID UID bytes read from the new card (1–10 bytes).
 	// The server computes HMAC-SHA256(secret, credential_uid) before storing.
 	CredentialUid []byte `protobuf:"bytes,5,opt,name=credential_uid,json=credentialUid,proto3" json:"credential_uid,omitempty"`
-	// Raw RFID UID bytes of the sponsor: an active member who scanned first
+	// Raw RFID UID bytes of the sponsor: an active credential that scanned first
 	// and confirmed by scanning again (1-10 bytes). Required: a request
 	// without a sponsor is refused (UNAUTHORIZED). Hashed like credential_uid.
 	SponsorCredentialUid []byte `protobuf:"bytes,8,opt,name=sponsor_credential_uid,json=sponsorCredentialUid,proto3" json:"sponsor_credential_uid,omitempty"`
@@ -652,9 +655,10 @@ func (x *ProvisionCredentialRequest) GetRequestedAt() string {
 // Server Go equivalent: types.ProvisionCredentialResponse
 type ProvisionCredentialResponse struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
-	// UUID assigned to the new member record.  Non-empty on PENDING_CREATED.
-	MemberUuid string          `protobuf:"bytes,1,opt,name=member_uuid,json=memberUuid,proto3" json:"member_uuid,omitempty"`
-	Status     ProvisionStatus `protobuf:"varint,2,opt,name=status,proto3,enum=portunus.v1.ProvisionStatus" json:"status,omitempty"`
+	// The new or reactivated credential's opaque ID (a UUID), the key an
+	// external system uses for it. Renamed from member_uuid, keeping its number.
+	CredentialId string          `protobuf:"bytes,1,opt,name=credential_id,json=credentialId,proto3" json:"credential_id,omitempty"`
+	Status       ProvisionStatus `protobuf:"varint,2,opt,name=status,proto3,enum=portunus.v1.ProvisionStatus" json:"status,omitempty"`
 	// Human-readable detail for duplicate/error cases (operator display).
 	Detail        string `protobuf:"bytes,3,opt,name=detail,proto3" json:"detail,omitempty"`
 	unknownFields protoimpl.UnknownFields
@@ -691,9 +695,9 @@ func (*ProvisionCredentialResponse) Descriptor() ([]byte, []int) {
 	return file_portunus_v1_portunus_proto_rawDescGZIP(), []int{5}
 }
 
-func (x *ProvisionCredentialResponse) GetMemberUuid() string {
+func (x *ProvisionCredentialResponse) GetCredentialId() string {
 	if x != nil {
-		return x.MemberUuid
+		return x.CredentialId
 	}
 	return ""
 }
@@ -742,10 +746,10 @@ const file_portunus_v1_portunus_proto_rawDesc = "" +
 	"\x05known\x18\x02 \x01(\bR\x05known\x12\x1b\n" +
 	"\tmodule_id\x18\x03 \x01(\tR\bmoduleId\x12\x1f\n" +
 	"\vserver_time\x18\x04 \x01(\tR\n" +
-	"serverTime\"\xc0\x01\n" +
+	"serverTime\"\xb6\x01\n" +
 	"\rAccessRequest\x12\x1b\n" +
-	"\tmodule_id\x18\x01 \x01(\tR\bmoduleId\x12#\n" +
-	"\rcredential_id\x18\x02 \x01(\tR\fcredentialId\x12$\n" +
+	"\tmodule_id\x18\x01 \x01(\tR\bmoduleId\x12\x19\n" +
+	"\bcard_uid\x18\x02 \x01(\tR\acardUid\x12$\n" +
 	"\vdoor_closed\x18\x03 \x01(\bH\x00R\n" +
 	"doorClosed\x88\x01\x01\x12!\n" +
 	"\frequested_at\x18\x04 \x01(\tR\vrequestedAt\x12\x14\n" +
@@ -765,10 +769,9 @@ const file_portunus_v1_portunus_proto_rawDesc = "" +
 	"\x16sponsor_credential_uid\x18\b \x01(\fR\x14sponsorCredentialUid\x12\x14\n" +
 	"\x05nonce\x18\t \x01(\fR\x05nonce\x12!\n" +
 	"\frequested_at\x18\n" +
-	" \x01(\tR\vrequestedAtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\roperator_uuidR\x0fcredential_hashR\arole_idR\x17operator_credential_uidR\x0eprovision_mode\"\x8c\x01\n" +
-	"\x1bProvisionCredentialResponse\x12\x1f\n" +
-	"\vmember_uuid\x18\x01 \x01(\tR\n" +
-	"memberUuid\x124\n" +
+	" \x01(\tR\vrequestedAtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\roperator_uuidR\x0fcredential_hashR\arole_idR\x17operator_credential_uidR\x0eprovision_mode\"\x90\x01\n" +
+	"\x1bProvisionCredentialResponse\x12#\n" +
+	"\rcredential_id\x18\x01 \x01(\tR\fcredentialId\x124\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1c.portunus.v1.ProvisionStatusR\x06status\x12\x16\n" +
 	"\x06detail\x18\x03 \x01(\tR\x06detail*\xcb\x03\n" +
 	"\x0fProvisionStatus\x12 \n" +

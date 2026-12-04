@@ -35,15 +35,15 @@ bool proto_heartbeat_projection(char *buf, size_t cap, const char *module_id, ui
 }
 
 bool proto_access_projection(char *buf, size_t cap, const char *module_id,
-                             const char *credential_id, const char *nonce_hex,
+                             const char *card_uid, const char *nonce_hex,
                              const char *requested_at)
 {
-    if (!usable(buf, cap) || module_id == nullptr || credential_id == nullptr ||
+    if (!usable(buf, cap) || module_id == nullptr || card_uid == nullptr ||
         nonce_hex == nullptr || requested_at == nullptr) {
         return false;
     }
     return fit(buf, cap, snprintf(buf, cap, "access|%s|%s|%s|%s",
-                                  module_id, credential_id, nonce_hex, requested_at));
+                                  module_id, card_uid, nonce_hex, requested_at));
 }
 
 bool proto_hex_lower(const uint8_t *bytes, size_t n, char *out, size_t cap)
@@ -83,15 +83,15 @@ bool proto_provision_projection(char *buf, size_t cap, const char *module_id,
 }
 
 bool access_response_projection(char *buf, size_t cap, const char *module_id,
-                                const char *credential_id, const char *nonce_hex,
+                                const char *card_uid, const char *nonce_hex,
                                 bool granted)
 {
-    if (!usable(buf, cap) || module_id == nullptr || credential_id == nullptr ||
+    if (!usable(buf, cap) || module_id == nullptr || card_uid == nullptr ||
         nonce_hex == nullptr) {
         return false;
     }
     return fit(buf, cap, snprintf(buf, cap, "access_resp|%s|%s|%s|%d",
-                                  module_id, credential_id, nonce_hex, granted ? 1 : 0));
+                                  module_id, card_uid, nonce_hex, granted ? 1 : 0));
 }
 
 /* ── Access-decision signature ────────────────────────────────────────────── */
@@ -116,7 +116,7 @@ bool proto_sig_hex_equal(const char *a, const char *b)
 
 const char *access_check_response_sig(proto_hmac_fn hmac, void *hmac_ctx,
                                       const char *received_sig, const char *module_id,
-                                      const char *credential_id, const char *nonce_hex,
+                                      const char *card_uid, const char *nonce_hex,
                                       bool granted)
 {
     if (received_sig == nullptr || received_sig[0] == '\0') {
@@ -124,7 +124,7 @@ const char *access_check_response_sig(proto_hmac_fn hmac, void *hmac_ctx,
     }
     char proj[PROTO_RESPONSE_PROJECTION_CAP];
     if (hmac == nullptr ||
-        !access_response_projection(proj, sizeof(proj), module_id, credential_id,
+        !access_response_projection(proj, sizeof(proj), module_id, card_uid,
                                     nonce_hex, granted)) {
         return "sig_compute_error";
     }
@@ -142,7 +142,7 @@ void proto_fill_decision(event_access_decision_t *out, const char *log_id,
 {
     memset(out, 0, sizeof(*out));
     if (log_id != nullptr) {
-        strncpy(out->credential_id, log_id, sizeof(out->credential_id) - 1);
+        strncpy(out->card_fingerprint, log_id, sizeof(out->card_fingerprint) - 1);
     }
     if (reason != nullptr) {
         strncpy(out->reason, reason, sizeof(out->reason) - 1);

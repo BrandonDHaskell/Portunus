@@ -38,86 +38,87 @@ func (f uiFixture) expect404(path string, form url.Values) {
 	}
 }
 
-func (f uiFixture) memberRec(uuid string) *store.MemberAccessRecord {
+func (f uiFixture) credentialRec(uuid string) *store.CredentialRecord {
 	f.t.Helper()
-	rec, err := f.Members.GetMember(context.Background(), uuid)
+	rec, err := f.Credentials.GetCredential(context.Background(), uuid)
 	if err != nil {
 		f.t.Fatal(err)
 	}
 	return rec
 }
 
-// ── members ──────────────────────────────────────────────────────────────────
+// ── credentials ──────────────────────────────────────────────────────────────────
 
-func TestUIMembers_ProvisionEdit(t *testing.T) {
+func TestUICredentials_ProvisionEdit(t *testing.T) {
 	f := newUIFixture(t)
 
-	f.expectFlash("/admin/ui/members", url.Values{"expires_at": {"31/12/2030"}}, "/admin/ui/members/new", "error", "Invalid expiry date")
-	f.expectFlash("/admin/ui/members", url.Values{"inactivity_limit_days": {"0"}}, "/admin/ui/members/new", "error", "positive number")
+	f.expectFlash("/admin/ui/credentials", url.Values{"card_uid": {"bad"}}, "/admin/ui/credentials/new", "error", "Invalid card UID")
+	f.expectFlash("/admin/ui/credentials", url.Values{"card_uid": {"04:55:66:77"}, "expires_at": {"31/12/2030"}}, "/admin/ui/credentials/new", "error", "Invalid expiry date")
+	f.expectFlash("/admin/ui/credentials", url.Values{"card_uid": {"04:55:66:77"}, "inactivity_limit_days": {"0"}}, "/admin/ui/credentials/new", "error", "positive number")
 
-	dest, _, kind := f.submit("/admin/ui/members", url.Values{"inactivity_limit_days": {"30"}})
-	newUUID := strings.TrimPrefix(dest, "/admin/ui/members/")
-	if kind != "success" || newUUID == dest || f.memberRec(newUUID).State != store.MemberStateCreated {
+	dest, _, kind := f.submit("/admin/ui/credentials", url.Values{"card_uid": {"04:55:66:77"}, "inactivity_limit_days": {"30"}})
+	newUUID := strings.TrimPrefix(dest, "/admin/ui/credentials/")
+	if kind != "success" || newUUID == dest || f.credentialRec(newUUID).State != store.CredentialStateCreated {
 		t.Fatalf("provision -> %s [%s]", dest, kind)
 	}
-	// There is no approval step any more: the member page offers a door
+	// There is no approval step any more: the credential page offers a door
 	// grant instead, and the old approve route is gone.
-	_, page := f.getPage("/admin/ui/members/"+newUUID, f.Admin)
-	if strings.Contains(page, "/approve") || !strings.Contains(page, `action="/admin/ui/members/`+newUUID+`/authorizations"`) {
-		t.Error("member page should offer a door grant and no approval")
+	_, page := f.getPage("/admin/ui/credentials/"+newUUID, f.Admin)
+	if strings.Contains(page, "/approve") || !strings.Contains(page, `action="/admin/ui/credentials/`+newUUID+`/grants"`) {
+		t.Error("credential page should offer a door grant and no approval")
 	}
-	if resp := f.postForm("/admin/ui/members/"+newUUID+"/approve", url.Values{"inactivity_limit_days": {"30"}}, f.Admin); resp.StatusCode == http.StatusSeeOther {
+	if resp := f.postForm("/admin/ui/credentials/"+newUUID+"/approve", url.Values{"inactivity_limit_days": {"30"}}, f.Admin); resp.StatusCode == http.StatusSeeOther {
 		t.Errorf("the retired UI approve route still answers: %d", resp.StatusCode)
 	}
 
-	edit := "/admin/ui/members/" + newUUID + "/edit"
+	edit := "/admin/ui/credentials/" + newUUID + "/edit"
 	f.expectFlash(edit, url.Values{"expires_at": {"2030-13-01"}}, edit, "error", "Invalid expiry date")
-	f.expectFlash(edit, url.Values{"expires_at": {"2030-06-01"}, "inactivity_limit_days": {"60"}}, "/admin/ui/members/"+newUUID, "success", "Member updated")
-	rec := f.memberRec(newUUID)
+	f.expectFlash(edit, url.Values{"expires_at": {"2030-06-01"}, "inactivity_limit_days": {"60"}}, "/admin/ui/credentials/"+newUUID, "success", "Credential updated")
+	rec := f.credentialRec(newUUID)
 	if rec.ExpiresAt == nil || rec.ExpiresAt.Format("2006-01-02") != "2030-06-01" || rec.InactivityLimitDays == nil || *rec.InactivityLimitDays != 60 {
 		t.Fatalf("policy not stored: expires=%v inactivity=%v", rec.ExpiresAt, rec.InactivityLimitDays)
 	}
 }
 
-func TestUIMembers_DisableEnableArchiveAtTheDoor(t *testing.T) {
+func TestUICredentials_DisableEnableArchiveAtTheDoor(t *testing.T) {
 	f := newUIFixture(t)
-	base := "/admin/ui/members/" + f.member
+	base := "/admin/ui/credentials/" + f.credential
 
 	f.expectFlash(base+"/disable", nil, base, "success", "disabled")
-	if d := f.decide("ac-0000000000a1", "04:A3:2B:1C"); d.Granted || d.Reason != "member_disabled" {
+	if d := f.decide("ac-0000000000a1", "04:A3:2B:1C"); d.Granted || d.Reason != "credential_disabled" {
 		t.Fatalf("after UI disable: %+v", d)
 	}
 	f.expectFlash(base+"/enable", nil, base, "success", "enabled")
 	if d := f.decide("ac-0000000000a1", "04:A3:2B:1C"); !d.Granted {
 		t.Fatalf("after UI enable: %+v", d)
 	}
-	f.expectFlash(base+"/archive", nil, "/admin/ui/members", "success", "archived")
-	if d := f.decide("ac-0000000000a1", "04:A3:2B:1C"); d.Granted || d.Reason != "member_archived" {
+	f.expectFlash(base+"/archive", nil, "/admin/ui/credentials", "success", "archived")
+	if d := f.decide("ac-0000000000a1", "04:A3:2B:1C"); d.Granted || d.Reason != "credential_archived" {
 		t.Fatalf("after UI archive: %+v", d)
 	}
 	for _, action := range []string{"disable", "enable", "archive"} {
-		f.expect404("/admin/ui/members/no-such/"+action, nil)
+		f.expect404("/admin/ui/credentials/no-such/"+action, nil)
 	}
 }
 
-func TestUIMembers_GrantRevokeFromMemberPage(t *testing.T) {
+func TestUICredentials_GrantRevokeFromCredentialPage(t *testing.T) {
 	f := newUIFixture(t)
 	f.seedKnownModule("side")
-	base := "/admin/ui/members/" + f.member
+	base := "/admin/ui/credentials/" + f.credential
 
-	f.expectFlash(base+"/authorizations", url.Values{"door_id": {"side"}, "expires_at": {"soon"}}, base, "error", "Invalid expiry date")
-	f.expectFlash(base+"/authorizations", url.Values{"door_id": {"nowhere"}}, base, "error", "Door not found")
-	f.expectFlash(base+"/authorizations", url.Values{"door_id": {"side"}}, base, "success", "granted")
+	f.expectFlash(base+"/grants", url.Values{"door_id": {"side"}, "expires_at": {"soon"}}, base, "error", "Invalid expiry date")
+	f.expectFlash(base+"/grants", url.Values{"door_id": {"nowhere"}}, base, "error", "Door not found")
+	f.expectFlash(base+"/grants", url.Values{"door_id": {"side"}}, base, "success", "granted")
 	if d := f.decide("side", "04:A3:2B:1C"); !d.Granted {
 		t.Fatalf("UI grant not effective at the door: %+v", d)
 	}
-	f.expectFlash(base+"/authorizations", url.Values{"door_id": {"side"}}, base, "error", "already exists")
+	f.expectFlash(base+"/grants", url.Values{"door_id": {"side"}}, base, "error", "already exists")
 
-	f.expectFlash(base+"/authorizations/side/revoke", nil, base, "success", "revoked")
+	f.expectFlash(base+"/grants/side/revoke", nil, base, "success", "revoked")
 	if d := f.decide("side", "04:A3:2B:1C"); d.Granted {
 		t.Fatalf("UI revoke not effective at the door: %+v", d)
 	}
-	f.expectFlash(base+"/authorizations/side/revoke", nil, base, "error", "No active authorization")
+	f.expectFlash(base+"/grants/side/revoke", nil, base, "error", "No active authorization")
 }
 
 // ── modules and doors ────────────────────────────────────────────────────────
@@ -157,7 +158,7 @@ func TestUIModules_CommissionDetailsRevoke(t *testing.T) {
 		t.Fatalf("PEU after details = %q, %q, %v", name, loc, err)
 	}
 
-	// m-9 shares the door with m-1: the member's door grant works on both.
+	// m-9 shares the door with m-1: the credential's door grant works on both.
 	if d := f.decide("ac-0000000000a9", "04:A3:2B:1C"); !d.Granted {
 		t.Fatalf("second reader on the granted door: %+v", d)
 	}
@@ -178,17 +179,17 @@ func TestUIModules_CommissionDetailsRevoke(t *testing.T) {
 
 func TestUIDoors_GrantRevokeFromDoorPage(t *testing.T) {
 	f := newUIFixture(t)
-	other := f.seedActiveMember("eeeeeeee-0000-4000-8000-0000000000f9")
+	other := f.seedActiveCredential("eeeeeeee-0000-4000-8000-0000000000f9")
 	f.enroll(other, "04:00:00:99")
 	base := "/admin/ui/doors/front"
 
-	f.expectFlash(base+"/authorizations", url.Values{"member_uuid": {other}, "expires_at": {"x"}}, base, "error", "Invalid expiry date")
-	f.expectFlash(base+"/authorizations", url.Values{"member_uuid": {other}}, base, "success", "granted")
+	f.expectFlash(base+"/grants", url.Values{"credential_id": {other}, "expires_at": {"x"}}, base, "error", "Invalid expiry date")
+	f.expectFlash(base+"/grants", url.Values{"credential_id": {other}}, base, "success", "granted")
 	if d := f.decide("ac-0000000000a1", "04:00:00:99"); !d.Granted {
 		t.Fatalf("door-page grant not effective: %+v", d)
 	}
-	f.expectFlash(base+"/authorizations/"+other+"/revoke", nil, base, "success", "revoked")
-	f.expectFlash(base+"/authorizations/"+other+"/revoke", nil, base, "error", "No active authorization")
+	f.expectFlash(base+"/grants/"+other+"/revoke", nil, base, "success", "revoked")
+	f.expectFlash(base+"/grants/"+other+"/revoke", nil, base, "error", "No active authorization")
 }
 
 func TestUIDoors_CreateRetire(t *testing.T) {
@@ -217,18 +218,11 @@ func TestUI_ModuleAndDoorRefusalMessages(t *testing.T) {
 	f.expectFlash(mod+"/commission", url.Values{"door_id": {"old"}}, mod, "error", "is retired")
 	f.expectFlash(mod+"/commission", url.Values{"module_type": {"toaster"}}, mod, "error", "Invalid module type")
 
-	f.expectFlash("/admin/ui/doors/old/authorizations", url.Values{"member_uuid": {f.member}}, "/admin/ui/doors/old", "error", "That door is retired")
+	f.expectFlash("/admin/ui/doors/old/grants", url.Values{"credential_id": {f.credential}}, "/admin/ui/doors/old", "error", "That door is retired")
 	front := "/admin/ui/doors/front"
-	f.expectFlash(front+"/authorizations", url.Values{"member_uuid": {"no-such"}}, front, "error", "Member not found")
-	f.expectFlash(front+"/authorizations", url.Values{"member_uuid": {""}}, front, "error", "Member and door are required")
+	f.expectFlash(front+"/grants", url.Values{"credential_id": {"no-such"}}, front, "error", "Credential not found")
+	f.expectFlash(front+"/grants", url.Values{"credential_id": {""}}, front, "error", "Credential and door are required")
 
-	// A held-scope operator with no linked member is out of scope.
-	held := f.sessionWith([]string{permissions.DoorAuthGrantHeld}, false)
-	resp := f.postForm(front+"/authorizations", url.Values{"member_uuid": {f.member}}, held)
-	resp.Body.Close()
-	if dest, msg, kind := flashOf(t, resp); dest != front || kind != "error" || !strings.Contains(msg, "does not currently hold access") {
-		t.Errorf("held grant out of scope: %s [%s] %q", dest, kind, msg)
-	}
 }
 
 // ── roles ────────────────────────────────────────────────────────────────────
@@ -242,7 +236,7 @@ func TestUIRoles_Lifecycle(t *testing.T) {
 	f.expectFlash("/admin/ui/roles/night_shift", url.Values{"name": {"Night Crew"}}, "/admin/ui/roles/night_shift", "success", "updated")
 	f.expectFlash("/admin/ui/roles/operator", url.Values{"name": {"x"}}, "/admin/ui/roles/operator", "error", "System roles cannot be changed")
 
-	perms := url.Values{"permission": {permissions.MemberList, permissions.MemberView}}
+	perms := url.Values{"permission": {permissions.CredentialList, permissions.CredentialView}}
 	f.expectFlash("/admin/ui/roles/night_shift/permissions", perms, "/admin/ui/roles/night_shift", "success", "saved")
 	if got, _ := f.Roles.GetRolePermissions(ctx, "night_shift"); len(got) != 2 {
 		t.Fatalf("permissions stored = %v", got)
@@ -317,7 +311,6 @@ func TestUIUsers_Lifecycle(t *testing.T) {
 		t.Fatalf("expiry stored = %v, want end of 2030-02-01", rec.ExpiresAt)
 	}
 	f.expectFlash(op+"/expiry", url.Values{"expires_at": {""}}, op, "success", "expiry cleared")
-	f.expectFlash(op+"/member", url.Values{"member_uuid": {f.member}}, op, "success", "linked")
 
 	f.expectFlash(op+"/disable", nil, "/admin/ui/users", "success", "disabled")
 	f.expectFlash(op+"/enable", nil, "/admin/ui/users", "success", "enabled")

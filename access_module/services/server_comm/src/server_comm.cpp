@@ -112,15 +112,15 @@ static_assert(portunus_v1_ProvisionCredentialRequest_size <= GRPC_MAX_REQUEST_PA
 static_assert(sizeof(event_access_decision_t::reason) ==
               sizeof(portunus_v1_AccessResponse::reason),
               "decision reason must match AccessResponse.reason");
-static_assert(size_t{CREDENTIAL_UID_MAX_LEN} * 3 <= sizeof(portunus_v1_AccessRequest::credential_id),
-              "a 10-byte UID as XX:..:XX plus NUL must fit AccessRequest.credential_id");
+static_assert(size_t{CREDENTIAL_UID_MAX_LEN} * 3 <= sizeof(portunus_v1_AccessRequest::card_uid),
+              "a 10-byte UID as XX:..:XX plus NUL must fit AccessRequest.card_uid");
 static_assert(CREDENTIAL_UID_MAX_LEN <=
               sizeof(portunus_v1_ProvisionCredentialRequest_credential_uid_t::bytes),
               "ProvisionCredentialRequest.credential_uid must hold the longest UID");
 
-/* "access_resp|" + module_id + | + credential_id + | + 32 hex + | + digit + NUL */
+/* "access_resp|" + module_id + | + card_uid + | + 32 hex + | + digit + NUL */
 static_assert(sizeof("access_resp|") - 1 + sizeof(portunus_v1_AccessRequest::module_id) +
-                  sizeof(portunus_v1_AccessRequest::credential_id) + 32 + 3 <=
+                  sizeof(portunus_v1_AccessRequest::card_uid) + 32 + 3 <=
                   PROTO_RESPONSE_PROJECTION_CAP,
               "PROTO_RESPONSE_PROJECTION_CAP too small for the longest response projection");
 
@@ -430,7 +430,7 @@ static void on_door_event(const portunus_event_t *event, void *ctx)
 #endif
 
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT
-static void publish_access_denied(const char *credential_id, const char *reason);
+static void publish_access_denied(const char *card_fingerprint, const char *reason);
 
 static void on_credential_event(const portunus_event_t *event, void *ctx)
 {
@@ -452,7 +452,7 @@ static void on_credential_event(const portunus_event_t *event, void *ctx)
 
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
 static void publish_provision_result(provision_result_reason_t reason,
-                                     const char *member_uuid, const char *detail);
+                                     const char *credential_id, const char *detail);
 
 static void on_provision_event(const portunus_event_t *event, void *ctx)
 {
@@ -479,15 +479,15 @@ static void on_provision_event(const portunus_event_t *event, void *ctx)
  * response, decode failure) so the user always sees a deny indication
  * rather than the CARD_READ LED stuck on indefinitely.
  *
- * @param credential_id  FNV-1a log fingerprint of the credential (never raw UID).
+ * @param card_fingerprint  FNV-1a log fingerprint of the credential (never raw UID).
  * @param reason         Short reason string for logs / audit trail.
  */
-static void publish_access_denied(const char *credential_id, const char *reason)
+static void publish_access_denied(const char *card_fingerprint, const char *reason)
 {
     portunus_event_t deny;
     memset(&deny, 0, sizeof(deny));
     deny.id = EVENT_ACCESS_DENIED;
-    proto_fill_decision(&deny.payload.access_decision, credential_id, false, false, reason);
+    proto_fill_decision(&deny.payload.access_decision, card_fingerprint, false, false, reason);
     event_bus_publish(&deny);
 }
 #endif /* CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT */
@@ -633,7 +633,7 @@ static void handle_credential(const event_credential_read_t *cred)
     portunus_v1_AccessRequest req = portunus_v1_AccessRequest_init_zero;
 
     strncpy(req.module_id, s_module_id, sizeof(req.module_id) - 1);
-    credential_uid_to_hex(&cred->credential, req.credential_id, sizeof(req.credential_id));
+    credential_uid_to_hex(&cred->credential, req.card_uid, sizeof(req.card_uid));
 
     char req_log_id[CREDENTIAL_LOG_ID_LEN];
     credential_uid_to_log_id(&cred->credential, req_log_id, sizeof(req_log_id));
@@ -664,7 +664,7 @@ static void handle_credential(const event_credential_read_t *cred)
     char nonce_hex[2 * sizeof(req.nonce.bytes) + 1];
     char proj[192];
     if (!proto_hex_lower(req.nonce.bytes, req.nonce.size, nonce_hex, sizeof(nonce_hex)) ||
-        !proto_access_projection(proj, sizeof(proj), req.module_id, req.credential_id,
+        !proto_access_projection(proj, sizeof(proj), req.module_id, req.card_uid,
                                  nonce_hex, req.requested_at)) {
         ESP_LOGE(TAG, "Access projection does not fit");
         publish_access_denied(req_log_id, "encode_error");
@@ -701,7 +701,7 @@ static void handle_credential(const event_credential_read_t *cred)
     /* Verify the server's signature before acting on the decision. It covers
      * this request's nonce, so only a response to this request verifies. */
     const char *sig_problem = access_check_response_sig(hmac_for_protocol, nullptr, resp_sig_hex,
-                                                        req.module_id, req.credential_id,
+                                                        req.module_id, req.card_uid,
                                                         nonce_hex, resp.granted);
     if (sig_problem != nullptr) {
         ESP_LOGE(TAG, "Access response signature check failed (%s), denying", sig_problem);
@@ -732,7 +732,7 @@ static void handle_credential(const event_credential_read_t *cred)
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
 
 static void publish_provision_result(provision_result_reason_t reason,
-                                     const char *member_uuid,
+                                     const char *credential_id,
                                      const char *detail)
 {
     portunus_event_t evt;
@@ -742,9 +742,9 @@ static void publish_provision_result(provision_result_reason_t reason,
              ? EVENT_PROVISION_SUCCESS
              : EVENT_PROVISION_FAILED;
 
-    if (member_uuid) {
-        strncpy(evt.payload.provision_result.member_uuid, member_uuid,
-                sizeof(evt.payload.provision_result.member_uuid) - 1);
+    if (credential_id) {
+        strncpy(evt.payload.provision_result.credential_id, credential_id,
+                sizeof(evt.payload.provision_result.credential_id) - 1);
     }
     evt.payload.provision_result.reason = reason;
     if (detail) {
@@ -760,7 +760,7 @@ static void handle_provision(const event_provision_request_t *req)
      * outside its window, as for access requests. */
     ensure_clock_synced();
 
-    /* Build ProvisionCredentialRequest: the sponsor's card and the member's,
+    /* Build ProvisionCredentialRequest: the sponsor's card and the new card,
      * raw; the server hashes both. */
     portunus_v1_ProvisionCredentialRequest pb_req =
         portunus_v1_ProvisionCredentialRequest_init_zero;
@@ -837,11 +837,11 @@ static void handle_provision(const event_provision_request_t *req)
         return;
     }
 
-    ESP_LOGI(TAG, "Provision response — status=%d member_uuid=%s detail=%s",
-             pb_resp.status, pb_resp.member_uuid, pb_resp.detail);
+    ESP_LOGI(TAG, "Provision response — status=%d credential_id=%s detail=%s",
+             pb_resp.status, pb_resp.credential_id, pb_resp.detail);
 
     publish_provision_result(proto_provision_reason(pb_resp.status),
-                             pb_resp.member_uuid, pb_resp.detail);
+                             pb_resp.credential_id, pb_resp.detail);
 }
 
 #endif /* CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE */

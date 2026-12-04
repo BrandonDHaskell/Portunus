@@ -44,14 +44,15 @@ type UIPageData struct {
 	TempPassword string
 	MustChange   bool
 
-	// Member management pages.
-	Members []types.MemberInfo
-	// MemberLabels maps member UUID to label, for tables that list members
-	// by UUID (a door's grants). Members without a label are absent.
-	MemberLabels   map[string]string
-	Member         *types.MemberInfo
-	Authorizations []types.DoorAuthorizationInfo
-	// ActiveGrantDoors are the doors a member holds an active grant on:
+	// Credential management pages.
+	Credentials    []types.CredentialInfo
+	Credential     *types.CredentialInfo
+	Authorizations []types.DoorGrantInfo
+	// Grant and ScheduleDays are the grant schedule editor's grant and one
+	// row per day, Monday first.
+	Grant        *types.DoorGrantInfo
+	ScheduleDays []UIScheduleDay
+	// ActiveGrantDoors are the doors a credential holds an active grant on:
 	// what archiving them would revoke.
 	ActiveGrantDoors []string
 	// RetireBlockers are a door's active modules, which must be revoked (or
@@ -79,8 +80,8 @@ type UIPageData struct {
 	DeviceAuthFailure *service.DeviceAuthFailure
 	Doors             []types.DoorInfo
 	Door              *types.DoorInfo
-	// PendingBadge is the pending-enrollment count shown on the Members nav
-	// link; 0 hides it (or the session may not list members).
+	// PendingBadge is the pending-enrollment count shown on the Credentials nav
+	// link; 0 hides it (or the session may not list credentials).
 	PendingBadge int
 	// List is a filtered, paged list page's state.
 	List *UIList
@@ -182,8 +183,8 @@ func permGroups() []PermGroup {
 		{"Door Management", []string{"door."}},
 		{"Admin User Management", []string{"admin_user."}},
 		{"Role Management", []string{"role."}},
-		{"Member Management", []string{"member."}},
-		{"Door Access", []string{"door_auth."}},
+		{"Credential Management", []string{"credential."}},
+		{"Door Access", []string{"door_grant."}},
 		{"Logs", []string{"audit_log.", "access_log."}},
 	}
 
@@ -273,27 +274,6 @@ func requireUIPermission(perm string, next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if !sess.HasPermission(perm) {
-			http.Redirect(w, r, "/admin/ui/?flash=Insufficient+permissions&ft=error", http.StatusSeeOther)
-			return
-		}
-		next(w, r)
-	}
-}
-
-// requireUIEitherPermission guards a UI route requiring at least one of perm1
-// or perm2. The service layer performs the actual scope check.
-func requireUIEitherPermission(perm1, perm2 string, next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		sess := sessionFromContext(r.Context())
-		if sess == nil {
-			http.Redirect(w, r, "/admin/ui/login", http.StatusSeeOther)
-			return
-		}
-		if sess.MustChangePW {
-			http.Redirect(w, r, "/admin/ui/change-password", http.StatusSeeOther)
-			return
-		}
-		if !sess.HasPermission(perm1) && !sess.HasPermission(perm2) {
 			http.Redirect(w, r, "/admin/ui/?flash=Insufficient+permissions&ft=error", http.StatusSeeOther)
 			return
 		}

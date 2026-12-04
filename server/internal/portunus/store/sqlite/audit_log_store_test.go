@@ -28,13 +28,13 @@ func TestAuditStore_ListAudit(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	rec("e1", 0, store.AuditEntry{ActorUUID: "adm", Action: "member.create", ResourceType: "member", ResourceID: "alice"})
-	rec("e2", time.Minute, store.AuditEntry{ActorUUID: "adm", Action: "door_auth.granted", ResourceType: "door_authorization", ResourceID: "front", Details: `{"member_uuid":"alice"}`})
-	rec("e3", 2*time.Minute, store.AuditEntry{ActorType: store.ActorTypeSystem, Action: "member.expire", ResourceType: "member_access", ResourceID: "alice"})
+	rec("e1", 0, store.AuditEntry{ActorUUID: "adm", Action: "credential.create", ResourceType: "credential", ResourceID: "alice"})
+	rec("e2", time.Minute, store.AuditEntry{ActorUUID: "adm", Action: "door_grant.granted", ResourceType: "door_grant", ResourceID: "front", Details: `{"credential_id":"alice"}`})
+	rec("e3", 2*time.Minute, store.AuditEntry{ActorType: store.ActorTypeSystem, Action: "credential.expire", ResourceType: "credentials", ResourceID: "alice"})
 	rec("e4", 3*time.Minute, store.AuditEntry{ActorUUID: "ops", Action: "door.register", ResourceType: "door", ResourceID: "front"})
 	// Older console-account entries hold plain text, not JSON, in details.
 	rec("e5", 4*time.Minute, store.AuditEntry{ActorUUID: "ops", Action: "admin_user.created", ResourceType: "admin_user", ResourceID: "u1", Details: "olivia:operator"})
-	rec("e6", 5*time.Minute, store.AuditEntry{ActorUUID: "ops", Action: "door_auth.granted", ResourceType: "door_authorization", ResourceID: "back", Details: `{"member_uuid":"bob"}`, Result: "failure"})
+	rec("e6", 5*time.Minute, store.AuditEntry{ActorUUID: "ops", Action: "door_grant.granted", ResourceType: "door_grant", ResourceID: "back", Details: `{"credential_id":"bob"}`, Result: "failure"})
 
 	ids := func(f store.AuditFilter) []string {
 		t.Helper()
@@ -55,11 +55,11 @@ func TestAuditStore_ListAudit(t *testing.T) {
 	}{
 		{"all, newest first", store.AuditFilter{}, []string{"e6", "e5", "e4", "e3", "e2", "e1"}},
 		{"actor", store.AuditFilter{ActorUUID: "ops"}, []string{"e6", "e5", "e4"}},
-		{"action", store.AuditFilter{Action: "door_auth.granted"}, []string{"e6", "e2"}},
+		{"action", store.AuditFilter{Action: "door_grant.granted"}, []string{"e6", "e2"}},
 		{"result", store.AuditFilter{Result: "failure"}, []string{"e6"}},
-		{"both member resource types", store.AuditFilter{ResourceTypes: []string{"member", "member_access"}, ResourceID: "alice"}, []string{"e3", "e1"}},
+		{"both credential resource types", store.AuditFilter{ResourceTypes: []string{"credential", "credentials"}, ResourceID: "alice"}, []string{"e3", "e1"}},
 		{"one resource type", store.AuditFilter{ResourceTypes: []string{"door"}}, []string{"e4"}},
-		{"member subject includes grants naming them", store.AuditFilter{Subject: &store.AuditSubject{Kind: store.AuditSubjectMember, ID: "alice"}}, []string{"e3", "e2", "e1"}},
+		{"credential subject includes grants naming them", store.AuditFilter{Subject: &store.AuditSubject{Kind: store.AuditSubjectCredential, ID: "alice"}}, []string{"e3", "e2", "e1"}},
 		{"door subject includes grants on it", store.AuditFilter{Subject: &store.AuditSubject{Kind: store.AuditSubjectDoor, ID: "front"}}, []string{"e4", "e2"}},
 		{"admin user subject", store.AuditFilter{Subject: &store.AuditSubject{Kind: store.AuditSubjectAdminUser, ID: "u1"}}, []string{"e5"}},
 		{"since and until", store.AuditFilter{Since: base.Add(time.Minute), Until: base.Add(3 * time.Minute)}, []string{"e3", "e2"}},
@@ -83,11 +83,11 @@ func TestAuditStore_CursorAcrossTies(t *testing.T) {
 	as := sqlitestore.NewAuditStore(conn, w)
 	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	for _, id := range []string{"b", "d", "a", "c", "e"} {
-		if err := as.RecordAuditEntry(ctx, store.AuditEntry{ID: id, OccurredAt: at, Action: "member.create", Result: "success"}); err != nil {
+		if err := as.RecordAuditEntry(ctx, store.AuditEntry{ID: id, OccurredAt: at, Action: "credential.create", Result: "success"}); err != nil {
 			t.Fatal(err)
 		}
 	}
-	if err := as.RecordAuditEntry(ctx, store.AuditEntry{ID: "z", OccurredAt: at.Add(-time.Second), Action: "member.create", Result: "success"}); err != nil {
+	if err := as.RecordAuditEntry(ctx, store.AuditEntry{ID: "z", OccurredAt: at.Add(-time.Second), Action: "credential.create", Result: "success"}); err != nil {
 		t.Fatal(err)
 	}
 	var walked []string
@@ -156,7 +156,7 @@ func TestAuditStore_SameMillisecondKeepsWriteOrder(t *testing.T) {
 	at := time.Date(2026, 12, 1, 12, 0, 0, 0, time.UTC)
 	var written []string
 	for i := range 5 {
-		action := fmt.Sprintf("member.step%d", i)
+		action := fmt.Sprintf("credential.step%d", i)
 		if err := as.RecordAuditEntry(ctx, store.AuditEntry{OccurredAt: at, Action: action}); err != nil {
 			t.Fatal(err)
 		}

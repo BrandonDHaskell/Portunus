@@ -16,15 +16,15 @@ import (
 
 const activityPanelRows = 20
 
-// maxFilterValueLen bounds the door, module and member filters; real values
-// are far shorter (module IDs are 15 characters, member UUIDs 36).
+// maxFilterValueLen bounds the door, module and credential filters; real values
+// are far shorter (module IDs are 15 characters, credential UUIDs 36).
 const maxFilterValueLen = 100
 
 // UIAccessLogTable feeds the shared "accessLogTable" partial. The Hide*
 // fields drop the column a page is already about.
 type UIAccessLogTable struct {
-	Entries                          []types.AccessLogEntry
-	HideDoor, HideModule, HideMember bool
+	Entries                              []types.AccessLogEntry
+	HideDoor, HideModule, HideCredential bool
 }
 
 // UIActivity is a detail page's "Recent activity" panel.
@@ -38,14 +38,13 @@ type UIActivity struct {
 type UIAccessLog struct {
 	Table UIAccessLogTable
 	// Filter echoes the submitted filters back into the form.
-	Filter      url.Values
-	MemberLabel string // label of the filtered member, if any
-	Doors       []types.DoorInfo
-	Modules     []types.ModuleInfo
-	Reasons     []UIReasonOption
-	OlderURL    string // next (older) page; "" on the last page
-	NewestURL   string // back to the first page; "" on the first page
-	Error       string // a malformed filter
+	Filter    url.Values
+	Doors     []types.DoorInfo
+	Modules   []types.ModuleInfo
+	Reasons   []UIReasonOption
+	OlderURL  string // next (older) page; "" on the last page
+	NewestURL string // back to the first page; "" on the first page
+	Error     string // a malformed filter
 }
 
 // UIReasonOption is one choice in the reason filter.
@@ -53,7 +52,7 @@ type UIReasonOption struct{ Code, Text string }
 
 // parseAccessLogQuery reads the access log's filters from a URL query. The
 // UI page and GET /admin/v1/access-events take the same parameters: door,
-// module, member, reason, result (granted or denied), since, until, before,
+// module, credential, reason, result (granted or denied), since, until, before,
 // limit. A malformed value is a *listQueryError.
 func parseAccessLogQuery(q url.Values) (types.AccessLogQuery, error) {
 	lq, err := parseListQuery(q, "granted", "denied")
@@ -80,7 +79,7 @@ func parseAccessLogQuery(q url.Values) (types.AccessLogQuery, error) {
 	for _, f := range []struct {
 		name string
 		dst  *string
-	}{{"door", &out.DoorID}, {"module", &out.ModuleID}, {"member", &out.MemberUUID}} {
+	}{{"door", &out.DoorID}, {"module", &out.ModuleID}, {"credential", &out.CredentialID}} {
 		v := q.Get(f.name)
 		if len(v) > maxFilterValueLen {
 			return types.AccessLogQuery{}, badParam("%s: too long", f.name)
@@ -129,11 +128,6 @@ func (s *Server) handleUIAccessLog(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		render.render(w, "access_log", d)
 		return
-	}
-	if q.MemberUUID != "" && s.memberAccessService != nil {
-		if rec, err := s.memberAccessService.GetMember(ctx, q.MemberUUID); err == nil {
-			view.MemberLabel = rec.Label
-		}
 	}
 
 	page, err := s.accessLogService.List(ctx, q)
@@ -188,7 +182,7 @@ func (s *Server) handleAdminListAccessEvents(w http.ResponseWriter, r *http.Requ
 
 // recentActivity builds a detail page's activity panel, or returns nil when
 // the session may not read the access log. filter names the page's subject
-// as an access log query parameter (door, module or member).
+// as an access log query parameter (door, module or credential).
 func (s *Server) recentActivity(ctx context.Context, r *http.Request, filter, value string) *UIActivity {
 	sess := sessionFromContext(ctx)
 	if s.accessLogService == nil || sess == nil || !sess.HasPermission(permissions.AccessLogList) {
@@ -201,8 +195,8 @@ func (s *Server) recentActivity(ctx context.Context, r *http.Request, filter, va
 		q.DoorID, a.Table.HideDoor = value, true
 	case "module":
 		q.ModuleID, a.Table.HideModule = value, true
-	case "member":
-		q.MemberUUID, a.Table.HideMember = value, true
+	case "credential":
+		q.CredentialID, a.Table.HideCredential = value, true
 	}
 	page, err := s.accessLogService.List(ctx, q)
 	if err != nil {

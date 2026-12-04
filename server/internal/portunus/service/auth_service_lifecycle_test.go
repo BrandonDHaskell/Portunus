@@ -21,23 +21,23 @@ import (
 )
 
 type authFixture struct {
-	svc     *service.AuthService
-	users   *sqlitestore.AdminUserStore
-	sess    *sqlitestore.SessionStore
-	roles   *sqlitestore.RoleStore
-	members *sqlitestore.MemberAccessStore
-	log     *bytes.Buffer
+	svc         *service.AuthService
+	users       *sqlitestore.AdminUserStore
+	sess        *sqlitestore.SessionStore
+	roles       *sqlitestore.RoleStore
+	credentials *sqlitestore.CredentialStore
+	log         *bytes.Buffer
 }
 
 func newAuthFixture(t *testing.T) authFixture {
 	t.Helper()
 	conn, w := openSvcTestDB(t)
 	f := authFixture{
-		users:   sqlitestore.NewAdminUserStore(conn, w),
-		sess:    sqlitestore.NewSessionStore(conn, w),
-		roles:   sqlitestore.NewRoleStore(conn, w),
-		members: sqlitestore.NewMemberAccessStore(conn, w),
-		log:     &bytes.Buffer{},
+		users:       sqlitestore.NewAdminUserStore(conn, w),
+		sess:        sqlitestore.NewSessionStore(conn, w),
+		roles:       sqlitestore.NewRoleStore(conn, w),
+		credentials: sqlitestore.NewCredentialStore(conn, w),
+		log:         &bytes.Buffer{},
 	}
 	f.svc = service.NewAuthService(f.users, f.sess, f.roles, log.New(f.log, "", 0), nil)
 	return f
@@ -151,30 +151,6 @@ func TestAuth_ResolveSession_Rejections(t *testing.T) {
 	}
 	if _, err := f.sess.GetSession(ctx, "sess-dis"); err != nil {
 		t.Errorf("disabled account session row removed: %v", err)
-	}
-}
-
-func TestAuth_ResolveSession_CarriesMemberLink(t *testing.T) {
-	f := newAuthFixture(t)
-	ctx := context.Background()
-	f.user(t, "uuid-r2", "dave", "admin")
-	if err := f.members.CreateMember(ctx, "mem-link-1", "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	link := "mem-link-1"
-	if err := f.users.SetAdminUserMemberLink(ctx, "uuid-r2", &link); err != nil {
-		t.Fatalf("SetAdminUserMemberLink: %v", err)
-	}
-	sid, err := f.svc.Login(ctx, "dave", lifecyclePass)
-	if err != nil {
-		t.Fatal(err)
-	}
-	sess, err := f.svc.ResolveSession(ctx, sid)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if sess.MemberUUID != link {
-		t.Errorf("MemberUUID = %q, want %q", sess.MemberUUID, link)
 	}
 }
 

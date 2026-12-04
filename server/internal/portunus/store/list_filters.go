@@ -31,10 +31,10 @@ const (
 	DoorStateRetired = "retired"
 )
 
-// MemberListFilter selects a page of members, newest first.
-type MemberListFilter struct {
-	Search string // in the label, or a UUID prefix; case-insensitive
-	State  MemberState
+// CredentialListFilter selects a page of credentials, newest first.
+type CredentialListFilter struct {
+	Search string // a UUID prefix; case-insensitive
+	State  CredentialState
 	Before *ListCursor
 	Limit  int // 0 or less means 50
 }
@@ -70,9 +70,9 @@ type AdminUserListFilter struct {
 // rows; the caller asks for one more than a page to learn whether another
 // follows.
 
-// MemberPager pages the member list.
-type MemberPager interface {
-	ListMembersPage(ctx context.Context, f MemberListFilter) ([]MemberAccessRecord, error)
+// CredentialPager pages the credential list.
+type CredentialPager interface {
+	ListCredentialsPage(ctx context.Context, f CredentialListFilter) ([]CredentialRecord, error)
 }
 
 // ModulePager pages the module and door lists.

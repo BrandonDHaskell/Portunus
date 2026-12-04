@@ -62,4 +62,4 @@ One PR covering firmware, server and docs, because the server and firmware must 
 
 ## 6. Settled questions
 
-1. **Existing modules:** the first deployment starts with a fresh database once this plan and the [member lifecycle plan](member_lifecycle_plan.md) ship, so no deployed module needs moving. M4 still holds for any other database: no rows are renamed, and the replace flow moves a module to its new ID.
+1. **Existing modules:** the first deployment starts with a fresh database once this plan and the [credential lifecycle plan](member_lifecycle_plan.md) ship, so no deployed module needs moving. M4 still holds for any other database: no rows are renamed, and the replace flow moves a module to its new ID.

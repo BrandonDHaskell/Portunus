@@ -71,7 +71,7 @@ static portunus_event_t make_arm(void) {
     return e;
 }
 
-static const uint8_t UID7[]    = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66}; /* the member */
+static const uint8_t UID7[]    = {0x04, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66}; /* the new card */
 static const uint8_t SPONSOR[] = {0x04, 0x5A, 0x5A, 0x01};                   /* the sponsor */
 static const uint8_t OTHER[]   = {0x04, 0x0B, 0x0B, 0x0B};
 
@@ -99,12 +99,12 @@ static portunus_event_t make_result(int reason) {
 
 static portunus_event_t sponsor_card(void) { return make_card(SPONSOR, sizeof SPONSOR); }
 
-/* Rig through the sponsor's and member's scans: now in AWAIT_CONFIRM. */
+/* Rig through the sponsor's and the new card's scans: now in AWAIT_CONFIRM. */
 static void to_await_confirm(Rig &r) {
     if (r.fsm.state() != PEU_STATE_ARMED) r.fix.inject(make_arm());
     TEST_ASSERT_EQUAL(PEU_STATE_ARMED, r.fsm.state());
     r.fix.inject(sponsor_card());
-    TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_MEMBER, r.fsm.state());
+    TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_NEW_CARD, r.fsm.state());
     r.fix.inject(make_card());
     TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_CONFIRM, r.fsm.state());
 }
@@ -197,14 +197,14 @@ void test_arm_ignored_in_capture_send_and_result(void) {
     TEST_ASSERT_TRUE(r.feedback.indications.empty());
 }
 
-/* PEU-05: sponsor, member, sponsor again: exactly one PROVISION_REQUEST
+/* PEU-05: sponsor, new card, sponsor again: exactly one PROVISION_REQUEST
  * carrying both raw UIDs, then CAPTURE_SEND showing CARD_READ. Each step
  * shows its own feedback and publishes nothing. */
 void test_sponsor_flow_publishes_one_request(void) {
     Rig r(false);
     r.start();
     r.fix.inject(sponsor_card());
-    TEST_ASSERT_EQUAL(feedback_type_t::PEU_AWAIT_MEMBER, r.feedback.last());
+    TEST_ASSERT_EQUAL(feedback_type_t::PEU_AWAIT_NEW_CARD, r.feedback.last());
     TEST_ASSERT_EQUAL_INT64(r.clock.now_ms() + ARM_MS, r.fix.deadline());
     r.fix.inject(make_card());
     TEST_ASSERT_EQUAL(feedback_type_t::PEU_AWAIT_CONFIRM, r.feedback.last());
@@ -223,7 +223,7 @@ void test_sponsor_flow_publishes_one_request(void) {
     TEST_ASSERT_EQUAL_HEX8_ARRAY(SPONSOR, req->payload.provision_request.sponsor_uid, sizeof SPONSOR);
 }
 
-/* PEU-16: the sponsor's own card at the member step is not the member: the
+/* PEU-16: the sponsor's own card at the new-card step is not the new card: the
  * PEU keeps waiting. Another card at the confirm step cancels, with its own
  * feedback, and sends nothing. */
 void test_same_card_and_wrong_confirm(void) {
@@ -232,7 +232,7 @@ void test_same_card_and_wrong_confirm(void) {
     r.fix.inject(make_arm());
     r.fix.inject(sponsor_card());
     r.fix.inject(sponsor_card());
-    TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_MEMBER, r.fsm.state());
+    TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_NEW_CARD, r.fsm.state());
 
     r.fix.inject(make_card());
     TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_CONFIRM, r.fsm.state());
@@ -241,7 +241,7 @@ void test_same_card_and_wrong_confirm(void) {
     TEST_ASSERT_EQUAL(feedback_type_t::PEU_RESULT_CANCELLED, r.feedback.last());
     TEST_ASSERT_EQUAL_size_t(0, event_bus_fake_count_of(EVENT_PROVISION_REQUEST));
 
-    /* The member scanning again at confirm also cancels: only the sponsor confirms. */
+    /* The new card scanning again at confirm also cancels: only the sponsor confirms. */
     r.clock.advance(RESULT_MS);
     r.fix.tick_timeout();
     to_await_confirm(r);
@@ -253,7 +253,7 @@ void test_same_card_and_wrong_confirm(void) {
 /* PEU-17: the arm button cancels from every waiting step and the cards are
  * forgotten: the next flow starts again from the sponsor. */
 void test_arm_cancels_every_waiting_step(void) {
-    for (const peu_state_t at : {PEU_STATE_ARMED, PEU_STATE_AWAIT_MEMBER, PEU_STATE_AWAIT_CONFIRM}) {
+    for (const peu_state_t at : {PEU_STATE_ARMED, PEU_STATE_AWAIT_NEW_CARD, PEU_STATE_AWAIT_CONFIRM}) {
         Rig r(true);
         r.start();
         r.fix.inject(make_arm());
@@ -264,8 +264,8 @@ void test_arm_cancels_every_waiting_step(void) {
         TEST_ASSERT_EQUAL(PEU_STATE_IDLE, r.fsm.state());
 
         r.fix.inject(make_arm());
-        r.fix.inject(make_card());          /* the member's card is now taken as a sponsor's */
-        TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_MEMBER, r.fsm.state());
+        r.fix.inject(make_card());          /* the new card is now taken as a sponsor's */
+        TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_NEW_CARD, r.fsm.state());
         TEST_ASSERT_EQUAL_size_t(0, event_bus_fake_count_of(EVENT_PROVISION_REQUEST));
     }
 }
@@ -282,7 +282,7 @@ void test_waiting_steps_time_out(void) {
             if (step == 2) r.fix.inject(make_card());
             r.clock.advance(ARM_MS - 1);
             r.fix.tick_timeout();
-            TEST_ASSERT_EQUAL(step == 1 ? PEU_STATE_AWAIT_MEMBER : PEU_STATE_AWAIT_CONFIRM, r.fsm.state());
+            TEST_ASSERT_EQUAL(step == 1 ? PEU_STATE_AWAIT_NEW_CARD : PEU_STATE_AWAIT_CONFIRM, r.fsm.state());
             r.clock.advance(1);
             r.fix.tick_timeout();
             TEST_ASSERT_EQUAL(with_arm ? PEU_STATE_IDLE : PEU_STATE_ARMED, r.fsm.state());
@@ -472,7 +472,7 @@ void test_dropped_event_during_capture_shows_error(void) {
     TEST_ASSERT_TRUE(idle.feedback.indications.empty());
 }
 
-/* PEU-13: an out-of-range member uid_len is clamped to the request's UID buffer. */
+/* PEU-13: an out-of-range new-card uid_len is clamped to the request's UID buffer. */
 void test_oversize_uid_len_clamped(void) {
     Rig r(false);
     r.start();

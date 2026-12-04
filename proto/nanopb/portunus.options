@@ -8,7 +8,7 @@
 #   module_id        – PORTUNUS_MAX_NAME_LEN (32) + NUL = 33
 #   firmware_version – "0.1.0-mvp" is 9; 24 chars leaves room for growth
 #   ip               – IPv6 worst case "xxxx:…:xxxx%zone" ≤ 46
-#   credential_id    – 10-byte UID as "XX:XX:…:XX" = 29 + NUL = 30
+#   card_uid         – 10-byte UID as "XX:XX:…:XX" = 29 + NUL = 30
 #   reason           – longest emitted value "invalid_credential_format" = 25; 32 + NUL
 #   server_time      – RFC 3339 nano "2025-01-15T12:34:56.123456789Z" ≤ 40
 #   requested_at     – same format as server_time
@@ -31,7 +31,7 @@ portunus.v1.HeartbeatResponse.server_time            max_size:40
 # ── AccessRequest ───────────────────────────────────────────────────────
 #   nonce – 16 raw bytes from esp_random(); fixed-size bytes field
 portunus.v1.AccessRequest.module_id                  max_size:33
-portunus.v1.AccessRequest.credential_id              max_size:30
+portunus.v1.AccessRequest.card_uid                   max_size:30
 portunus.v1.AccessRequest.requested_at               max_size:40
 portunus.v1.AccessRequest.nonce                      max_size:16
 
@@ -52,7 +52,7 @@ portunus.v1.ProvisionCredentialRequest.nonce                    max_size:16
 portunus.v1.ProvisionCredentialRequest.requested_at             max_size:40
 
 # ── ProvisionCredentialResponse ─────────────────────────────────────────
-#   member_uuid – UUID = 36 + NUL
+#   credential_id – UUID = 36 + NUL
 #   detail      – human-readable error/status string; 64 chars with headroom
-portunus.v1.ProvisionCredentialResponse.member_uuid    max_size:37
+portunus.v1.ProvisionCredentialResponse.credential_id  max_size:37
 portunus.v1.ProvisionCredentialResponse.detail         max_size:64

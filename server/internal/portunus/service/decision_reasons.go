@@ -4,7 +4,7 @@ import "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 
 // Access decision reasons: the reason a door was opened or not, returned to
 // the device and stored in access_events.decision_reason. Every reason Decide
-// can produce is one of these constants or MemberStateReason of a member
+// can produce is one of these constants or CredentialStateReason of a credential
 // state that cannot open doors; TestDecisionReasons_AreTheOnlyReasons holds
 // Decide to that, and
 // DecisionReasons lists them all for the UI and the docs check.
@@ -23,30 +23,35 @@ const (
 	ReasonInvalidCredentialFormat = "invalid_credential_format" //nolint:gosec // G101: a reason code, not a secret
 	ReasonCredentialNotFound      = "credential_not_found"      //nolint:gosec // G101: a reason code, not a secret
 
-	ReasonMemberDisabled = "member_disabled"
+	ReasonCredentialDisabled = "credential_disabled" //nolint:gosec // G101: a reason code, not a secret
 
 	ReasonCredentialNotAuthorized = "credential_not_authorized" //nolint:gosec // G101: a reason code, not a secret
 	ReasonAuthorizationRevoked    = "authorization_revoked"
 	ReasonAuthorizationExpired    = "authorization_expired"
 
+	// The grant's schedule: it applies with no window (schedule_empty), or no
+	// window covers the scan (outside_schedule).
+	ReasonScheduleEmpty   = "schedule_empty"
+	ReasonOutsideSchedule = "outside_schedule"
+
 	// Recorded when the request fails with an error instead of a decision.
-	ReasonMemberLookupError    = "member_lookup_error"
-	ReasonModuleLookupError    = "module_lookup_error"
-	ReasonServiceMisconfigured = "service_misconfigured"
+	ReasonCredentialLookupError = "credential_lookup_error" //nolint:gosec // G101: a reason code, not a secret
+	ReasonModuleLookupError     = "module_lookup_error"
+	ReasonServiceMisconfigured  = "service_misconfigured"
 
 	// ReasonDenied is Decide's starting value: every path sets a specific
 	// reason, but a path added later without one still records a deny.
 	ReasonDenied = "denied"
 )
 
-// MemberStateReason is the deny reason for a member in a state that cannot
-// open doors: member_created, member_inactive or member_archived.
+// CredentialStateReason is the deny reason for a credential in a state that cannot
+// open doors: credential_created, credential_inactive or credential_archived.
 //
-// Rows recorded before migration 0038 may also hold member_pending,
-// member_not_provisioned, member_suspended or member_expired, which Decide no
+// Rows recorded before migration 0038 may also hold credential_pending,
+// credential_not_provisioned, credential_suspended or credential_expired, which Decide no
 // longer produces.
-func MemberStateReason(state store.MemberState) string {
-	return "member_" + string(state)
+func CredentialStateReason(state store.CredentialState) string {
+	return "credential_" + string(state)
 }
 
 // DecisionReasons returns every reason Decide can produce.
@@ -60,14 +65,16 @@ func DecisionReasons() []string {
 		ReasonDoorRetired,
 		ReasonInvalidCredentialFormat,
 		ReasonCredentialNotFound,
-		MemberStateReason(store.MemberStateCreated),
-		MemberStateReason(store.MemberStateInactive),
-		MemberStateReason(store.MemberStateArchived),
-		ReasonMemberDisabled,
+		CredentialStateReason(store.CredentialStateCreated),
+		CredentialStateReason(store.CredentialStateInactive),
+		CredentialStateReason(store.CredentialStateArchived),
+		ReasonCredentialDisabled,
 		ReasonCredentialNotAuthorized,
 		ReasonAuthorizationRevoked,
+		ReasonScheduleEmpty,
+		ReasonOutsideSchedule,
 		ReasonAuthorizationExpired,
-		ReasonMemberLookupError,
+		ReasonCredentialLookupError,
 		ReasonModuleLookupError,
 		ReasonServiceMisconfigured,
 		ReasonDenied,

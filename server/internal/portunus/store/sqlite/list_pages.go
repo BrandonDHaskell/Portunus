@@ -55,22 +55,22 @@ func listLimit(n int) int {
 	return n
 }
 
-// ListMembersPage returns members matching f, newest first.
-func (s *MemberAccessStore) ListMembersPage(ctx context.Context, f store.MemberListFilter) ([]store.MemberAccessRecord, error) {
+// ListCredentialsPage returns credentials matching f, newest first.
+func (s *CredentialStore) ListCredentialsPage(ctx context.Context, f store.CredentialListFilter) ([]store.CredentialRecord, error) {
 	var c conds
 	if f.Search != "" {
-		c.add(`(label LIKE ? ESCAPE '\' OR uuid LIKE ? ESCAPE '\')`, likeContains(f.Search), likePrefix(strings.ToLower(f.Search)))
+		c.add(`credential_id LIKE ? ESCAPE '\'`, likePrefix(strings.ToLower(f.Search)))
 	}
 	if f.State != "" {
 		c.add("lifecycle_state = ?", string(f.State))
 	}
-	c.cursor("uuid", f.Before)
-	query := memberAccessSelectSQL + c.where() + ` ORDER BY created_at_ms DESC, uuid DESC LIMIT ?` //nolint:gosec // G202: conditions are fixed text; values are bound
+	c.cursor("credential_id", f.Before)
+	query := credentialSelectSQL + c.where() + ` ORDER BY created_at_ms DESC, credential_id DESC LIMIT ?` //nolint:gosec // G202: conditions are fixed text; values are bound
 	rows, err := s.db.QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
 	if err != nil {
-		return nil, fmt.Errorf("ListMembersPage: %w", err)
+		return nil, fmt.Errorf("ListCredentialsPage: %w", err)
 	}
-	return scanMemberAccessRows(rows)
+	return scanCredentialRows(rows)
 }
 
 // ListModulesPage returns modules matching f, newest first.
@@ -190,5 +190,5 @@ func (s *AdminUserStore) ListAdminUsersPage(ctx context.Context, f store.AdminUs
 // adminUserSelectSQL selects the columns scanAdminUserRow reads.
 const adminUserSelectSQL = `
 SELECT uuid, username, password_hash, COALESCE(role_id,''), COALESCE(enabled,1),
-       must_change_pw, expires_at_ms, member_uuid, created_at_ms, updated_at_ms, last_login_at_ms
+       must_change_pw, expires_at_ms, created_at_ms, updated_at_ms, last_login_at_ms
 FROM admin_users`

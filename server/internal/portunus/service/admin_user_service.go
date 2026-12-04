@@ -15,7 +15,6 @@ import (
 var (
 	ErrAdminUserNotFound         = errors.New("admin user not found")
 	ErrCannotSelfDisable         = errors.New("cannot disable your own account")
-	ErrCannotSelfLink            = errors.New("cannot change the member link on your own account")
 	ErrLastAdmin                 = errors.New("at least one enabled admin user must retain the admin role")
 	ErrPermissionSubsetViolation = errors.New("cannot grant a permission you do not hold")
 	// ErrTargetOutranksCaller wraps ErrPermissionSubsetViolation: the target
@@ -32,7 +31,6 @@ type AdminUserInfo struct {
 	IsExpired    bool
 	MustChangePW bool
 	ExpiresAt    string // RFC3339; empty = no expiry
-	MemberUUID   string // empty = no linked member
 	CreatedAt    string
 	LastLoginAt  string
 }
@@ -272,37 +270,6 @@ func (s *AdminUserService) SetExpiry(ctx context.Context, callerUUID string, cal
 	return nil
 }
 
-// SetMemberLink links or unlinks a member_access row to an admin account.
-// Returns ErrMemberAlreadyLinked if the member is already linked to another account.
-//
-// The link defines held-scope grant rights (the admin may grant doors the
-// linked member holds), so a caller may not set their own link and may not
-// change the link of an account that outranks them.
-func (s *AdminUserService) SetMemberLink(ctx context.Context, callerUUID string, callerPerms map[string]struct{}, uuid string, memberUUID *string) error {
-	if uuid == callerUUID {
-		s.recordAudit(ctx, callerUUID, ActionAdminUserMemberLinked, uuid, "failure", "self_link")
-		return ErrCannotSelfLink
-	}
-	if _, err := s.loadTargetWithinCaller(ctx, uuid, callerPerms); err != nil {
-		return fmt.Errorf("set member link: %w", err)
-	}
-	if err := s.users.SetAdminUserMemberLink(ctx, uuid, memberUUID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrAdminUserNotFound
-		}
-		if errors.Is(err, store.ErrMemberAlreadyLinked) {
-			return store.ErrMemberAlreadyLinked
-		}
-		return fmt.Errorf("set member link: %w", err)
-	}
-	details := "cleared"
-	if memberUUID != nil {
-		details = *memberUUID
-	}
-	s.recordAudit(ctx, callerUUID, ActionAdminUserMemberLinked, uuid, "success", details)
-	return nil
-}
-
 // loadTargetWithinCaller loads the target account and refuses it when its
 // current role holds a permission the caller lacks. F-7 already stops a caller
 // granting a role above their own; this stops them demoting, disabling or
@@ -354,9 +321,6 @@ func adminUserRecordToInfo(r *store.AdminUserRecord) AdminUserInfo {
 	if r.ExpiresAt != nil {
 		info.ExpiresAt = r.ExpiresAt.Format(time.RFC3339)
 		info.IsExpired = now.After(*r.ExpiresAt)
-	}
-	if r.MemberUUID != nil {
-		info.MemberUUID = *r.MemberUUID
 	}
 	if r.LastLoginAt != nil {
 		info.LastLoginAt = r.LastLoginAt.Format(time.RFC3339)

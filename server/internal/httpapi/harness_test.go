@@ -19,6 +19,7 @@ import (
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/db"
 	"github.com/BrandonDHaskell/Portunus/server/internal/httpapi"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
@@ -45,15 +46,15 @@ type harness struct {
 	Admin  *http.Cookie // bootstrapped "admin" account, must_change_pw cleared
 	Access *service.AccessService
 
-	AdminUsers *sqlitestore.AdminUserStore
-	Roles      *sqlitestore.RoleStore
-	Members    *sqlitestore.MemberAccessStore
-	DoorAuths  *sqlitestore.DoorAuthorizationStore
-	Audit      *sqlitestore.AuditStore
-	Auth       *service.AuthService
-	Heartbeat  *service.HeartbeatService
-	Provision  *service.ProvisionService
-	DeviceAuth *service.DeviceAuthMonitor
+	AdminUsers  *sqlitestore.AdminUserStore
+	Roles       *sqlitestore.RoleStore
+	Credentials *sqlitestore.CredentialStore
+	DoorGrants  *sqlitestore.DoorGrantStore
+	Audit       *sqlitestore.AuditStore
+	Auth        *service.AuthService
+	Heartbeat   *service.HeartbeatService
+	Provision   *service.ProvisionService
+	DeviceAuth  *service.DeviceAuthMonitor
 	// Logs holds everything the server logged, for tests that check what
 	// must never be logged.
 	Logs      *lockedBuffer
@@ -77,15 +78,16 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	adminUserStore := sqlitestore.NewAdminUserStore(conn, writer)
 	sessionStore := sqlitestore.NewSessionStore(conn, writer)
 	roleStore := sqlitestore.NewRoleStore(conn, writer)
-	memberStore := sqlitestore.NewMemberAccessStore(conn, writer)
-	doorAuthStore := sqlitestore.NewDoorAuthorizationStore(conn, writer)
+	credentialStore := sqlitestore.NewCredentialStore(conn, writer)
+	doorGrantStore := sqlitestore.NewDoorGrantStore(conn, writer)
 	auditStore := sqlitestore.NewAuditStore(conn, writer)
 
 	registry := service.NewDeviceRegistry(deviceStore)
 	accessSvc := service.NewAccessService(registry, service.AccessPolicy{AllowAll: opts.AllowAll}, accessEventStore)
 	accessSvc.SetCredentialHashSecret(testCredentialHashSecret)
-	accessSvc.SetMemberAccessStore(memberStore)
-	accessSvc.SetDoorAuthStore(doorAuthStore)
+	accessSvc.SetCredentialStore(credentialStore)
+	accessSvc.SetDoorGrantStore(doorGrantStore)
+	accessSvc.SetTimeZone(time.UTC)
 	if err := accessSvc.Validate(); err != nil {
 		t.Fatalf("access Validate: %v", err)
 	}
@@ -103,21 +105,21 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	deviceAuth := service.NewDeviceAuthMonitor(logger)
 	dashboardSvc, err := service.NewDashboardService(service.DashboardDeps{
 		Modules: moduleAdminStore, Health: heartbeatStore, Events: accessEventStore,
-		Members: memberStore, AuthFailures: deviceAuth,
+		Credentials: credentialStore, AuthFailures: deviceAuth,
 	}, 120*time.Second)
 	if err != nil {
 		t.Fatal(err)
 	}
-	accessLogSvc, err := service.NewAccessLogService(accessEventStore, moduleAdminStore, memberStore)
+	accessLogSvc, err := service.NewAccessLogService(accessEventStore, moduleAdminStore)
 	if err != nil {
 		t.Fatal(err)
 	}
-	auditLogSvc, err := service.NewAuditLogService(auditStore, adminUserStore, moduleAdminStore, memberStore)
+	auditLogSvc, err := service.NewAuditLogService(auditStore, adminUserStore, moduleAdminStore)
 	if err != nil {
 		t.Fatal(err)
 	}
 	heartbeatSvc := service.NewHeartbeatService(heartbeatStore, registry)
-	provisionSvc := service.NewProvisionService(registry, memberStore, accessEventStore, testCredentialHashSecret, auditStore)
+	provisionSvc := service.NewProvisionService(registry, credentialStore, accessEventStore, testCredentialHashSecret, auditStore)
 
 	srv := httpapi.NewServer(httpapi.Dependencies{
 		Logger:               logger,
@@ -129,8 +131,8 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		AuthService:          authSvc,
 		AdminUserService:     service.NewAdminUserService(adminUserStore, roleStore, sessionStore, auditStore),
 		RoleService:          service.NewRoleService(roleStore, auditStore),
-		MemberAccessService:  service.NewMemberAccessService(memberStore, auditStore),
-		DoorAuthService:      service.NewDoorAuthorizationService(doorAuthStore, memberStore, auditStore),
+		CredentialService:    service.NewCredentialService(credentialStore, auditStore),
+		DoorGrantService:     service.NewDoorGrantService(doorGrantStore, credentialStore, auditStore),
 		DashboardService:     dashboardSvc,
 		AccessLogService:     accessLogSvc,
 		AuditLogService:      auditLogSvc,
@@ -146,8 +148,8 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	h := &harness{
 		Logs: logs,
 		t:    t, TS: ts, Conn: conn, Access: accessSvc,
-		AdminUsers: adminUserStore, Roles: roleStore, Members: memberStore,
-		DoorAuths: doorAuthStore, Audit: auditStore, Auth: authSvc,
+		AdminUsers: adminUserStore, Roles: roleStore, Credentials: credentialStore,
+		DoorGrants: doorGrantStore, Audit: auditStore, Auth: authSvc,
 		Heartbeat: heartbeatSvc, Provision: provisionSvc, DeviceAuth: deviceAuth, Dashboard: dashboardSvc,
 	}
 	h.Admin = h.loginAs("admin")
@@ -232,28 +234,29 @@ func (h *harness) discover(moduleID string) {
 	}
 }
 
-// seedActiveMember creates an enabled member with no credential, in the
-// created state (grant it a door to let it in), and returns its UUID.
-func (h *harness) seedActiveMember(memberUUID string) string {
+// seedActiveCredential creates an enabled credential with a stand-in card, in the
+// created state (grant it a door to let it in), and returns its UUID. enroll
+// swaps in a real card's hash.
+func (h *harness) seedActiveCredential(credentialID string) string {
 	h.t.Helper()
-	if err := h.Members.CreateMember(context.Background(), memberUUID, "", nil, nil); err != nil {
-		h.t.Fatalf("CreateMember: %v", err)
+	if err := h.Credentials.CreateCredential(context.Background(), credentialID, "", testHash(credentialID), nil, nil); err != nil {
+		h.t.Fatalf("CreateCredential: %v", err)
 	}
-	return memberUUID
+	return credentialID
 }
 
-func (h *harness) grant(memberUUID, doorID string) {
+func (h *harness) grant(credentialID, doorID string) {
 	h.t.Helper()
-	if _, err := h.DoorAuths.GrantAuthorization(context.Background(), memberUUID, doorID, "", nil); err != nil {
+	if _, err := h.DoorGrants.GrantAuthorization(context.Background(), credentialID, doorID, "", nil, schedule.Schedule{}); err != nil {
 		h.t.Fatalf("GrantAuthorization: %v", err)
 	}
 }
 
 // decide runs the door-side access decision exactly as a device request would
 // reach the service: the colon-formatted UID string the firmware sends.
-func (h *harness) decide(moduleID, credentialID string) types.AccessResponse {
+func (h *harness) decide(moduleID, cardUID string) types.AccessResponse {
 	h.t.Helper()
-	resp, err := h.Access.Decide(context.Background(), types.AccessRequest{ModuleID: moduleID, CredentialID: credentialID})
+	resp, err := h.Access.Decide(context.Background(), types.AccessRequest{ModuleID: moduleID, CardUID: cardUID})
 	if err != nil {
 		h.t.Fatalf("Decide: %v", err)
 	}
@@ -304,16 +307,17 @@ func (h *harness) seedPEU(moduleID string) {
 	}
 }
 
-// enroll attaches the canonical hash of a colon UID to memberUUID, the same
-// hash every enrollment path produces.
-func (h *harness) enroll(memberUUID, uid string) {
+// enroll gives credentialID the canonical hash of a colon UID, the same hash
+// every enrollment path produces. Test-only: credentials never change cards.
+func (h *harness) enroll(credentialID, uid string) {
 	h.t.Helper()
-	raw, err := service.ParseCredentialUID(uid)
+	raw, err := service.ParseCardUID(uid)
 	if err != nil {
-		h.t.Fatalf("ParseCredentialUID(%q): %v", uid, err)
+		h.t.Fatalf("ParseCardUID(%q): %v", uid, err)
 	}
-	if err := h.Members.AttachCredential(context.Background(), memberUUID, service.HashCredentialID(raw, testCredentialHashSecret)); err != nil {
-		h.t.Fatalf("AttachCredential: %v", err)
+	if _, err := h.Conn.Exec(`UPDATE credentials SET credential_hash = ? WHERE credential_id = ?`,
+		service.HashCardUID(raw, testCredentialHashSecret), credentialID); err != nil {
+		h.t.Fatalf("enroll %s: %v", credentialID, err)
 	}
 }
 
@@ -335,16 +339,16 @@ func (b *lockedBuffer) String() string {
 	return b.buf.String()
 }
 
-// seedActiveSponsor creates an active member with the colon UID's card, able
+// seedActiveSponsor creates an active credential with the colon UID's card, able
 // to sponsor at a PEU: a door, then a successful scan.
 func (h *harness) seedActiveSponsor(uid string) string {
 	h.t.Helper()
 	const id = "5a5a5a5a-0000-4000-8000-000000000001"
-	h.seedActiveMember(id)
+	h.seedActiveCredential(id)
 	h.enroll(id, uid)
 	h.seedDoor("sponsor-door")
 	h.grant(id, "sponsor-door")
-	if _, err := h.Members.RecordGrantedAccess(context.Background(), id, time.Now()); err != nil {
+	if _, err := h.Credentials.RecordGrantedAccess(context.Background(), id, time.Now()); err != nil {
 		h.t.Fatal(err)
 	}
 	return id

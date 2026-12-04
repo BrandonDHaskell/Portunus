@@ -60,8 +60,8 @@ enum class feedback_type_t : uint8_t {
                                      return to it until SYSTEM_READY clears it (continuous) */
 
     /* PEU sponsor flow (PEU_ARMED_CAPTURE is "waiting for the sponsor"). */
-    PEU_AWAIT_MEMBER,           /**< Sponsor scanned, waiting for the member card — 500/500 pulse (continuous) */
-    PEU_AWAIT_CONFIRM,          /**< Member scanned, waiting for the sponsor to scan again — 250/250 pulse (continuous) */
+    PEU_AWAIT_NEW_CARD,           /**< Sponsor scanned, waiting for the new card — 500/500 pulse (continuous) */
+    PEU_AWAIT_CONFIRM,          /**< New card scanned, waiting for the sponsor to scan again — 250/250 pulse (continuous) */
     PEU_RESULT_CANCELLED,       /**< Flow cancelled (another card at confirm) — 3x blink (one-shot) */
 };
 

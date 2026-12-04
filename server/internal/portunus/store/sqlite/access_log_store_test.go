@@ -21,14 +21,14 @@ func TestAccessEventStore_LogFilters(t *testing.T) {
 		('pm-0000000000a1','front',1,1,0,0), ('pm-0000000000b1','back',1,1,0,0)`); err != nil {
 		t.Fatal(err)
 	}
-	seedMember(t, conn, "alice")
-	seedMember(t, conn, "bob")
+	seedCredential(t, conn, "alice")
+	seedCredential(t, conn, "bob")
 	as := sqlitestore.NewAccessEventStore(conn, w)
 
 	base := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC)
 	type ev struct {
-		module, member, reason string
-		granted                bool
+		module, credential, reason string
+		granted                    bool
 	}
 	evs := []ev{
 		{"pm-0000000000a1", "alice", "credential_allowed", true},
@@ -39,7 +39,7 @@ func TestAccessEventStore_LogFilters(t *testing.T) {
 	}
 	for i, e := range evs {
 		at := base.Add(time.Duration(i) * time.Hour)
-		if err := as.RecordEvent(ctx, store.AccessEventRecord{ModuleID: e.module, MemberUUID: e.member, ReceivedAt: at, DecidedAt: at, Granted: e.granted, Reason: e.reason}); err != nil {
+		if err := as.RecordEvent(ctx, store.AccessEventRecord{ModuleID: e.module, CredentialID: e.credential, ReceivedAt: at, DecidedAt: at, Granted: e.granted, Reason: e.reason}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -75,13 +75,13 @@ func TestAccessEventStore_LogFilters(t *testing.T) {
 	}{
 		{"door", store.AccessEventFilter{DoorID: "front"}, pick(4, 1, 0)},
 		{"module", store.AccessEventFilter{ModuleID: "pm-0000000000b1"}, pick(3, 2)},
-		{"member", store.AccessEventFilter{MemberUUID: "alice"}, pick(4, 2, 0)},
+		{"credential", store.AccessEventFilter{CredentialID: "alice"}, pick(4, 2, 0)},
 		{"reason", store.AccessEventFilter{Reason: "credential_allowed"}, pick(2, 0)},
-		{"member and door", store.AccessEventFilter{MemberUUID: "alice", DoorID: "front"}, pick(4, 0)},
+		{"credential and door", store.AccessEventFilter{CredentialID: "alice", DoorID: "front"}, pick(4, 0)},
 		{"until is exclusive", store.AccessEventFilter{Until: base.Add(2 * time.Hour)}, pick(1, 0)},
 		{"since and until", store.AccessEventFilter{Since: base.Add(time.Hour), Until: base.Add(3 * time.Hour)}, pick(2, 1)},
 		{"before cursor", store.AccessEventFilter{Before: all[1]}, pick(2, 1, 0)},
-		{"before cursor with filter", store.AccessEventFilter{MemberUUID: "alice", Before: all[0]}, pick(2, 0)},
+		{"before cursor with filter", store.AccessEventFilter{CredentialID: "alice", Before: all[0]}, pick(2, 0)},
 	} {
 		if got := ids(tt.f); !slices.Equal(got, tt.want) {
 			t.Errorf("%s: ids %v, want %v", tt.name, got, tt.want)
@@ -103,13 +103,13 @@ func TestAccessEventStore_LogFilters(t *testing.T) {
 		t.Errorf("paged %v, want %v", paged, all)
 	}
 
-	got, _ := as.ListEvents(ctx, store.AccessEventFilter{MemberUUID: "bob"})
-	if len(got) != 1 || got[0].MemberUUID != "bob" || got[0].DoorID != "front" {
+	got, _ := as.ListEvents(ctx, store.AccessEventFilter{CredentialID: "bob"})
+	if len(got) != 1 || got[0].CredentialID != "bob" || got[0].DoorID != "front" {
 		t.Errorf("bob's event = %+v", got)
 	}
 	got, _ = as.ListEvents(ctx, store.AccessEventFilter{Reason: "credential_not_found"})
-	if len(got) != 1 || got[0].MemberUUID != "" {
-		t.Errorf("an unknown card's event should have no member: %+v", got)
+	if len(got) != 1 || got[0].CredentialID != "" {
+		t.Errorf("an unknown card's event should have no credential: %+v", got)
 	}
 }
 
@@ -118,9 +118,9 @@ func TestAccessEventStore_LogFilters(t *testing.T) {
 func TestAccessEventStore_LogQueryPlans(t *testing.T) {
 	conn := openTestDB(t)
 	for idx, q := range map[string]string{
-		"idx_access_events_door":   `EXPLAIN QUERY PLAN SELECT access_event_id FROM access_events WHERE door_id = ? AND access_event_id < ? ORDER BY access_event_id DESC LIMIT ?`,
-		"idx_access_events_member": `EXPLAIN QUERY PLAN SELECT access_event_id FROM access_events WHERE member_uuid = ? AND access_event_id < ? ORDER BY access_event_id DESC LIMIT ?`,
-		"idx_access_events_module": `EXPLAIN QUERY PLAN SELECT access_event_id FROM access_events WHERE module_id = ? AND access_event_id < ? ORDER BY access_event_id DESC LIMIT ?`,
+		"idx_access_events_door":       `EXPLAIN QUERY PLAN SELECT access_event_id FROM access_events WHERE door_id = ? AND access_event_id < ? ORDER BY access_event_id DESC LIMIT ?`,
+		"idx_access_events_credential": `EXPLAIN QUERY PLAN SELECT access_event_id FROM access_events WHERE credential_id = ? AND access_event_id < ? ORDER BY access_event_id DESC LIMIT ?`,
+		"idx_access_events_module":     `EXPLAIN QUERY PLAN SELECT access_event_id FROM access_events WHERE module_id = ? AND access_event_id < ? ORDER BY access_event_id DESC LIMIT ?`,
 	} {
 		rows, err := conn.Query(q, "x", 100, 50)
 		if err != nil {

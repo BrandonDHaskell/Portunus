@@ -31,7 +31,11 @@ ROOT = pathlib.Path(__file__).resolve().parent.parent
 # Links in them are still checked.
 # A plan leaves this set as its phases ship and its names become real.
 NOT_CURRENT = {"docs/iec62443_gap_analysis.md", "docs/grpc_implementation_plan.md",
-               "docs/log_archive_plan.md"}
+               "docs/log_archive_plan.md", "docs/member_lifecycle_plan.md",
+               # Dated audits of the code before the credential model reset.
+               "docs/audit/01_database.md", "docs/audit/02_server.md",
+               "docs/audit/03_firmware.md", "docs/audit/04_grpc.md",
+               "docs/audit/business_rules.md"}
 
 
 def tracked_markdown():

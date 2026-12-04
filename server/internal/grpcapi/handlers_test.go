@@ -10,6 +10,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -45,18 +46,19 @@ func newSQLiteServer(t *testing.T) (*grpcapi.Server, *sql.DB) {
 	t.Cleanup(func() { w.Close(); conn.Close() })
 
 	registry := service.NewDeviceRegistry(sqlitestore.NewDeviceStore(conn, w))
-	members := sqlitestore.NewMemberAccessStore(conn, w)
+	credentials := sqlitestore.NewCredentialStore(conn, w)
 	events := sqlitestore.NewAccessEventStore(conn, w)
 	access := service.NewAccessService(registry, service.AccessPolicy{}, events)
 	access.SetCredentialHashSecret(testCredSecret)
-	access.SetMemberAccessStore(members)
-	access.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(conn, w))
+	access.SetCredentialStore(credentials)
+	access.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(conn, w))
+	access.SetTimeZone(time.UTC)
 
 	srv := grpcapi.NewServer(grpcapi.Dependencies{
 		Logger:           log.New(io.Discard, "", 0),
 		HeartbeatService: service.NewHeartbeatService(sqlitestore.NewHeartbeatStore(conn, w), registry),
 		AccessService:    access,
-		ProvisionService: service.NewProvisionService(registry, members, events, testCredSecret, sqlitestore.NewAuditStore(conn, w)),
+		ProvisionService: service.NewProvisionService(registry, credentials, events, testCredSecret, sqlitestore.NewAuditStore(conn, w)),
 	})
 	return srv, conn
 }
@@ -106,7 +108,7 @@ func TestProvisionCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ProvisionCredential: %v", err)
 	}
-	if resp.GetMemberUuid() == "" || resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_ENROLLED {
+	if resp.GetCredentialId() == "" || resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_ENROLLED {
 		t.Fatalf("unexpected %+v", resp)
 	}
 
@@ -120,7 +122,7 @@ func TestProvisionCredential(t *testing.T) {
 
 	// Old firmware sends no sponsor: refused.
 	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001", CredentialUid: []byte{0x04, 0x77}})
-	if err != nil || resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED || resp.GetMemberUuid() != "" {
+	if err != nil || resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED || resp.GetCredentialId() != "" {
 		t.Fatalf("unsponsored capture = %+v, %v; want UNAUTHORIZED", resp, err)
 	}
 
@@ -128,7 +130,7 @@ func TestProvisionCredential(t *testing.T) {
 	if err != nil {
 		t.Fatalf("ACU provision: %v", err)
 	}
-	if resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED || resp.GetMemberUuid() != "" {
+	if resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED || resp.GetCredentialId() != "" {
 		t.Fatalf("ACU must not provision: %+v", resp)
 	}
 
@@ -145,12 +147,12 @@ func TestRequestAccess_ErrorMapping(t *testing.T) {
 	seedModuleRow(t, conn, "door-001", "access_control_unit")
 	ctx := context.Background()
 
-	_, err := srv.RequestAccess(ctx, &pb.AccessRequest{CredentialId: "04:A3:2B:1C"})
+	_, err := srv.RequestAccess(ctx, &pb.AccessRequest{CardUid: "04:A3:2B:1C"})
 	assertCode(t, err, codes.InvalidArgument)
 	_, err = srv.RequestAccess(ctx, &pb.AccessRequest{ModuleId: "door-001"})
 	assertCode(t, err, codes.InvalidArgument)
 
-	resp, err := srv.RequestAccess(ctx, &pb.AccessRequest{ModuleId: "door-001", CredentialId: "04:A3:2B:1C"})
+	resp, err := srv.RequestAccess(ctx, &pb.AccessRequest{ModuleId: "door-001", CardUid: "04:A3:2B:1C"})
 	if err != nil {
 		t.Fatalf("RequestAccess: %v", err)
 	}
@@ -166,7 +168,7 @@ func TestRequestAccess_MisconfiguredServiceIsInternal(t *testing.T) {
 		Logger:        log.New(io.Discard, "", 0),
 		AccessService: service.NewAccessService(registry, service.AccessPolicy{}, memory.NewAccessEventStore()),
 	})
-	resp, err := srv.RequestAccess(context.Background(), &pb.AccessRequest{ModuleId: "door-001", CredentialId: "04:A3:2B:1C"})
+	resp, err := srv.RequestAccess(context.Background(), &pb.AccessRequest{ModuleId: "door-001", CardUid: "04:A3:2B:1C"})
 	assertCode(t, err, codes.Internal)
 	if resp != nil {
 		t.Fatalf("got a response alongside the error: %+v", resp)
@@ -199,12 +201,12 @@ func TestLoggingInterceptor(t *testing.T) {
 	}
 }
 
-// seedActiveSponsor inserts an active member whose card is uid, able to
+// seedActiveSponsor inserts an active credential whose card is uid, able to
 // sponsor at a PEU.
 func seedActiveSponsor(t *testing.T, conn *sql.DB, uid []byte) {
 	t.Helper()
-	if _, err := conn.Exec(`INSERT INTO member_access(uuid, credential_hash, enabled, created_at_ms, lifecycle_state)
-		VALUES ('sponsor-1', ?, 1, 0, 'active')`, service.HashCredentialID(uid, testCredSecret)); err != nil {
+	if _, err := conn.Exec(`INSERT INTO credentials(credential_id, credential_hash, enabled, created_at_ms, lifecycle_state)
+		VALUES ('sponsor-1', ?, 1, 0, 'active')`, service.HashCardUID(uid, testCredSecret)); err != nil {
 		t.Fatalf("seed sponsor: %v", err)
 	}
 }

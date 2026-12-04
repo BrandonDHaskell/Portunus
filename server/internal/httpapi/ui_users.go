@@ -89,15 +89,6 @@ func (s *Server) handleUIUsersEdit(w http.ResponseWriter, r *http.Request) {
 	}
 	d.Roles = roles
 
-	// Load linked member info so the template can show status.
-	if user.MemberUUID != "" && s.memberAccessService != nil {
-		rec, err := s.memberAccessService.GetMember(r.Context(), user.MemberUUID)
-		if err == nil {
-			info := memberRecordToInfo(rec)
-			d.Member = &info
-		}
-	}
-
 	d.History = s.history(r.Context(), r, "admin_user", uuid)
 	render.render(w, "users_edit", d)
 }
@@ -147,50 +138,6 @@ func (s *Server) handleUIUsersSetExpiry(w http.ResponseWriter, r *http.Request) 
 		flashRedirect(w, r, "/admin/ui/users/"+uuid, "Account expiry cleared.", "success")
 	} else {
 		flashRedirect(w, r, "/admin/ui/users/"+uuid, "Account expiry updated.", "success")
-	}
-}
-
-// handleUIUsersSetMemberLink handles POST /admin/ui/users/{uuid}/member.
-func (s *Server) handleUIUsersSetMemberLink(w http.ResponseWriter, r *http.Request) {
-	uuid := r.PathValue("uuid")
-	if err := r.ParseForm(); err != nil {
-		flashRedirect(w, r, "/admin/ui/users/"+uuid, "Invalid form submission.", "error")
-		return
-	}
-
-	raw := r.FormValue("member_uuid")
-	var memberUUID *string
-	if raw != "" {
-		memberUUID = &raw
-	}
-
-	sess := sessionFromContext(r.Context())
-	if err := s.adminUserService.SetMemberLink(r.Context(), sess.AdminUUID, sess.Permissions, uuid, memberUUID); err != nil {
-		if errors.Is(err, service.ErrAdminUserNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		if errors.Is(err, service.ErrCannotSelfLink) {
-			flashRedirect(w, r, "/admin/ui/users/"+uuid, "You cannot change the member link on your own account. Ask another admin.", "error")
-			return
-		}
-		if errors.Is(err, service.ErrTargetOutranksCaller) {
-			flashRedirect(w, r, "/admin/ui/users/"+uuid, "You cannot change an account that holds permissions you do not.", "error")
-			return
-		}
-		if errors.Is(err, store.ErrMemberAlreadyLinked) {
-			flashRedirect(w, r, "/admin/ui/users/"+uuid, "That member is already linked to another admin account.", "error")
-			return
-		}
-		s.logger.Printf("ui set member link: %v", err)
-		flashRedirect(w, r, "/admin/ui/users/"+uuid, "Failed to update member link.", "error")
-		return
-	}
-
-	if memberUUID == nil {
-		flashRedirect(w, r, "/admin/ui/users/"+uuid, "Member link cleared.", "success")
-	} else {
-		flashRedirect(w, r, "/admin/ui/users/"+uuid, "Member linked.", "success")
 	}
 }
 
@@ -346,8 +293,6 @@ func (s *Server) uiUserRoutes(mux *http.ServeMux) {
 		perm(permissions.AdminUserDisable, s.handleUIUsersEnable))
 	mux.HandleFunc("POST /admin/ui/users/{uuid}/expiry",
 		perm(permissions.AdminUserEdit, s.handleUIUsersSetExpiry))
-	mux.HandleFunc("POST /admin/ui/users/{uuid}/member",
-		perm(permissions.AdminUserEdit, s.handleUIUsersSetMemberLink))
 	mux.HandleFunc("POST /admin/ui/users/{uuid}/reset-password",
 		perm(permissions.AdminUserEdit, s.handleUIUsersResetPassword))
 }

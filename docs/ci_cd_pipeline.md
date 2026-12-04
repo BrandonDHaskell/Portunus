@@ -176,7 +176,7 @@ task deploy:server:rollback               # previous binary
 task deploy:server:rollback RESTORE_DB=1  # previous binary + pre-deploy DB snapshot
 ```
 
-Migrations are not all additive: several drop or rebuild tables (for example `0016_drop_credentials_table`, `0018_drop_admin_user_credentials`, and the table rebuilds in 0023 and 0024). An older binary on a newer schema may fail or misbehave. When the version you are rolling back ran a migration, use `RESTORE_DB=1`. That restores the snapshot taken just before that deploy and **discards every write made since** (member changes, audit log). The current files are moved aside as `*.rolled-back-<timestamp>`, not deleted.
+Migrations are not all additive: several drop or rebuild tables (for example `0016_drop_credentials_table`, `0018_drop_admin_user_credentials`, and the table rebuilds in 0023 and 0024). An older binary on a newer schema may fail or misbehave. When the version you are rolling back ran a migration, use `RESTORE_DB=1`. That restores the snapshot taken just before that deploy and **discards every write made since** (credential changes, audit log). The current files are moved aside as `*.rolled-back-<timestamp>`, not deleted.
 
 A failed deploy already put the previous binary back on its own, but it does not restore the database. If the failed version got as far as migrating, follow up with `RESTORE_DB=1`.
 

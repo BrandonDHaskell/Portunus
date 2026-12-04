@@ -291,6 +291,7 @@ input.uid-input { width: 28rem; }
 .mb-2 { margin-bottom: 1rem; }
 .maxw-480 { max-width: 480px; }
 .maxw-520 { max-width: 520px; }
+.maxw-720 { max-width: 720px; }
 .maxw-32rem { max-width: 32rem; }
 .font-mono { font-family: monospace; }
 .nowrap { white-space: nowrap; }

@@ -9,21 +9,21 @@ import (
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 )
 
-// ExpiryWorker periodically moves members through the lifecycle
-// (docs/member_lifecycle_plan.md §4.5):
-//   - Hard deadline: active or pending members whose expires_at_ms has passed
+// ExpiryWorker periodically moves credentials through the lifecycle
+// (docs/credential_lifecycle_plan.md §4.5):
+//   - Hard deadline: active or pending credentials whose expires_at_ms has passed
 //     become inactive (hard_expiry).
-//   - Inactivity: active or pending members with no successful scan within
+//   - Inactivity: active or pending credentials with no successful scan within
 //     inactivity_limit_days, counted from the later of their last scan and
 //     entering their state, become inactive (inactivity).
-//   - Archive: members inactive for archiveAfterDays are archived, and their
+//   - Archive: credentials inactive for archiveAfterDays are archived, and their
 //     grants revoked.
-//   - Stale created: members still waiting for a door pendingTTLDays after
+//   - Stale created: credentials still waiting for a door pendingTTLDays after
 //     being created are archived.
 //
 // Modeled after HeartbeatPruner.
 type ExpiryWorker struct {
-	store            store.MemberAccessStore
+	store            store.CredentialStore
 	auditStore       store.AuditStore // may be nil; audit writes are best-effort
 	interval         time.Duration
 	pendingTTLDays   int
@@ -36,17 +36,17 @@ type ExpiryWorker struct {
 type ExpiryWorkerConfig struct {
 	// IntervalMinutes is how often the worker runs. Defaults to 60.
 	IntervalMinutes int
-	// PendingTTLDays is how many days a member may wait for a door (state
+	// PendingTTLDays is how many days a credential may wait for a door (state
 	// created) before it is archived. 0 disables the sweep.
 	PendingTTLDays int
-	// ArchiveAfterDays is how many days a member stays inactive before it is
+	// ArchiveAfterDays is how many days a credential stays inactive before it is
 	// archived. 0 disables the sweep.
 	ArchiveAfterDays int
 }
 
 // NewExpiryWorker creates a worker but does not start it.
 // Call Start to begin the background loop.
-func NewExpiryWorker(s store.MemberAccessStore, audit store.AuditStore, cfg ExpiryWorkerConfig, logger *log.Logger) *ExpiryWorker {
+func NewExpiryWorker(s store.CredentialStore, audit store.AuditStore, cfg ExpiryWorkerConfig, logger *log.Logger) *ExpiryWorker {
 	interval := time.Duration(cfg.IntervalMinutes) * time.Minute
 	if interval <= 0 {
 		interval = 60 * time.Minute
@@ -101,7 +101,7 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 	if err != nil {
 		w.logger.Printf("expiry worker: hard-deadline sweep error: %v", err)
 	} else if len(inactive) > 0 {
-		w.logger.Printf("expiry worker: %d member(s) inactive by hard deadline", len(inactive))
+		w.logger.Printf("expiry worker: %d credential(s) inactive by hard deadline", len(inactive))
 		w.auditExpiry(ctx, inactive, "hard_deadline")
 	}
 
@@ -109,7 +109,7 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 	if err != nil {
 		w.logger.Printf("expiry worker: inactivity sweep error: %v", err)
 	} else if len(inactive) > 0 {
-		w.logger.Printf("expiry worker: %d member(s) inactive by inactivity", len(inactive))
+		w.logger.Printf("expiry worker: %d credential(s) inactive by inactivity", len(inactive))
 		w.auditExpiry(ctx, inactive, "inactivity")
 	}
 
@@ -118,11 +118,11 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 		if err != nil {
 			w.logger.Printf("expiry worker: archive sweep error: %v", err)
 		} else if len(archived) > 0 {
-			w.logger.Printf("expiry worker: archived %d inactive member(s)", len(archived))
+			w.logger.Printf("expiry worker: archived %d inactive credential(s)", len(archived))
 			for _, m := range archived {
 				writeAudit(ctx, w.auditStore, store.AuditEntry{
-					Action:       ActionMemberArchive,
-					ResourceType: "member",
+					Action:       ActionCredentialArchive,
+					ResourceType: "credential",
 					ResourceID:   m,
 					Result:       "success",
 					Details:      auditDetails(map[string]any{"reason": "inactive_threshold", "after_days": w.archiveAfterDays}),
@@ -143,12 +143,12 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 	if archived == 0 {
 		return
 	}
-	w.logger.Printf("expiry worker: archived %d member(s) that never got a door", archived)
+	w.logger.Printf("expiry worker: archived %d credential(s) that never got a door", archived)
 	if w.auditStore != nil {
 		entry := store.AuditEntry{
 			ActorType:    store.ActorTypeSystem,
 			Action:       ActionArchiveStalePending,
-			ResourceType: "member_access",
+			ResourceType: "credentials",
 			Details:      fmt.Sprintf(`{"count":%d,"ttl_days":%d}`, archived, w.pendingTTLDays),
 			Result:       "success",
 		}
@@ -158,14 +158,14 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 	}
 }
 
-// auditExpiry records each member deactivated automatically, so every loss
-// of access shows up in the audit log, and in that member's History, not
+// auditExpiry records each credential deactivated automatically, so every loss
+// of access shows up in the audit log, and in that credential's History, not
 // only admin actions.
-func (w *ExpiryWorker) auditExpiry(ctx context.Context, members []string, reason string) {
-	for _, m := range members {
+func (w *ExpiryWorker) auditExpiry(ctx context.Context, credentials []string, reason string) {
+	for _, m := range credentials {
 		writeAudit(ctx, w.auditStore, store.AuditEntry{
-			Action:       ActionMemberExpire,
-			ResourceType: "member",
+			Action:       ActionCredentialExpire,
+			ResourceType: "credential",
 			ResourceID:   m,
 			Details:      auditDetails(map[string]any{"reason": reason}),
 		})

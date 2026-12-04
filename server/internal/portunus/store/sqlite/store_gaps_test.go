@@ -87,14 +87,12 @@ func TestAdminUserStore_WritesReportNotFound(t *testing.T) {
 	us := sqlitestore.NewAdminUserStore(conn, newTestWriter(t, conn))
 	ctx := context.Background()
 	exp := time.Now().Add(time.Hour)
-	link := "member-x"
 	writes := map[string]error{
-		"UpdatePasswordHash":     us.UpdatePasswordHash(ctx, "ghost", "h"),
-		"SetAdminUserEnabled":    us.SetAdminUserEnabled(ctx, "ghost", false),
-		"SetAdminUserRole":       us.SetAdminUserRole(ctx, "ghost", "admin"),
-		"SetAdminUserExpiry":     us.SetAdminUserExpiry(ctx, "ghost", &exp),
-		"SetMustChangePW":        us.SetMustChangePW(ctx, "ghost", true),
-		"SetAdminUserMemberLink": us.SetAdminUserMemberLink(ctx, "ghost", &link),
+		"UpdatePasswordHash":  us.UpdatePasswordHash(ctx, "ghost", "h"),
+		"SetAdminUserEnabled": us.SetAdminUserEnabled(ctx, "ghost", false),
+		"SetAdminUserRole":    us.SetAdminUserRole(ctx, "ghost", "admin"),
+		"SetAdminUserExpiry":  us.SetAdminUserExpiry(ctx, "ghost", &exp),
+		"SetMustChangePW":     us.SetMustChangePW(ctx, "ghost", true),
 	}
 	for name, err := range writes {
 		if !errors.Is(err, store.ErrNotFound) {
@@ -116,12 +114,7 @@ func TestAdminUserStore_DuplicateUsernameAndRole(t *testing.T) {
 	if err := us.SetAdminUserRole(ctx, "u1", "no-such-role"); err == nil {
 		t.Error("assigning a role that does not exist was accepted")
 	}
-	if err := us.SetAdminUserMemberLink(ctx, "u1", strPtr("no-such-member")); err == nil {
-		t.Error("linking a member that does not exist was accepted")
-	}
 	if ok, err := us.AnyAdminExists(ctx); err != nil || !ok {
 		t.Errorf("AnyAdminExists = %v, %v", ok, err)
 	}
 }
-
-func strPtr(s string) *string { return &s }

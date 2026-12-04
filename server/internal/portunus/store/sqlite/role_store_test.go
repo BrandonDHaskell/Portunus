@@ -26,7 +26,7 @@ func TestMigration_DefaultRolesExist(t *testing.T) {
 		}
 	}
 
-	for _, id := range []string{"member", "guest"} {
+	for _, id := range []string{"credential", "guest"} {
 		var count int
 		err := conn.QueryRowContext(ctx, `SELECT COUNT(*) FROM roles WHERE role_id = ?`, id).Scan(&count)
 		if err != nil {
@@ -154,7 +154,7 @@ func TestRoleStore_ArchiveRestore(t *testing.T) {
 	}
 
 	_ = rs.CreateRole(ctx, "temp_role", "Temp", "")
-	_ = rs.SetRolePermissions(ctx, "temp_role", []string{"member.list"})
+	_ = rs.SetRolePermissions(ctx, "temp_role", []string{"credential.list"})
 	if err := rs.RestoreRole(ctx, "temp_role", "u1"); !errors.Is(err, store.ErrRoleNotArchived) {
 		t.Errorf("restore an active role: %v", err)
 	}
@@ -282,7 +282,7 @@ func TestRoleStore_Permissions_RoundTrip(t *testing.T) {
 	rs := sqlitestore.NewRoleStore(conn, w)
 	ctx := context.Background()
 
-	perms := []string{"door.unlock_remote", "member.view"}
+	perms := []string{"door.unlock_remote", "credential.view"}
 	if err := rs.SetRolePermissions(ctx, "admin", perms); err != nil {
 		t.Fatalf("SetRolePermissions: %v", err)
 	}
@@ -295,7 +295,7 @@ func TestRoleStore_Permissions_RoundTrip(t *testing.T) {
 		t.Fatalf("expected 2 permissions, got %d: %v", len(got), got)
 	}
 	// Results are sorted lexicographically.
-	if got[0] != "door.unlock_remote" || got[1] != "member.view" {
+	if got[0] != "credential.view" || got[1] != "door.unlock_remote" {
 		t.Errorf("unexpected permissions: %v", got)
 	}
 }
@@ -306,12 +306,12 @@ func TestRoleStore_Permissions_ReplaceIsFull(t *testing.T) {
 	rs := sqlitestore.NewRoleStore(conn, w)
 	ctx := context.Background()
 
-	_ = rs.SetRolePermissions(ctx, "operator", []string{"door.unlock_remote", "member.view"})
-	_ = rs.SetRolePermissions(ctx, "operator", []string{"member.view"})
+	_ = rs.SetRolePermissions(ctx, "operator", []string{"door.unlock_remote", "credential.view"})
+	_ = rs.SetRolePermissions(ctx, "operator", []string{"credential.view"})
 
 	got, _ := rs.GetRolePermissions(ctx, "operator")
-	if len(got) != 1 || got[0] != "member.view" {
-		t.Errorf("expected only member.view after replace, got %v", got)
+	if len(got) != 1 || got[0] != "credential.view" {
+		t.Errorf("expected only credential.view after replace, got %v", got)
 	}
 }
 

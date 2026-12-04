@@ -137,7 +137,7 @@ func TestHeartbeat_InvalidJSON_400(t *testing.T) {
 func TestAccessRequest_AllowAll_Granted(t *testing.T) {
 	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{AllowAll: true})
 
-	body := []byte(`{"module_id":"door-001","credential_id":"AABBCCDD"}`)
+	body := []byte(`{"module_id":"door-001","card_uid":"AABBCCDD"}`)
 	resp, err := http.Post(ts.URL+"/v1/access_request", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -163,13 +163,13 @@ func TestAccessRequest_AllowAll_Granted(t *testing.T) {
 
 // TestAccessRequest_MisconfiguredService_Returns500 verifies that the HTTP
 // handler returns 500 (not a silent grant) when the access service is not
-// fully wired — both member-access and module-auth stores must be set.
+// fully wired — both credential-access and module-auth stores must be set.
 func TestAccessRequest_MisconfiguredService_Returns500(t *testing.T) {
 	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{})
-	// newTestServer does not wire memberAccessStore or doorAuthStore,
+	// newTestServer does not wire credentialStore or doorGrantStore,
 	// so Decide will return an internal error.
 
-	body := []byte(`{"module_id":"door-001","credential_id":"04:AA:BB:CC"}`)
+	body := []byte(`{"module_id":"door-001","card_uid":"04:AA:BB:CC"}`)
 	resp, err := http.Post(ts.URL+"/v1/access_request", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -184,7 +184,7 @@ func TestAccessRequest_MisconfiguredService_Returns500(t *testing.T) {
 func TestAccessRequest_UnknownModule_403(t *testing.T) {
 	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{AllowAll: true})
 
-	body := []byte(`{"module_id":"rogue-device","credential_id":"AABBCCDD"}`)
+	body := []byte(`{"module_id":"rogue-device","card_uid":"AABBCCDD"}`)
 	resp, err := http.Post(ts.URL+"/v1/access_request", "application/json", bytes.NewReader(body))
 	if err != nil {
 		t.Fatalf("post: %v", err)
@@ -228,7 +228,7 @@ func TestAccessRequest_ResponseSigSignsRequestNonce(t *testing.T) {
 
 	sigFor := func(nonce []byte) string {
 		body, err := json.Marshal(types.AccessRequest{
-			ModuleID: "door-001", CredentialID: "04:A3:2B:1C", Nonce: nonce,
+			ModuleID: "door-001", CardUID: "04:A3:2B:1C", Nonce: nonce,
 		})
 		if err != nil {
 			t.Fatal(err)

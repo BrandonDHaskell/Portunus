@@ -122,9 +122,6 @@ func claimedModuleID(r *http.Request, body []byte) string {
 	return j.ModuleID
 }
 
-// requireEitherPermission wraps a handler and enforces that the session holds
-// at least one of perm1 or perm2. Used for routes where _held and _any
-// variants are both acceptable; the service layer performs the scope check.
 // requireAllPermissions admits a session holding every one of perms, for an
 // action that is several actions at once (replacing a module commissions
 // one and revokes another).
@@ -145,26 +142,6 @@ func requireAllPermissions(perms []string, next http.HandlerFunc) http.HandlerFu
 				writeError(w, http.StatusForbidden, "forbidden", "insufficient permissions")
 				return
 			}
-		}
-		next(w, r)
-	}
-}
-
-func requireEitherPermission(perm1, perm2 string, next http.HandlerFunc) http.HandlerFunc {
-	return func(w http.ResponseWriter, r *http.Request) {
-		sess := sessionFromContext(r.Context())
-		if sess == nil {
-			writeError(w, http.StatusUnauthorized, "unauthenticated", "valid session required")
-			return
-		}
-		if sess.MustChangePW {
-			writeError(w, http.StatusForbidden, "password_change_required",
-				"you must change your password before performing other actions")
-			return
-		}
-		if !sess.HasPermission(perm1) && !sess.HasPermission(perm2) {
-			writeError(w, http.StatusForbidden, "forbidden", "insufficient permissions")
-			return
 		}
 		next(w, r)
 	}

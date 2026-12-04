@@ -33,7 +33,7 @@ func TestHMACProjection_SharedGoldenVectors(t *testing.T) {
 			if err != nil {
 				t.Fatalf("%s: %v", v.Projection, err)
 			}
-			req = &pb.AccessRequest{ModuleId: v.Fields[0], CredentialId: v.Fields[1],
+			req = &pb.AccessRequest{ModuleId: v.Fields[0], CardUid: v.Fields[1],
 				Nonce: nonce, RequestedAt: v.Fields[3]}
 		case "provision":
 			var raw [3][]byte

@@ -39,14 +39,6 @@ menu "Portunus Configuration"
                     Covers a request that was never sent (WiFi down) and
                     a reply that never arrives.
 
-            config PORTUNUS_DEFAULT_ROLE_ID
-                string "Default role ID for provisioned members"
-                default "guest"
-                help
-                    role_id sent in every ProvisionCredentialRequest when the
-                    FSM does not override it. Must match an existing role on
-                    the Portunus server. Common values: "guest", "member".
-
             config PORTUNUS_ARM_TIMEOUT_MS
                 int "Armed state timeout (milliseconds)"
                 default 30000

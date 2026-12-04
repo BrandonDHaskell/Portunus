@@ -35,7 +35,7 @@ func TestRoles_CreateGetUpdateArchiveRestore(t *testing.T) {
 		t.Errorf("duplicate role id: %v", err)
 	}
 
-	perms := []string{permissions.MemberList, permissions.MemberView}
+	perms := []string{permissions.CredentialList, permissions.CredentialView}
 	if err := svc.SetPermissions(ctx, "adm", allPerms(), info.RoleID, perms); err != nil {
 		t.Fatalf("SetPermissions: %v", err)
 	}
@@ -155,7 +155,7 @@ func TestRoles_NotFound(t *testing.T) {
 	if err := svc.UpdateRole(ctx, "adm", "nope", "  ", ""); err == nil {
 		t.Error("UpdateRole with blank name accepted")
 	}
-	if err := svc.SetPermissions(ctx, "adm", allPerms(), "nope", []string{permissions.MemberList}); err == nil {
+	if err := svc.SetPermissions(ctx, "adm", allPerms(), "nope", []string{permissions.CredentialList}); err == nil {
 		t.Error("SetPermissions on a missing role accepted")
 	}
 }
@@ -165,7 +165,7 @@ func TestRoles_SetPermissionsReplacesAndClears(t *testing.T) {
 	ctx := context.Background()
 	info, _ := svc.CreateRole(ctx, "adm", "shift lead", "")
 
-	if err := svc.SetPermissions(ctx, "adm", allPerms(), info.RoleID, []string{permissions.MemberList, permissions.DoorList}); err != nil {
+	if err := svc.SetPermissions(ctx, "adm", allPerms(), info.RoleID, []string{permissions.CredentialList, permissions.DoorList}); err != nil {
 		t.Fatal(err)
 	}
 	if err := svc.SetPermissions(ctx, "adm", allPerms(), info.RoleID, []string{permissions.ModuleList}); err != nil {
@@ -189,7 +189,7 @@ func TestRoles_SetPermissionsToleratesDuplicates(t *testing.T) {
 	svc, _, _ := newRoleFixture(t)
 	ctx := context.Background()
 	info, _ := svc.CreateRole(ctx, "adm", "dupes", "")
-	if err := svc.SetPermissions(ctx, "adm", allPerms(), info.RoleID, []string{permissions.MemberList, permissions.MemberList}); err != nil {
+	if err := svc.SetPermissions(ctx, "adm", allPerms(), info.RoleID, []string{permissions.CredentialList, permissions.CredentialList}); err != nil {
 		t.Fatalf("duplicate permission in request: %v", err)
 	}
 	if got, _ := svc.GetPermissions(ctx, info.RoleID); len(got) != 1 {

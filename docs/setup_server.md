@@ -107,6 +107,7 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_ENV` | `local`, `ci`, or `prod`. Local mode seeds the database with a default module and door on startup. Prod mode skips seeding. | `prod` |
 | `PORTUNUS_HMAC_SECRET` | Pre-shared key for HMAC-SHA256 request signing. Every device endpoint POST must include a valid `X-Portunus-Sig` header computed with this secret. Must match `hmac_secret` in every module's NVS. Generate with `openssl rand -hex 32`. | `a3f1...` (64 hex chars) |
 | `PORTUNUS_CREDENTIAL_HASH_SECRET` | HMAC key used to hash credential IDs before storage. Prevents rainbow-table attacks against a stolen database. Generate with `openssl rand -hex 32`. Required in prod — server refuses to start without it. | `c9d4...` (64 hex chars) |
+| `PORTUNUS_TIMEZONE` | The site's time zone, an IANA name: door grant schedules are read in it. Required in prod; local and ci default to UTC. The zone database is built into the server, so the host needs no `tzdata`. | `America/Los_Angeles` |
 | `PORTUNUS_TLS_CERT_FILE` | Path to the PEM-encoded server certificate. | `./certs/server.pem` |
 | `PORTUNUS_TLS_KEY_FILE` | Path to the PEM-encoded server private key. | `./certs/server.key` |
 
@@ -122,9 +123,9 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH` | `false` | Allow startup without `PORTUNUS_CREDENTIAL_HASH_SECRET`, hashing credentials with bare SHA-256. **Dev/testing only.** |
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat records older than this are pruned automatically. Set to `0` to keep forever. |
 | `PORTUNUS_PRUNE_INTERVAL_HOURS` | `6` | How often the background heartbeat pruner runs. |
-| `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the background member expiry sweep runs. |
-| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a member may wait for a door (state `created`) before it is archived. `0` disables. |
-| `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` | `7` | Days a member stays `inactive` (hard expiry or no recent scans) before it is archived and its door grants revoked. `0` disables. |
+| `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the background credential expiry sweep runs. |
+| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a credential may wait for a door (state `created`) before it is archived. `0` disables. |
+| `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS` | `7` | Days a credential stays `inactive` (hard expiry or no recent scans) before it is archived and its door grants revoked. `0` disables. |
 | `PORTUNUS_MODULE_STALE_AFTER_SECONDS` | `120` | Seconds after a module's last contact before the dashboard shows it as stale. Must be at least `1`. |
 
 ### Local quick-start (minimal)
@@ -151,6 +152,7 @@ export PORTUNUS_TLS_CERT_FILE=/etc/portunus/certs/server.pem
 export PORTUNUS_TLS_KEY_FILE=/etc/portunus/certs/server.key
 export PORTUNUS_HMAC_SECRET=<your-64-char-hex-secret>
 export PORTUNUS_CREDENTIAL_HASH_SECRET=<your-64-char-hex-secret>
+export PORTUNUS_TIMEZONE=America/Los_Angeles
 export PORTUNUS_HEARTBEAT_RETENTION_DAYS=90
 
 ./server/bin/portunus-server
@@ -379,6 +381,7 @@ PORTUNUS_TLS_CERT_FILE=/etc/portunus/certs/server.pem
 PORTUNUS_TLS_KEY_FILE=/etc/portunus/certs/server.key
 PORTUNUS_HMAC_SECRET=<your-secret-here>
 PORTUNUS_CREDENTIAL_HASH_SECRET=<your-credential-hash-secret-here>
+PORTUNUS_TIMEZONE=America/Los_Angeles
 PORTUNUS_HEARTBEAT_RETENTION_DAYS=90
 EOF
 
@@ -531,35 +534,29 @@ curl -s -c /tmp/portunus-cookies.txt \
   -d '{"username": "admin", "password": "<password from server output>"}' | jq .
 ```
 
-Enroll a card (using the saved cookie). Credentials belong to members: create a member, attach the card's UID, then grant it a door. The server hashes the UID; you never send a hash.
+Enroll a card (using the saved cookie), then grant it a door. The server hashes the UID; you never send a hash, and it never returns one. Portunus stores no personal data: give the returned `credential_id` to the system that knows who holds the card.
 
 ```bash
-# 1. Create a member; note the "uuid" in the response. Both limits are
-#    optional: inactivity_limit_days (no default) and expires_at (RFC 3339).
+# 1. Enroll the card by its UID (colon-separated hex, as the reader reports
+#    it); note the "credential_id" in the response. Both limits are optional:
+#    inactivity_limit_days (no default) and expires_at (RFC 3339).
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/members \
+  -X POST https://localhost:8443/admin/v1/credentials \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{"inactivity_limit_days": 90}' | jq .
+  -d '{"card_uid": "04:A3:2B:1C", "inactivity_limit_days": 90}' | jq .
 
-# 2. Attach the card's UID (colon-separated hex, as the reader reports it)
-curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/members/<member-uuid>/credential \
-  --cacert certs/ca.pem \
-  -H "Content-Type: application/json" \
-  -d '{"credential_id": "04:A3:2B:1C"}' | jq .
-
-# 3. Allow that member through a door (every module on it). Its first
+# 2. Allow that credential through a door (every module on it). Its first
 #    door moves it from created to pending_permission_assignment; its first
 #    successful scan makes it active.
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/doors/door_main/authorizations \
+  -X POST https://localhost:8443/admin/v1/doors/door_main/grants \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{"member_uuid": "<member-uuid>"}' | jq .
+  -d '{"credential_id": "<credential-id>"}' | jq .
 ```
 
-The admin UI does the same under **Members** or on the door's page under **Doors**. A card captured by a PEU instead arrives as a member waiting for a door (**Members → Waiting for a door**); grant it one.
+Add `"schedule"` to the grant to limit it to days and times (see [API: grants](api.md#post-adminv1doorsdoor_idgrants)); the console edits it with **Schedule** on the grant. The admin UI enrolls under **Credentials → + Enroll Card** and grants on the credential's or the door's page. A card enrolled at a PEU arrives with a copy of its sponsor's doors, or waits for a door (**Credentials → Waiting for a door**) if the sponsor holds none.
 
 List modules:
 
@@ -635,7 +632,7 @@ See [docs/api.md](api.md) for the full endpoint reference.
 
 Before an ESP32 module can receive access decisions from the server, it must be commissioned. A module that has not been commissioned is `discovered`: its access requests are denied with `unknown_module` and its heartbeats are answered with `"known": false`.
 
-Commissioning is permanent. An access control unit is bound to one door and a PEU to a location, and neither the door nor the type can change afterwards: members are granted doors, so moving a module would move who can open which door. To replace hardware, revoke the old module (permanent; its ID is never reused) and commission the new one on the same door. The door's grants are untouched.
+Commissioning is permanent. An access control unit is bound to one door and a PEU to a location, and neither the door nor the type can change afterwards: credentials are granted doors, so moving a module would move who can open which door. To replace hardware, revoke the old module (permanent; its ID is never reused) and commission the new one on the same door. The door's grants are untouched.
 
 ### Local mode — automatic
 

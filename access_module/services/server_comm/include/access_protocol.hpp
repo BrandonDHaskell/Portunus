@@ -25,27 +25,27 @@
 /** "heartbeat|{module_id}|{sequence}" */
 bool proto_heartbeat_projection(char *buf, size_t cap, const char *module_id, uint32_t sequence);
 
-/** "access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}"
+/** "access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}"
  *  (requested_at may be empty before the clock is synced). */
 bool proto_access_projection(char *buf, size_t cap, const char *module_id,
-                             const char *credential_id, const char *nonce_hex,
+                             const char *card_uid, const char *nonce_hex,
                              const char *requested_at);
 
-/** "provision|{module_id}|{hex of sponsor uid}|{hex of member uid}|{nonce_hex}|{requested_at}"
+/** "provision|{module_id}|{hex of sponsor uid}|{hex of new card uid}|{nonce_hex}|{requested_at}"
  *  (lowercase hex; requested_at may be empty before the clock is synced). */
 bool proto_provision_projection(char *buf, size_t cap, const char *module_id,
                                 const uint8_t *sponsor_uid, size_t sponsor_uid_len,
                                 const uint8_t *uid, size_t uid_len,
                                 const char *nonce_hex, const char *requested_at);
 
-/** "access_resp|{module_id}|{credential_id}|{nonce_hex}|{1 or 0}"
+/** "access_resp|{module_id}|{card_uid}|{nonce_hex}|{1 or 0}"
  *
  * The request's nonce binds the signature to that one request, so a captured
  * signed grant cannot be replayed for a later read of the same card. The
  * "access_resp" prefix keeps a response signature from ever matching a
  * request projection signed with the same shared secret. */
 bool access_response_projection(char *buf, size_t cap, const char *module_id,
-                                const char *credential_id, const char *nonce_hex,
+                                const char *card_uid, const char *nonce_hex,
                                 bool granted);
 
 /** Lowercase hex of n bytes into out (2n + 1 bytes needed). False if it
@@ -80,12 +80,12 @@ bool proto_sig_hex_equal(const char *a, const char *b);
  */
 const char *access_check_response_sig(proto_hmac_fn hmac, void *hmac_ctx,
                                       const char *received_sig, const char *module_id,
-                                      const char *credential_id, const char *nonce_hex,
+                                      const char *card_uid, const char *nonce_hex,
                                       bool granted);
 
 /* ── Server replies to firmware events ───────────────────────────────────── */
 
-/** Fill an access-decision payload. credential_id must be the credential's
+/** Fill an access-decision payload. log_id must be the credential's
  *  log fingerprint, never its raw or hex UID; reason is truncated to fit. */
 void proto_fill_decision(event_access_decision_t *out, const char *log_id,
                          bool granted, bool known, const char *reason);

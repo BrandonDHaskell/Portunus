@@ -561,7 +561,7 @@ bool SystemFSM::track_decision(const portunus_event_t &event)
         if (m_pending_decisions == 0) {
             ESP_LOGW(TAG, "Ignoring %s with no pending request (late or unsolicited): credential=%s",
                      event.id == EVENT_ACCESS_GRANTED ? "GRANT" : "DENY",
-                     event.payload.access_decision.credential_id);
+                     event.payload.access_decision.card_fingerprint);
             return false;
         }
         if (--m_pending_decisions == 0) {
@@ -613,7 +613,7 @@ void SystemFSM::process_event(const portunus_event_t &event)
     case EVENT_ACCESS_GRANTED: {
         const event_access_decision_t *ad = &event.payload.access_decision;
         ESP_LOGI(TAG, "ACCESS GRANTED — credential=%s reason=%s",
-                 ad->credential_id, ad->reason);
+                 ad->card_fingerprint, ad->reason);
         if (!m_has_access_point) {
             ESP_LOGW(TAG, "Access granted but no access point: cannot unlock, showing error");
         }
@@ -622,7 +622,7 @@ void SystemFSM::process_event(const portunus_event_t &event)
     case EVENT_ACCESS_DENIED: {
         const event_access_decision_t *ad = &event.payload.access_decision;
         ESP_LOGW(TAG, "ACCESS DENIED — credential=%s reason=%s known=%d",
-                 ad->credential_id, ad->reason, ad->known);
+                 ad->card_fingerprint, ad->reason, ad->known);
         break;
     }
     default:

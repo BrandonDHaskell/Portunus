@@ -49,7 +49,7 @@ func requestAccess(t *testing.T, srv *grpcapi.Server, nonce []byte) string {
 	st := &trailerStream{}
 	ctx := grpc.NewContextWithServerTransportStream(context.Background(), st)
 	resp, err := srv.RequestAccess(ctx, &pb.AccessRequest{
-		ModuleId: "door-001", CredentialId: "04:A3:2B:1C", Nonce: nonce,
+		ModuleId: "door-001", CardUid: "04:A3:2B:1C", Nonce: nonce,
 	})
 	if err != nil {
 		t.Fatalf("RequestAccess: %v", err)

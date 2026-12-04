@@ -15,10 +15,10 @@ import (
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 )
 
-// ParseCredentialUID parses a colon-separated uppercase hex UID string
+// ParseCardUID parses a colon-separated uppercase hex UID string
 // (e.g. "04:A3:2B:1C") into raw bytes.  This is the format the access module
-// puts in AccessRequest.credential_id via credential_uid_to_hex().
-func ParseCredentialUID(s string) ([]byte, error) {
+// puts in AccessRequest.card_uid via credential_uid_to_hex().
+func ParseCardUID(s string) ([]byte, error) {
 	s = strings.TrimSpace(s)
 	if s == "" {
 		return nil, errors.New("empty credential UID")
@@ -295,7 +295,7 @@ func (s *AdminService) GetModule(ctx context.Context, moduleID string) (*types.M
 
 // RevokeModule permanently takes a module out of service; its taps become
 // unknown_module and its ID can never be commissioned again. Grants are on
-// doors, so revoking a module changes no member's access.
+// doors, so revoking a module changes no credential's access.
 func (s *AdminService) RevokeModule(ctx context.Context, moduleID, actorUUID string) error {
 	err := s.revokeModule(ctx, moduleID)
 	s.audit(ctx, actorUUID, ActionModuleRevoke, "module", moduleID, err, nil)
@@ -397,12 +397,12 @@ func (s *AdminService) replaceModule(ctx context.Context, oldID, newID string) (
 
 // ── Credential hashing ───────────────────────────────────────────────────────
 
-// HashCredentialID computes the canonical credential hash for storage and lookup.
+// HashCardUID computes the canonical credential hash for storage and lookup.
 // Algorithm: HMAC-SHA256(secret, rawUID) when secret is non-empty; SHA-256(rawUID) otherwise.
 // Input: rawUID must be the raw RFID UID bytes (e.g. {0x04, 0xA3, 0x2B, 0x1C}) — not a
-// formatted string.  Use ParseCredentialUID to convert a colon-hex string first.
+// formatted string.  Use ParseCardUID to convert a colon-hex string first.
 // This is the sole server-side hashing function; every enrollment and lookup path calls it.
-func HashCredentialID(rawUID []byte, secret []byte) []byte {
+func HashCardUID(rawUID []byte, secret []byte) []byte {
 	if len(secret) > 0 {
 		mac := hmac.New(sha256.New, secret)
 		mac.Write(rawUID)
@@ -482,11 +482,11 @@ func (s *AdminService) RetireDoor(ctx context.Context, doorID, actorUUID string)
 		details = map[string]any{"revoked_grants": n}
 	}
 	s.audit(ctx, actorUUID, ActionDoorRetire, "door", doorID, err, details)
-	// A member waiting for its first scan that lost its only door goes back
+	// A credential waiting for its first scan that lost its only door goes back
 	// to waiting for one.
 	for _, m := range demoted {
-		recordMemberState(ctx, s.auditStore, actorUUID, m,
-			store.MemberStatePendingPermission, store.MemberStateCreated, stateWhyDoorRetired)
+		recordCredentialState(ctx, s.auditStore, actorUUID, m,
+			store.CredentialStatePendingPermission, store.CredentialStateCreated, stateWhyDoorRetired)
 	}
 	return n, err
 }
