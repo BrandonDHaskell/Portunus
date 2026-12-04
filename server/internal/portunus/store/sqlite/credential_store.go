@@ -118,15 +118,22 @@ VALUES (?, ?, ?, 'created', ?, ?, ?);
 }
 
 // copySponsorGrantsSQL copies a sponsor's active, unexpired grants on doors
-// in service to a new credential, schedule and expiry included, and returns
-// each copied door. Arguments: new credential, now, sponsor (as granter),
-// sponsor (as holder), now.
+// in service to a new credential, schedule included, and returns each copied
+// door. A copy expires no later than the sponsor's grant or the sponsor's own
+// credential, whichever ends first, so a sponsor never hands out access that
+// outlives its own (audit Q12). Arguments: new credential, now, sponsor (as
+// granter), sponsor (as holder), now.
 //
 //nolint:gosec // G202: scheduleColumns is fixed text; values are bound
 var copySponsorGrantsSQL = `
 INSERT INTO door_grants(credential_id, door_id, granted_at_ms, granted_by_credential_id, expires_at_ms, ` + scheduleColumns + `)
-SELECT ?, g.door_id, ?, ?, g.expires_at_ms, ` + scheduleColumnsOf("g") + `
+SELECT ?, g.door_id, ?, ?,
+       CASE WHEN g.expires_at_ms IS NULL THEN c.expires_at_ms
+            WHEN c.expires_at_ms IS NULL THEN g.expires_at_ms
+            ELSE MIN(g.expires_at_ms, c.expires_at_ms) END,
+       ` + scheduleColumnsOf("g") + `
   FROM door_grants g JOIN doors d ON d.door_id = g.door_id
+  JOIN credentials c ON c.credential_id = g.credential_id
  WHERE g.credential_id = ? AND g.revoked_at_ms IS NULL AND d.retired_at_ms IS NULL
    AND (g.expires_at_ms IS NULL OR g.expires_at_ms > ?)
 RETURNING door_id;`

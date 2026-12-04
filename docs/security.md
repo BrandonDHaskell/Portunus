@@ -240,7 +240,7 @@ Unknown modules are denied access, but the server still updates its last-seen ti
 Portunus stores no data about people (see [Credential model plan](credential_model_plan.md)). Console accounts are people, with a username and password; they hold no card and open no door. Credentials are cards; an external system maps a credential ID to a person.
 
 - **Accounts** with `door_grant.grant` (held by `admin` and `operator`) may grant any door in service to any credential, with any expiry and schedule. `door_grant.revoke` revokes. Because an account holds no card, there is no "doors I hold" scope.
-- **Sponsors** at a PEU hand a new card a copy of their own active, unexpired grants, with the same schedule and expiry, and nothing more (see [PEU sponsor flow](#peu-sponsor-flow)). Widening access is always an account's decision.
+- **Sponsors** at a PEU hand a new card a copy of their own active, unexpired grants, with the same schedule and an expiry no later than their own grant or credential, and nothing more (see [PEU sponsor flow](#peu-sponsor-flow)). Widening access is always an account's decision.
 - **A sponsored credential is managed on its own** once enrolled: later changes to the sponsor's grants do not follow it.
 
 ### Last-admin protection
@@ -296,7 +296,7 @@ The PEU enrolls a card only when an existing credential vouches for it:
 1. A sponsor scans their card, the new card is scanned, and the sponsor scans again to confirm. The arm button, or any other card at the confirm step, cancels.
 2. The firmware sends both **raw UIDs** in one `ProvisionCredentialRequest` over gRPC, with a 16-byte nonce and `requested_at` (TLS, HMAC-signed with projection `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`). The server checks the nonce and timestamp against the same replay store as access requests, so a captured request cannot enroll a card again or bring back a credential that has lapsed again.
 3. The server computes `HashCardUID(rawUID, secret)` for both cards, the same function the door lookup uses. The sponsor must be an enabled `active` credential.
-4. An unknown card becomes a credential with a copy of each of the sponsor's active, unexpired grants on doors in service, with the same schedule and expiry: a sponsor never hands out more than it holds. With no door to copy it starts `created` and opens nothing until an account grants it one. A credential inactive from no recent scans comes back with its own doors. A credential after a hard expiry, or with its expiry passed, or a disabled one, needs an account.
+4. An unknown card becomes a credential with a copy of each of the sponsor's active, unexpired grants on doors in service, with the same schedule and an expiry no later than the sponsor's grant or credential: a sponsor never hands out more than it holds, or for longer. With no door to copy it starts `created` and opens nothing until an account grants it one. An inactive credential is refused: only an account brings it back.
 5. Every outcome, refusals included, is audited with the sponsor as the actor (`actor_type = 'credential'`).
 
 The raw UIDs cross the network only inside TLS and are never stored. `TestProvision_SponsorEnrolledCard_IsGrantedAtTheDoor` covers this path end to end, from the PEU's raw bytes to the door lookup's colon-formatted UID.

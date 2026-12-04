@@ -411,3 +411,51 @@ func TestProvision_SponsorCopiesOnlyItsOwnLiveDoors(t *testing.T) {
 		t.Errorf("audit: %d door_grant.granted by the sponsor, sponsor_enroll doors %v; want 2 and [front lab]", copies, doors)
 	}
 }
+
+// A copied grant ends no later than the sponsor's grant or the sponsor's own
+// credential, whichever is first (audit Q12): a sponsor never hands out access
+// that outlives its own.
+func TestProvision_CopiedGrantEndsWithTheSponsor(t *testing.T) {
+	f := newProvFixture(t)
+	ctx := context.Background()
+	for _, d := range []string{"lab", "shop"} {
+		seedDoor(t, f.conn, d)
+	}
+	sponsorEnds := time.Now().Add(10 * 24 * time.Hour).UTC().Truncate(time.Millisecond)
+	if err := f.ms.UpdateCredentialPolicy(ctx, sponsorCredential, &sponsorEnds, nil); err != nil {
+		t.Fatal(err)
+	}
+	labEnds := time.Now().Add(3 * 24 * time.Hour).UTC().Truncate(time.Millisecond)
+	shopEnds := time.Now().Add(30 * 24 * time.Hour).UTC().Truncate(time.Millisecond)
+	for door, exp := range map[string]time.Time{"lab": labEnds, "shop": shopEnds} {
+		if _, err := f.doors.GrantAuthorization(ctx, sponsorCredential, door, "adm", &exp, schedule.Schedule{}); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	resp := f.provision(t, sponsorReq(sponsorUID, provUID))
+	if resp.Status != types.ProvisionStatusEnrolled {
+		t.Fatalf("enroll = %+v", resp)
+	}
+	grants, err := f.doors.ListByCredential(ctx, resp.CredentialID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]time.Time{
+		"front": sponsorEnds, // sponsor grant has no expiry: the sponsor's own
+		"lab":   labEnds,     // the sponsor's grant ends first
+		"shop":  sponsorEnds, // the sponsor ends before its grant
+	}
+	if len(grants) != len(want) {
+		t.Fatalf("copied %d grants, want %d", len(grants), len(want))
+	}
+	for _, g := range grants {
+		if g.ExpiresAt == nil || !g.ExpiresAt.Equal(want[g.DoorID]) {
+			t.Errorf("%s copy expires %v, want %v", g.DoorID, g.ExpiresAt, want[g.DoorID])
+		}
+	}
+	rec, _ := f.ms.GetCredential(ctx, resp.CredentialID)
+	if rec.ExpiresAt != nil || rec.InactivityLimitDays != nil {
+		t.Errorf("new credential's own limits = %v, %v; want unset, for an account", rec.ExpiresAt, rec.InactivityLimitDays)
+	}
+}
