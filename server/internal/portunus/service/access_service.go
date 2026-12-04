@@ -362,9 +362,6 @@ func (s *AccessService) decideCredential(
 		inactivateLapsed(ctx, s.credentialStore, s.auditStore, s.logger, credential.CredentialID, now)
 		return false, CredentialStateReason(store.CredentialStateInactive), credential.CredentialID, nil
 	}
-	if !credential.Enabled {
-		return false, ReasonCredentialDisabled, credential.CredentialID, nil
-	}
 
 	auth, err := s.doorGrantStore.GetAuthorization(ctx, credential.CredentialID, doorID)
 	if err != nil {

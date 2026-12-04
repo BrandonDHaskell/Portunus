@@ -159,8 +159,6 @@ func NewServer(d Dependencies) *Server {
 			requirePermission(permissions.CredentialView, s.handleAdminGetCredential))
 		mux.HandleFunc("POST /admin/v1/credentials",
 			requirePermission(permissions.CredentialEnroll, s.handleAdminEnrollCredential))
-		mux.HandleFunc("POST /admin/v1/credentials/{credential_id}/disable",
-			requirePermission(permissions.CredentialDisable, s.handleAdminDisableCredential))
 		mux.HandleFunc("POST /admin/v1/credentials/{credential_id}/archive",
 			requirePermission(permissions.CredentialArchive, s.handleAdminArchiveCredential))
 		mux.HandleFunc("POST /admin/v1/credentials/{credential_id}/reactivate",

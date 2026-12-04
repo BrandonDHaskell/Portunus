@@ -80,23 +80,18 @@ func TestUICredentials_ProvisionEdit(t *testing.T) {
 	}
 }
 
-func TestUICredentials_DisableEnableArchiveAtTheDoor(t *testing.T) {
+func TestUICredentials_ArchiveAtTheDoor(t *testing.T) {
 	f := newUIFixture(t)
 	base := "/admin/ui/credentials/" + f.credential
 
-	f.expectFlash(base+"/disable", nil, base, "success", "disabled")
-	if d := f.decide("ac-0000000000a1", "04:A3:2B:1C"); d.Granted || d.Reason != "credential_disabled" {
-		t.Fatalf("after UI disable: %+v", d)
-	}
-	f.expectFlash(base+"/enable", nil, base, "success", "enabled")
 	if d := f.decide("ac-0000000000a1", "04:A3:2B:1C"); !d.Granted {
-		t.Fatalf("after UI enable: %+v", d)
+		t.Fatalf("before archive: %+v", d)
 	}
 	f.expectFlash(base+"/archive", nil, "/admin/ui/credentials", "success", "archived")
 	if d := f.decide("ac-0000000000a1", "04:A3:2B:1C"); d.Granted || d.Reason != "credential_archived" {
 		t.Fatalf("after UI archive: %+v", d)
 	}
-	for _, action := range []string{"disable", "enable", "archive"} {
+	for _, action := range []string{"archive"} {
 		f.expect404("/admin/ui/credentials/no-such/"+action, nil)
 	}
 }

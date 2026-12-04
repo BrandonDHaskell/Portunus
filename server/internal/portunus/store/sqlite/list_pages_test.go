@@ -42,7 +42,7 @@ func TestListCredentialsPage(t *testing.T) {
 		{"m-d", "created"},
 		{"m%e", "inactive"},
 	} {
-		if _, err := conn.Exec(`INSERT INTO credentials(credential_id, credential_hash, lifecycle_state, enabled, created_at_ms) VALUES (?,?,?,1,?)`,
+		if _, err := conn.Exec(`INSERT INTO credentials(credential_id, credential_hash, lifecycle_state, created_at_ms) VALUES (?,?,?,?)`,
 			m.uuid, testHash(m.uuid), m.state, 1000+i/2); err != nil {
 			t.Fatal(err)
 		}

@@ -235,7 +235,7 @@ Maps roles to named permission constants.
 | `permission` | TEXT | NOT NULL | Named permission constant |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 
-Primary key is `(role_id, permission)`. The `admin` role holds 31 permissions, `operator` 15 and `viewer` 8, seeded by the baseline. The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
+Primary key is `(role_id, permission)`. The `admin` role holds 30 permissions, `operator` 14 and `viewer` 8. The baseline also seeded `credential.disable` for `admin` and `operator`; migration `0002` retired it, and its rows stay as records but grant nothing (the role store ignores a permission the code no longer defines). The authoritative list is `permissions.All()` in `server/internal/portunus/permissions`.
 
 Saving a role's permissions replaces its rows: `SetRolePermissions` deletes the role's rows and inserts the new set in one transaction, so `granted_at_ms` is reset for every permission kept. The change itself, with the permissions added and removed, is in the audit log (`role.permissions_set`). This is one of the delete paths listed under [Records are kept](#records-are-kept).
 
@@ -252,7 +252,6 @@ One row per enrolled card. Portunus stores no data about people: a credential is
 | `lifecycle_state` | TEXT | NOT NULL default `created`, CHECK in `created`, `pending_permission_assignment`, `active`, `inactive`, `archived` | The credential's state (see [Credential lifecycle states](#credential-lifecycle-states)) |
 | `inactive_reason` | TEXT | nullable, CHECK null or in `hard_expiry`, `inactivity` | Why the credential became inactive; set only while `inactive` |
 | `state_changed_at_ms` | INTEGER | NOT NULL default `0` | When the credential entered its current state: the inactivity clock and the archive and stale sweeps count from it |
-| `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Manual hold, independent of the state: a disabled credential is denied everywhere |
 | `expires_at_ms` | INTEGER | nullable | Hard expiry, set by an account; null means no expiry |
 | `inactivity_limit_days` | INTEGER | nullable | Inactivity window, set by an account; null means no inactivity check (there is no default) |
 | `activated_at_ms` | INTEGER | nullable | The credential's first successful scan, or its activation by an account |
@@ -458,7 +457,6 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 | `credential_created` | Credential has no door yet (`lifecycle_state = 'created'`) |
 | `credential_inactive` | Credential is inactive: its hard expiry or inactivity limit passed |
 | `credential_archived` | Credential is archived |
-| `credential_disabled` | Credential `enabled=0` |
 | `credential_not_authorized` | No `door_grants` row for this credential + the module's door |
 | `authorization_revoked` | Authorization row exists but `revoked_at_ms` is set |
 | `authorization_expired` | Authorization `expires_at_ms` is in the past |
@@ -552,6 +550,7 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 | Version | File | Purpose |
 |---|---|---|
 | `0001` | `0001_baseline.sql` | The whole schema, the default console roles (`admin`, `operator`, `viewer`) and their permissions. Replaces migrations `0001` to `0040`, which built the same schema step by step; the database starts fresh (see [Credential model plan](credential_model_plan.md)). A database migrated by the old chain records versions this binary does not know, so the server refuses it: recreate it |
+| `0002` | `0002_archived_is_the_hold.sql` | Drops `credentials.enabled`: archiving is the only hold on a credential. A credential that was disabled and not archived is archived, its active grants revoked as `credential_archived` at the same instant so a restore gives them back, each with a system `credential.archive` audit entry (`details.reason`: `disabled_becomes_archived`) |
 
 ### Current compatibility note
 

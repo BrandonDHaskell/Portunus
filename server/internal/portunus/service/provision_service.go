@@ -159,7 +159,7 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 		inactivateLapsed(ctx, s.credentialStore, s.auditStore, log.Default(), sponsor.CredentialID, now)
 		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
 	}
-	if sponsor.State != store.CredentialStateActive || !sponsor.Enabled {
+	if sponsor.State != store.CredentialStateActive {
 		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
 	}
 
@@ -204,8 +204,7 @@ func (s *ProvisionService) enroll(ctx context.Context, ev *sponsorEvent, credHas
 }
 
 // reactivate brings back a credential that went inactive from no recent scans. A
-// hard expiry, or an expiry that has since passed, is an account's decision,
-// as is a disabled credential.
+// hard expiry, or an expiry that has since passed, is an account's decision.
 func (s *ProvisionService) reactivate(ctx context.Context, credential *store.CredentialRecord,
 	respond func(types.ProvisionStatus, string, string) (types.ProvisionCredentialResponse, error),
 ) (types.ProvisionCredentialResponse, error) {
@@ -214,8 +213,6 @@ func (s *ProvisionService) reactivate(ctx context.Context, credential *store.Cre
 		return respond(types.ProvisionStatusNotReactivatable, "hard_expiry", "the credential's expiry passed: an account must reactivate it")
 	case credential.ExpiresAt != nil && !credential.ExpiresAt.After(time.Now()):
 		return respond(types.ProvisionStatusNotReactivatable, "expiry_passed", "the credential's expiry passed: an account must reactivate it")
-	case !credential.Enabled:
-		return respond(types.ProvisionStatusNotReactivatable, "credential_disabled", "the credential is disabled")
 	}
 	if err := s.credentialStore.ReactivateCredential(ctx, credential.CredentialID, nil, false); err != nil {
 		if errors.Is(err, store.ErrCredentialNotInactive) {

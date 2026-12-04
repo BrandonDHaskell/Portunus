@@ -290,8 +290,8 @@ func seedCredential(t *testing.T, conn *sql.DB, uuid string) {
 	t.Helper()
 	nowMs := time.Now().UTC().UnixMilli()
 	_, err := conn.ExecContext(context.Background(), `
-INSERT OR IGNORE INTO credentials(credential_id, credential_hash, enabled, created_at_ms)
-VALUES (?, ?, 1, ?);`, uuid, testHash(uuid), nowMs)
+INSERT OR IGNORE INTO credentials(credential_id, credential_hash, created_at_ms)
+VALUES (?, ?, ?);`, uuid, testHash(uuid), nowMs)
 	if err != nil {
 		t.Fatalf("seedCredential(%s): %v", uuid, err)
 	}

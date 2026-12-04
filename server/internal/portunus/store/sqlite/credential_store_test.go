@@ -82,8 +82,8 @@ func TestCredentialStore_CreateCredential_DefaultsCorrect(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if rec.State != store.CredentialStateCreated || !rec.Enabled || rec.InactiveReason != "" {
-		t.Errorf("new credential = state %q enabled %v reason %q, want created, enabled, no reason", rec.State, rec.Enabled, rec.InactiveReason)
+	if rec.State != store.CredentialStateCreated || rec.InactiveReason != "" {
+		t.Errorf("new credential = state %q reason %q, want created, no reason", rec.State, rec.InactiveReason)
 	}
 	if rec.StateChangedAt.IsZero() || !rec.StateChangedAt.Equal(rec.CreatedAt) {
 		t.Errorf("state_changed_at = %v, want the creation time %v", rec.StateChangedAt, rec.CreatedAt)
@@ -221,22 +221,6 @@ func TestCredentialStore_ListCreated(t *testing.T) {
 }
 
 // ── Status / Enabled mutations ────────────────────────────────────────────────
-
-func TestCredentialStore_SetEnabled_False(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	ms := sqlitestore.NewCredentialStore(conn, w)
-	ctx := context.Background()
-
-	uuid := "ffffffff-ffff-4fff-8fff-ffffffffffff"
-	_ = ms.CreateCredential(ctx, uuid, "", testHash(uuid), nil, nil)
-	_ = ms.SetEnabled(ctx, uuid, false)
-
-	rec, _ := ms.GetCredential(ctx, uuid)
-	if rec.Enabled {
-		t.Error("expected enabled=false after SetEnabled(false)")
-	}
-}
 
 // ── AttachCredential ──────────────────────────────────────────────────────────
 

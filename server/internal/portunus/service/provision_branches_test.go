@@ -226,8 +226,8 @@ func TestProvision_SponsorRefusals(t *testing.T) {
 		{"pending sponsor", func(t *testing.T, f provFixture) {
 			f.credential(t, "s-pending", []byte{0x04, 0x01}, store.CredentialStatePendingPermission)
 		}, sponsorReq([]byte{0x04, 0x01}, provUID), types.ProvisionStatusSponsorNotActive, "sponsor_not_active"},
-		{"disabled sponsor", func(t *testing.T, f provFixture) {
-			if err := f.ms.SetEnabled(ctx, sponsorCredential, false); err != nil {
+		{"archived sponsor", func(t *testing.T, f provFixture) {
+			if _, err := f.ms.ArchiveCredential(ctx, sponsorCredential, ""); err != nil {
 				t.Fatal(err)
 			}
 		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusSponsorNotActive, "sponsor_not_active"},
@@ -249,12 +249,6 @@ func TestProvision_SponsorRefusals(t *testing.T) {
 				t.Fatal(err)
 			}
 		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "expiry_passed"},
-		{"disabled lapsed credential", func(t *testing.T, f provFixture) {
-			f.credential(t, "m-off", provUID, store.CredentialStateInactive)
-			if err := f.ms.SetEnabled(ctx, "m-off", false); err != nil {
-				t.Fatal(err)
-			}
-		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "credential_disabled"},
 		{"archived credential", func(t *testing.T, f provFixture) {
 			f.credential(t, "m-gone", provUID, store.CredentialStateArchived)
 		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusDuplicateInactive, "duplicate_inactive"},

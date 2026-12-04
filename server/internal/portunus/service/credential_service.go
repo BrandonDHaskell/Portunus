@@ -157,33 +157,6 @@ func (s *CredentialService) checkCredentialUniqueness(ctx context.Context, crede
 	}
 }
 
-// Disable sets enabled = false on the credential.
-func (s *CredentialService) Disable(ctx context.Context, credentialID, actorUUID string) error {
-	err := s.setEnabled(ctx, credentialID, false)
-	s.audit(ctx, actorUUID, ActionCredentialDisable, credentialID, err, nil)
-	return err
-}
-
-// Enable sets enabled = true on the credential.
-func (s *CredentialService) Enable(ctx context.Context, credentialID, actorUUID string) error {
-	err := s.setEnabled(ctx, credentialID, true)
-	s.audit(ctx, actorUUID, ActionCredentialEnable, credentialID, err, nil)
-	return err
-}
-
-func (s *CredentialService) setEnabled(ctx context.Context, credentialID string, enabled bool) error {
-	if strings.TrimSpace(credentialID) == "" {
-		return ErrCredentialIDRequired
-	}
-	if err := s.credentialStore.SetEnabled(ctx, credentialID, enabled); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrCredentialNotFound
-		}
-		return fmt.Errorf("set credential enabled=%v: %w", enabled, err)
-	}
-	return nil
-}
-
 // Archive transitions a credential to archived status and, in the same
 // transaction, revokes their active door grants, so no door lists an
 // archived credential as having access. It returns the doors whose grants were

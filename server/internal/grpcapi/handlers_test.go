@@ -205,8 +205,8 @@ func TestLoggingInterceptor(t *testing.T) {
 // sponsor at a PEU.
 func seedActiveSponsor(t *testing.T, conn *sql.DB, uid []byte) {
 	t.Helper()
-	if _, err := conn.Exec(`INSERT INTO credentials(credential_id, credential_hash, enabled, created_at_ms, lifecycle_state)
-		VALUES ('sponsor-1', ?, 1, 0, 'active')`, service.HashCardUID(uid, testCredSecret)); err != nil {
+	if _, err := conn.Exec(`INSERT INTO credentials(credential_id, credential_hash, created_at_ms, lifecycle_state)
+		VALUES ('sponsor-1', ?, 0, 'active')`, service.HashCardUID(uid, testCredSecret)); err != nil {
 		t.Fatalf("seed sponsor: %v", err)
 	}
 }

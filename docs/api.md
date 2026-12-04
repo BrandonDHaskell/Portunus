@@ -135,7 +135,7 @@ Credential tap event: the module sends the credential UID and receives a grant/d
    - Hash the raw UID bytes (`HashCardUID`), look up the credential in `credentials`.
    - If not found → deny with `credential_not_found`.
    - If the credential is `created` (no door yet), `inactive` or `archived` → deny with `credential_created`, `credential_inactive` or `credential_archived`. Only `pending_permission_assignment` and `active` credentials go on (see [Credential lifecycle states](database.md#credential-lifecycle-states)).
-   - If credential `enabled=false` → deny with `credential_disabled`.
+   - If the credential is past its hard expiry or inactivity limit → deny with `credential_inactive`, and move it to `inactive` at once.
    - Look up the authorization for this credential and the module's door.
    - If none found → deny with `credential_not_authorized`.
    - If authorization is revoked → deny with `authorization_revoked`.
@@ -449,7 +449,6 @@ List all credentials.
       "credential_id": "550e8400-e29b-41d4-a716-446655440000",
       "state": "active",
       "state_changed_at": "2026-03-02T09:00:00Z",
-      "enabled": true,
       "expires_at": "2027-01-01T00:00:00Z",
       "inactivity_limit_days": 90,
       "activated_at": "2026-03-02T09:00:00Z",
@@ -509,7 +508,6 @@ Enroll a card. The request carries the card's raw RFID UID; the server hashes it
     "credential_id": "550e8400-e29b-41d4-a716-446655440000",
     "state": "created",
     "state_changed_at": "2026-04-22T10:00:00Z",
-    "enabled": true,
     "created_at": "2026-04-22T10:00:00Z"
   }
 }
@@ -518,16 +516,6 @@ Enroll a card. The request carries the card's raw RFID UID; the server hashes it
 **Response (400):** `bad_json`, `invalid_credential_id` (missing or not colon-separated hex) or `invalid_expires_at`.
 
 **Response (409):** The card is already enrolled: `duplicate_credential_pending` (it has not scanned yet), `duplicate_credential_active`, or `duplicate_credential_inactive` (inactive or archived: reactivate or restore it instead of enrolling it again).
-
-#### POST /admin/v1/credentials/{credential_id}/disable
-
-Disable a credential. The credential record is retained but `enabled` is set to `false`. Access requests for this credential's credential will be denied with `credential_disabled`.
-
-**Response (200):**
-
-```json
-{ "ok": true, "credential_id": "550e8400-...", "enabled": false }
-```
 
 #### POST /admin/v1/credentials/{credential_id}/archive
 
@@ -541,7 +529,7 @@ Archive a credential. Moves it to `archived` and records `archived_at` and `arch
 
 #### POST /admin/v1/credentials/{credential_id}/activate
 
-Make a `pending_permission_assignment` credential `active` now, as its first successful scan would. An active credential can sponsor at a PEU, so this is how the first sponsor on a new database is made: enroll the card, grant it a door, then activate it. The credential must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `credential.activate` (admin and operator). A disabled credential stays disabled. No request body.
+Make a `pending_permission_assignment` credential `active` now, as its first successful scan would. An active credential can sponsor at a PEU, so this is how the first sponsor on a new database is made: enroll the card, grant it a door, then activate it. The credential must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `credential.activate` (admin and operator). No request body.
 
 **Response (200):** `{"ok": true, "credential": {...}}` with the credential as `GET /admin/v1/credentials/{credential_id}` returns it.
 
@@ -549,7 +537,7 @@ Make a `pending_permission_assignment` credential `active` now, as its first suc
 
 #### POST /admin/v1/credentials/{credential_id}/reactivate
 
-Bring an `inactive` credential back to `pending_permission_assignment`, with the doors it kept while inactive. It is let in again at once; its next successful scan makes it `active`, and the inactivity clock starts again. Requires `credential.reactivate` (admin and operator). A disabled credential stays disabled.
+Bring an `inactive` credential back to `pending_permission_assignment`, with the doors it kept while inactive. It is let in again at once; its next successful scan makes it `active`, and the inactivity clock starts again. Requires `credential.reactivate` (admin and operator).
 
 **Request:** both fields optional.
 

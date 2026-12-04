@@ -9,6 +9,7 @@ import (
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/memory"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 )
@@ -82,10 +83,10 @@ func TestDecide_ScheduleCheckedLast(t *testing.T) {
 	if err := f.auth.SetSchedule(ctx, grantActor(), doorCredential, "front", windowFrom(time.Now(), time.UTC, time.Hour, 30)); err != nil {
 		t.Fatal(err)
 	}
-	if err := sqlitestore.NewCredentialStore(f.conn, f.w).SetEnabled(ctx, doorCredential, false); err != nil {
+	if _, err := sqlitestore.NewCredentialStore(f.conn, f.w).ArchiveCredential(ctx, doorCredential, ""); err != nil {
 		t.Fatal(err)
 	}
-	wantDecision(t, f.tap(t, "ac-0000000000f1"), false, service.ReasonCredentialDisabled)
+	wantDecision(t, f.tap(t, "ac-0000000000f1"), false, service.CredentialStateReason(store.CredentialStateArchived))
 }
 
 // A missing time zone fails loudly at startup and, if Validate was skipped,

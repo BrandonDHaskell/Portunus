@@ -282,7 +282,7 @@ func TestRoleStore_Permissions_RoundTrip(t *testing.T) {
 	rs := sqlitestore.NewRoleStore(conn, w)
 	ctx := context.Background()
 
-	perms := []string{"door.unlock_remote", "credential.view"}
+	perms := []string{"door.list", "credential.view"}
 	if err := rs.SetRolePermissions(ctx, "admin", perms); err != nil {
 		t.Fatalf("SetRolePermissions: %v", err)
 	}
@@ -295,7 +295,7 @@ func TestRoleStore_Permissions_RoundTrip(t *testing.T) {
 		t.Fatalf("expected 2 permissions, got %d: %v", len(got), got)
 	}
 	// Results are sorted lexicographically.
-	if got[0] != "credential.view" || got[1] != "door.unlock_remote" {
+	if got[0] != "credential.view" || got[1] != "door.list" {
 		t.Errorf("unexpected permissions: %v", got)
 	}
 }
@@ -342,5 +342,29 @@ func TestMigration_RoleDeleteBecomesArchive(t *testing.T) {
 	}
 	if archive != 1 || del != 0 {
 		t.Errorf("admin role.archive rows = %d, role.delete rows = %d; want 1 and 0", archive, del)
+	}
+}
+
+// A retired permission stays in role_permissions as a record (nothing is
+// deleted) but is never returned, so it grants nothing.
+func TestRoleStore_RetiredPermissionGrantsNothing(t *testing.T) {
+	conn := openTestDB(t)
+	rs := sqlitestore.NewRoleStore(conn, newTestWriter(t, conn))
+	ctx := context.Background()
+	if _, err := conn.Exec(`INSERT INTO role_permissions(role_id, permission, granted_at_ms) VALUES ('viewer', 'credential.disable', 0)`); err != nil {
+		t.Fatal(err)
+	}
+	got, err := rs.GetRolePermissions(ctx, "viewer")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, p := range got {
+		if p == "credential.disable" {
+			t.Fatalf("retired permission returned: %v", got)
+		}
+	}
+	var n int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM role_permissions WHERE permission = 'credential.disable'`).Scan(&n); err != nil || n == 0 {
+		t.Fatalf("retired permission rows = %d, %v; want them kept", n, err)
 	}
 }

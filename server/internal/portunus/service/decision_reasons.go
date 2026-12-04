@@ -23,8 +23,6 @@ const (
 	ReasonInvalidCredentialFormat = "invalid_credential_format" //nolint:gosec // G101: a reason code, not a secret
 	ReasonCredentialNotFound      = "credential_not_found"      //nolint:gosec // G101: a reason code, not a secret
 
-	ReasonCredentialDisabled = "credential_disabled" //nolint:gosec // G101: a reason code, not a secret
-
 	ReasonCredentialNotAuthorized = "credential_not_authorized" //nolint:gosec // G101: a reason code, not a secret
 	ReasonAuthorizationRevoked    = "authorization_revoked"
 	ReasonAuthorizationExpired    = "authorization_expired"
@@ -68,7 +66,6 @@ func DecisionReasons() []string {
 		CredentialStateReason(store.CredentialStateCreated),
 		CredentialStateReason(store.CredentialStateInactive),
 		CredentialStateReason(store.CredentialStateArchived),
-		ReasonCredentialDisabled,
 		ReasonCredentialNotAuthorized,
 		ReasonAuthorizationRevoked,
 		ReasonScheduleEmpty,

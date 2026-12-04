@@ -212,38 +212,6 @@ func (s *Server) handleUICredentialsUpdate(w http.ResponseWriter, r *http.Reques
 	flashRedirect(w, r, "/admin/ui/credentials/"+credentialID, "Credential updated.", "success")
 }
 
-// handleUICredentialsDisable handles POST /admin/ui/credentials/{credential_id}/disable.
-func (s *Server) handleUICredentialsDisable(w http.ResponseWriter, r *http.Request) {
-	credentialID := r.PathValue("credential_id")
-	if err := s.credentialService.Disable(r.Context(), credentialID, actorOf(r)); err != nil {
-		if errors.Is(err, service.ErrCredentialNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		s.logger.Printf("ui disable credential %s: %v", credentialID, err)
-		flashRedirect(w, r, "/admin/ui/credentials/"+credentialID, "Failed to disable credential.", "error")
-		return
-	}
-	s.logger.Printf("admin ui: disabled credential %s", credentialID)
-	flashRedirect(w, r, "/admin/ui/credentials/"+credentialID, "Credential disabled.", "success")
-}
-
-// handleUICredentialsEnable handles POST /admin/ui/credentials/{credential_id}/enable.
-func (s *Server) handleUICredentialsEnable(w http.ResponseWriter, r *http.Request) {
-	credentialID := r.PathValue("credential_id")
-	if err := s.credentialService.Enable(r.Context(), credentialID, actorOf(r)); err != nil {
-		if errors.Is(err, service.ErrCredentialNotFound) {
-			http.NotFound(w, r)
-			return
-		}
-		s.logger.Printf("ui enable credential %s: %v", credentialID, err)
-		flashRedirect(w, r, "/admin/ui/credentials/"+credentialID, "Failed to enable credential.", "error")
-		return
-	}
-	s.logger.Printf("admin ui: enabled credential %s", credentialID)
-	flashRedirect(w, r, "/admin/ui/credentials/"+credentialID, "Credential enabled.", "success")
-}
-
 // handleUICredentialsArchive handles POST /admin/ui/credentials/{credential_id}/archive.
 func (s *Server) handleUICredentialsArchive(w http.ResponseWriter, r *http.Request) {
 	credentialID := r.PathValue("credential_id")
@@ -344,10 +312,6 @@ func (s *Server) uiCredentialRoutes(mux *http.ServeMux) {
 		perm(permissions.CredentialEdit, s.handleUICredentialsEdit))
 	mux.HandleFunc("POST /admin/ui/credentials/{credential_id}/edit",
 		perm(permissions.CredentialEdit, s.handleUICredentialsUpdate))
-	mux.HandleFunc("POST /admin/ui/credentials/{credential_id}/disable",
-		perm(permissions.CredentialDisable, s.handleUICredentialsDisable))
-	mux.HandleFunc("POST /admin/ui/credentials/{credential_id}/enable",
-		perm(permissions.CredentialDisable, s.handleUICredentialsEnable))
 	mux.HandleFunc("POST /admin/ui/credentials/{credential_id}/archive",
 		perm(permissions.CredentialArchive, s.handleUICredentialsArchive))
 	mux.HandleFunc("POST /admin/ui/credentials/{credential_id}/reactivate",

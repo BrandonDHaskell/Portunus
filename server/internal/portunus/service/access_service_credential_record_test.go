@@ -23,11 +23,11 @@ func TestDecide_RecordsMatchedCredential(t *testing.T) {
 		wantCredential bool
 	}{
 		{"granted", nil, tapDoor1, service.ReasonCredentialAllowed, true},
-		{"credential disabled", func(t *testing.T, f branchFixture) {
-			if err := f.ma.SetEnabled(ctx, f.credential, false); err != nil {
+		{"credential archived", func(t *testing.T, f branchFixture) {
+			if _, err := f.ma.ArchiveCredential(ctx, f.credential, ""); err != nil {
 				t.Fatal(err)
 			}
-		}, tapDoor1, service.ReasonCredentialDisabled, true},
+		}, tapDoor1, service.CredentialStateReason(store.CredentialStateArchived), true},
 		{"credential inactive", func(t *testing.T, f branchFixture) {
 			f.moveTo(t, store.CredentialStateInactive)
 		}, tapDoor1, service.CredentialStateReason(store.CredentialStateInactive), true},

@@ -41,11 +41,11 @@ func (s *CredentialStore) CreateCredential(ctx context.Context,
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO credentials(
-  credential_id, credential_hash, enabled,
+  credential_id, credential_hash,
   expires_at_ms, inactivity_limit_days,
   created_at_ms, created_by_uuid,
   lifecycle_state, state_changed_at_ms)
-VALUES (?, ?, 1, ?, ?, ?, ?, 'created', ?);
+VALUES (?, ?, ?, ?, ?, ?, 'created', ?);
 `, uuid, credentialHash, expiresAtMs, inactivityLimitDays, now, nullIfEmpty(createdByUUID), now); err != nil {
 			return fmt.Errorf("CreateCredential: %w", err)
 		}
@@ -82,9 +82,9 @@ func (s *CredentialStore) CreateSponsoredCredential(ctx context.Context, uuid st
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO credentials(
-  credential_id, credential_hash, enabled, created_at_ms,
+  credential_id, credential_hash, created_at_ms,
   lifecycle_state, state_changed_at_ms, sponsored_by_credential_id, enrolled_at_module_id)
-VALUES (?, ?, 1, ?, 'created', ?, ?, ?);
+VALUES (?, ?, ?, 'created', ?, ?, ?);
 `, uuid, credentialHash, now, now, nullIfEmpty(sponsorUUID), nullIfEmpty(moduleID)); err != nil {
 			return fmt.Errorf("CreateSponsoredCredential: %w", err)
 		}
@@ -164,20 +164,6 @@ func (s *CredentialStore) ListCreated(ctx context.Context) ([]store.CredentialRe
 		return nil, fmt.Errorf("ListCreated: %w", err)
 	}
 	return scanCredentialRows(rows)
-}
-
-func (s *CredentialStore) SetEnabled(ctx context.Context, uuid string, enabled bool) error {
-	v := 0
-	if enabled {
-		v = 1
-	}
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE credentials SET enabled = ? WHERE credential_id = ?;`, v, uuid)
-		if err != nil {
-			return fmt.Errorf("SetEnabled: %w", err)
-		}
-		return requireOneRow(res, "SetEnabled")
-	})
 }
 
 func (s *CredentialStore) RecordGrantedAccess(ctx context.Context, uuid string, t time.Time) (bool, error) {
@@ -628,7 +614,7 @@ UPDATE credentials
 //nolint:gosec // G101: SQL text, not a secret
 const credentialSelectSQL = `
 SELECT credential_id, credential_hash, lifecycle_state, COALESCE(inactive_reason,''),
-       state_changed_at_ms, enabled,
+       state_changed_at_ms,
        expires_at_ms, inactivity_limit_days, activated_at_ms, last_access_at_ms,
        created_at_ms, COALESCE(created_by_uuid,''),
        archived_at_ms, COALESCE(archived_by_uuid,''),
@@ -645,7 +631,6 @@ func scanCredentialRow(row rowScanner) (*store.CredentialRecord, error) {
 		uuid, state, inactiveReason string
 		stateChangedMs              int64
 		credHash                    []byte
-		enabled                     int
 		expiresMs, activatedMs      sql.NullInt64
 		lastAccessMs                sql.NullInt64
 		inactivityDays              sql.NullInt64
@@ -657,7 +642,7 @@ func scanCredentialRow(row rowScanner) (*store.CredentialRecord, error) {
 		sponsoredBy, enrolledAt     string
 	)
 	err := row.Scan(
-		&uuid, &credHash, &state, &inactiveReason, &stateChangedMs, &enabled,
+		&uuid, &credHash, &state, &inactiveReason, &stateChangedMs,
 		&expiresMs, &inactivityDays, &activatedMs, &lastAccessMs,
 		&createdMs, &createdBy,
 		&archivedMs, &archivedBy,
@@ -674,7 +659,6 @@ func scanCredentialRow(row rowScanner) (*store.CredentialRecord, error) {
 		State:                   store.CredentialState(state),
 		InactiveReason:          store.InactiveReason(inactiveReason),
 		StateChangedAt:          time.UnixMilli(stateChangedMs).UTC(),
-		Enabled:                 enabled == 1,
 		CreatedAt:               time.UnixMilli(createdMs).UTC(),
 		CreatedByUUID:           createdBy,
 		ArchivedByUUID:          archivedBy,

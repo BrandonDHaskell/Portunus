@@ -69,7 +69,6 @@ type CredentialRecord struct {
 	State                   CredentialState
 	InactiveReason          InactiveReason // set only while State is inactive
 	StateChangedAt          time.Time      // when the credential entered State
-	Enabled                 bool
 	ExpiresAt               *time.Time
 	InactivityLimitDays     *int
 	ActivatedAt             *time.Time // first successful scan; nil until then
@@ -132,9 +131,6 @@ type CredentialStore interface {
 	// ListCreated returns the credentials waiting for a door (state created),
 	// oldest first.
 	ListCreated(ctx context.Context) ([]CredentialRecord, error)
-
-	// SetEnabled updates the enabled flag.
-	SetEnabled(ctx context.Context, uuid string, enabled bool) error
 
 	// RecordGrantedAccess records a granted scan at t. In the same write it
 	// moves a pending_permission_assignment credential to active, and reports
