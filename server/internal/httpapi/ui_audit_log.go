@@ -23,8 +23,6 @@ const historyPanelRows = 20
 // entry, so a new action cannot reach the viewer as a bare code.
 var auditActionTexts = map[string]string{
 	service.ActionMemberCreate:            "Created member",
-	service.ActionMemberCredentialAttach:  "Attached card",
-	service.ActionMemberApprove:           "Approved member",
 	service.ActionMemberPolicyUpdate:      "Changed access policy",
 	service.ActionMemberDisable:           "Disabled member",
 	service.ActionMemberEnable:            "Enabled member",

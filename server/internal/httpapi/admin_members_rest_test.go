@@ -68,16 +68,16 @@ func (h *harness) adminUUID() string {
 	return u.UUID
 }
 
-// A member made over REST starts in created and waits for a door; the
-// retired approve route says so with 410 Gone; the first door grant moves it
-// to pending_permission_assignment.
-func TestAdminREST_MemberProvisionAndFirstDoor(t *testing.T) {
+// A card enrolled over REST starts in created and waits for a door; the
+// first door grant moves it to pending_permission_assignment.
+func TestAdminREST_MemberEnrollAndFirstDoor(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", "not-an-object", h.Admin), http.StatusBadRequest, "bad_json")
-	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"expires_at": "tomorrow"}, h.Admin), http.StatusBadRequest, "invalid_expires_at")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"expires_at": "2030-01-01T00:00:00Z"}, h.Admin), http.StatusBadRequest, "invalid_credential_id")
+	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"credential_id": "04:A3:2B:1C", "expires_at": "tomorrow"}, h.Admin), http.StatusBadRequest, "invalid_expires_at")
 
-	resp := h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"inactivity_limit_days": 30, "expires_at": "2030-01-01T00:00:00Z"}, h.Admin)
+	resp := h.rest(http.MethodPost, "/admin/v1/members", map[string]any{"credential_id": "04:A3:2B:1C", "inactivity_limit_days": 30, "expires_at": "2030-01-01T00:00:00Z"}, h.Admin)
 	expectStatus(t, resp, http.StatusCreated, "")
 	var created struct {
 		Member types.MemberInfo `json:"member"`
@@ -94,8 +94,6 @@ func TestAdminREST_MemberProvisionAndFirstDoor(t *testing.T) {
 	if len(waiting.Members) != 1 || waiting.Members[0].UUID != m.UUID {
 		t.Fatalf("members waiting for a door = %+v", waiting.Members)
 	}
-
-	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members/"+m.UUID+"/approve", map[string]any{"inactivity_limit_days": 30}, h.Admin), http.StatusGone, "approval_retired")
 
 	h.seedDoor("front")
 	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/doors/front/authorizations", map[string]any{"member_uuid": m.UUID}, h.Admin), http.StatusCreated, "")
@@ -147,10 +145,9 @@ func TestAdminREST_MemberListShowsOnlyHashPrefix(t *testing.T) {
 	}
 }
 
-func TestAdminREST_AttachCredentialConflicts(t *testing.T) {
+func TestAdminREST_EnrollConflicts(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	ctx := context.Background()
-	target := h.seedActiveMember("dddddddd-0000-4000-8000-0000000000d0")
 
 	active := h.seedActiveMember("dddddddd-0000-4000-8000-0000000000d1")
 	h.enroll(active, "04:00:00:01")
@@ -160,7 +157,7 @@ func TestAdminREST_AttachCredentialConflicts(t *testing.T) {
 	if _, err := h.Members.RecordGrantedAccess(ctx, active, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := h.Members.CreateMember(ctx, "dddddddd-0000-4000-8000-0000000000d2", "", nil, nil); err != nil {
+	if err := h.Members.CreateMember(ctx, "dddddddd-0000-4000-8000-0000000000d2", "", testHash("dddddddd-0000-4000-8000-0000000000d2"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	h.enroll("dddddddd-0000-4000-8000-0000000000d2", "04:00:00:02")
@@ -176,10 +173,9 @@ func TestAdminREST_AttachCredentialConflicts(t *testing.T) {
 		{"04:00:00:03", "duplicate_credential_inactive"},
 	}
 	for _, tc := range cases {
-		resp := h.rest(http.MethodPost, "/admin/v1/members/"+target+"/credential", map[string]string{"credential_id": tc.uid}, h.Admin)
+		resp := h.rest(http.MethodPost, "/admin/v1/members", map[string]string{"credential_id": tc.uid}, h.Admin)
 		expectStatus(t, resp, http.StatusConflict, tc.code)
 	}
-	expectStatus(t, h.rest(http.MethodPost, "/admin/v1/members/no-such/credential", map[string]string{"credential_id": "04:00:00:09"}, h.Admin), http.StatusNotFound, "not_found")
 }
 
 func TestAdminREST_DoorAuthorizations(t *testing.T) {

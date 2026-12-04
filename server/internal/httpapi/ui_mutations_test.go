@@ -52,10 +52,11 @@ func (f uiFixture) memberRec(uuid string) *store.MemberAccessRecord {
 func TestUIMembers_ProvisionEdit(t *testing.T) {
 	f := newUIFixture(t)
 
-	f.expectFlash("/admin/ui/members", url.Values{"expires_at": {"31/12/2030"}}, "/admin/ui/members/new", "error", "Invalid expiry date")
-	f.expectFlash("/admin/ui/members", url.Values{"inactivity_limit_days": {"0"}}, "/admin/ui/members/new", "error", "positive number")
+	f.expectFlash("/admin/ui/members", url.Values{"credential_id": {"bad"}}, "/admin/ui/members/new", "error", "Invalid card UID")
+	f.expectFlash("/admin/ui/members", url.Values{"credential_id": {"04:55:66:77"}, "expires_at": {"31/12/2030"}}, "/admin/ui/members/new", "error", "Invalid expiry date")
+	f.expectFlash("/admin/ui/members", url.Values{"credential_id": {"04:55:66:77"}, "inactivity_limit_days": {"0"}}, "/admin/ui/members/new", "error", "positive number")
 
-	dest, _, kind := f.submit("/admin/ui/members", url.Values{"inactivity_limit_days": {"30"}})
+	dest, _, kind := f.submit("/admin/ui/members", url.Values{"credential_id": {"04:55:66:77"}, "inactivity_limit_days": {"30"}})
 	newUUID := strings.TrimPrefix(dest, "/admin/ui/members/")
 	if kind != "success" || newUUID == dest || f.memberRec(newUUID).State != store.MemberStateCreated {
 		t.Fatalf("provision -> %s [%s]", dest, kind)

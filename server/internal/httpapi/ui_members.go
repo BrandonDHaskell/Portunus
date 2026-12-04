@@ -87,19 +87,22 @@ func (s *Server) handleUIMembersNew(w http.ResponseWriter, r *http.Request) {
 	render.render(w, "members_provision", d)
 }
 
-// handleUIMembersCreate handles POST /admin/ui/members.
+// handleUIMembersCreate handles POST /admin/ui/members: enrolls a card.
 func (s *Server) handleUIMembersCreate(w http.ResponseWriter, r *http.Request) {
 	if err := r.ParseForm(); err != nil {
 		flashRedirect(w, r, "/admin/ui/members/new", "Invalid form submission.", "error")
 		return
 	}
 
-	expiresAtStr := r.FormValue("expires_at")
-	inactivityStr := r.FormValue("inactivity_limit_days")
+	credHash, err := s.credentialHashFromUID(r.FormValue("credential_id"))
+	if err != nil {
+		flashRedirect(w, r, "/admin/ui/members/new", "Invalid card UID: use colon-separated hex, e.g. 04:A3:2B:1C.", "error")
+		return
+	}
 
 	var expiresAt *time.Time
-	if expiresAtStr != "" {
-		t, err := time.Parse("2006-01-02", expiresAtStr)
+	if v := r.FormValue("expires_at"); v != "" {
+		t, err := time.Parse("2006-01-02", v)
 		if err != nil {
 			flashRedirect(w, r, "/admin/ui/members/new", "Invalid expiry date format (use YYYY-MM-DD).", "error")
 			return
@@ -109,71 +112,37 @@ func (s *Server) handleUIMembersCreate(w http.ResponseWriter, r *http.Request) {
 	}
 
 	var inactivityDays *int
-	if inactivityStr != "" {
+	if v := r.FormValue("inactivity_limit_days"); v != "" {
 		var n int
-		if _, err := parseIntFormValue(inactivityStr, &n); err != nil || n < 1 {
+		if _, err := parseIntFormValue(v, &n); err != nil || n < 1 {
 			flashRedirect(w, r, "/admin/ui/members/new", "Inactivity limit must be a positive number.", "error")
 			return
 		}
 		inactivityDays = &n
 	}
 
-	sess := sessionFromContext(r.Context())
-	createdBy := ""
-	if sess != nil {
-		createdBy = sess.AdminUUID
-	}
-
-	rec, err := s.memberAccessService.ProvisionMember(r.Context(), createdBy, expiresAt, inactivityDays)
+	rec, err := s.memberAccessService.Enroll(r.Context(), actorOf(r), credHash, expiresAt, inactivityDays)
 	if err != nil {
-		s.logger.Printf("ui provision member: %v", err)
-		flashRedirect(w, r, "/admin/ui/members/new", "Failed to provision member.", "error")
+		msg := "Failed to enroll the card."
+		switch {
+		case errors.Is(err, service.ErrDuplicateCredentialActive):
+			msg = "That card is already enrolled and active."
+		case errors.Is(err, service.ErrDuplicateCredentialPending):
+			msg = "That card is already enrolled and has not scanned yet."
+		case errors.Is(err, service.ErrDuplicateCredentialInactive):
+			msg = "That card is inactive or archived. Reactivate or restore it instead."
+		default:
+			s.logger.Printf("ui enroll member: %v", err)
+		}
+		flashRedirect(w, r, "/admin/ui/members/new", msg, "error")
 		return
 	}
 
-	s.logger.Printf("admin ui: provisioned member uuid=%s by=%s", rec.UUID, createdBy)
-	http.Redirect(w, r, "/admin/ui/members/"+rec.UUID+"?flash=Member+provisioned.+Copy+UUID+below.&ft=success", http.StatusSeeOther)
+	s.logger.Printf("admin ui: enrolled member uuid=%s", rec.UUID)
+	flashRedirect(w, r, "/admin/ui/members/"+rec.UUID, "Card enrolled.", "success")
 }
 
 // ── Actions ───────────────────────────────────────────────────────────────────
-
-// handleUIMembersAttachCredential handles POST /admin/ui/members/{member_uuid}/credential.
-func (s *Server) handleUIMembersAttachCredential(w http.ResponseWriter, r *http.Request) {
-	memberUUID := r.PathValue("member_uuid")
-	if err := r.ParseForm(); err != nil {
-		flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Invalid form submission.", "error")
-		return
-	}
-
-	credentialID := r.FormValue("credential_id")
-	credHash, err := s.credentialHashFromUID(credentialID)
-	if err != nil {
-		flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Invalid credential UID — use colon-separated hex, e.g. 04:A3:2B:1C.", "error")
-		return
-	}
-
-	if err := s.memberAccessService.AttachCredential(r.Context(), memberUUID, credHash, actorOf(r)); err != nil {
-		msg := "Failed to attach credential."
-		switch {
-		case errors.Is(err, service.ErrMemberNotFound):
-			http.NotFound(w, r)
-			return
-		case errors.Is(err, service.ErrDuplicateCredentialActive):
-			msg = "That credential is already assigned to an active member."
-		case errors.Is(err, service.ErrDuplicateCredentialPending):
-			msg = "That credential is already attached to a pending member — resolve the pending record first."
-		case errors.Is(err, service.ErrDuplicateCredentialInactive):
-			msg = "That credential belongs to an inactive or archived member. Reactivate or restore that member instead."
-		default:
-			s.logger.Printf("ui attach credential: %v", err)
-		}
-		flashRedirect(w, r, "/admin/ui/members/"+memberUUID, msg, "error")
-		return
-	}
-
-	s.logger.Printf("admin ui: attached credential to member %s", memberUUID)
-	flashRedirect(w, r, "/admin/ui/members/"+memberUUID, "Credential attached.", "success")
-}
 
 // handleUIMembersEdit serves GET /admin/ui/members/{member_uuid}/edit.
 func (s *Server) handleUIMembersEdit(w http.ResponseWriter, r *http.Request) {
@@ -374,8 +343,6 @@ func (s *Server) uiMemberRoutes(mux *http.ServeMux) {
 		perm(permissions.MemberEdit, s.handleUIMembersEdit))
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/edit",
 		perm(permissions.MemberEdit, s.handleUIMembersUpdate))
-	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/credential",
-		perm(permissions.MemberEnroll, s.handleUIMembersAttachCredential))
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/disable",
 		perm(permissions.MemberDisable, s.handleUIMembersDisable))
 	mux.HandleFunc("POST /admin/ui/members/{member_uuid}/enable",

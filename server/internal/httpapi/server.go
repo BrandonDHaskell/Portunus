@@ -158,11 +158,7 @@ func NewServer(d Dependencies) *Server {
 		mux.HandleFunc("GET /admin/v1/members/{member_uuid}",
 			requirePermission(permissions.MemberView, s.handleAdminGetMember))
 		mux.HandleFunc("POST /admin/v1/members",
-			requirePermission(permissions.MemberEnroll, s.handleAdminProvisionMember))
-		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/credential",
-			requirePermission(permissions.MemberEnroll, s.handleAdminAttachCredential))
-		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/approve",
-			requirePermission(permissions.MemberEnroll, s.handleAdminApprovePending))
+			requirePermission(permissions.MemberEnroll, s.handleAdminEnrollMember))
 		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/disable",
 			requirePermission(permissions.MemberDisable, s.handleAdminDisableMember))
 		mux.HandleFunc("POST /admin/v1/members/{member_uuid}/archive",

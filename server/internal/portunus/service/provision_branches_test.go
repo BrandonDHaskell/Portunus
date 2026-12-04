@@ -64,10 +64,7 @@ func newProvFixture(t *testing.T) provFixture {
 func (f provFixture) member(t *testing.T, id string, uid []byte, state store.MemberState) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.ms.CreateMember(ctx, id, "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := f.ms.AttachCredential(ctx, id, service.HashCredentialID(uid, testSecret)); err != nil {
+	if err := f.ms.CreateMember(ctx, id, "", service.HashCredentialID(uid, testSecret), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if state == store.MemberStateCreated {

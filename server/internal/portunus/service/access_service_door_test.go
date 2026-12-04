@@ -57,10 +57,7 @@ func newDoorFixture(t *testing.T) doorFixture {
 	if _, err := f.admin.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "front", Name: "Front"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	if err := members.CreateMember(ctx, doorMember, "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	if err := members.AttachCredential(ctx, doorMember, service.HashCredentialID([]byte{0x04, 0xDD, 0xEE, 0x01}, doorSecret)); err != nil {
+	if err := members.CreateMember(ctx, doorMember, "", service.HashCredentialID([]byte{0x04, 0xDD, 0xEE, 0x01}, doorSecret), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := f.auth.GrantAuthorization(ctx, grantActor(), doorMember, "front", nil); err != nil {

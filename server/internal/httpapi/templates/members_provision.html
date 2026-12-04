@@ -1,16 +1,20 @@
-{{define "title"}}Provision Member — Portunus Admin{{end}}
+{{define "title"}}Enroll Card — Portunus Admin{{end}}
 {{define "content"}}
 <div class="page-header">
-  <h1>Provision Member</h1>
+  <h1>Enroll Card</h1>
   <a class="btn btn-secondary" href="/admin/ui/members">← Members</a>
 </div>
 <div class="card maxw-520">
   <p class="hint mt-0">
-    This creates a new member record with a server-generated UUID.
-    The UUID must be copied to the external membership system to link it to a person.
-    A physical credential can be attached after provisioning.
+    This enrolls a card. The server stores only a keyed hash of its UID and gives the record an ID.
+    Copy that ID to the external membership system to link the card to a person.
   </p>
   <form method="POST" action="/admin/ui/members">
+    <div class="form-group">
+      <label for="credential_id">Card UID (e.g. 04:A3:2B:1C)</label>
+      <input id="credential_id" name="credential_id" type="text" class="font-mono uid-input"
+        placeholder="XX:XX:XX:XX" maxlength="29" required>
+    </div>
     <div class="form-group">
       <label for="expires_at">Hard Expiry Date (optional)</label>
       <input id="expires_at" name="expires_at" type="date" value="{{.Form.expires_at}}">
@@ -23,7 +27,7 @@
       <p class="hint">Leave blank to disable inactivity-based expiry.</p>
     </div>
     <div class="actions">
-      <button class="btn btn-primary" type="submit">Provision Member</button>
+      <button class="btn btn-primary" type="submit">Enroll Card</button>
       <a class="btn btn-secondary" href="/admin/ui/members">Cancel</a>
     </div>
   </form>

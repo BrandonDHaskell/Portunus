@@ -2,15 +2,13 @@ package types
 
 // ── Member provisioning types ────────────────────────────────────────────────
 
-type ProvisionMemberRequest struct {
+// EnrollMemberRequest enrolls a card. CredentialID is the colon-separated
+// hex UID (e.g. "04:A3:2B:1C"); the server hashes it, and callers never
+// supply a hash (hazard #1).
+type EnrollMemberRequest struct {
+	CredentialID        string `json:"credential_id"`
 	ExpiresAt           string `json:"expires_at,omitempty"`            // RFC 3339; omit for no hard deadline
 	InactivityLimitDays *int   `json:"inactivity_limit_days,omitempty"` // nil = no inactivity policy
-}
-
-type AttachCredentialRequest struct {
-	// CredentialID is the colon-separated hex UID (e.g. "04:A3:2B:1C"). The
-	// server hashes it; callers never supply a hash (hazard #1).
-	CredentialID string `json:"credential_id"`
 }
 
 // MemberInfo is the JSON representation of a member_access row.

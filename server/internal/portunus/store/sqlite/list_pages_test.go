@@ -42,8 +42,8 @@ func TestListMembersPage(t *testing.T) {
 		{"m-d", "created"},
 		{"m%e", "inactive"},
 	} {
-		if _, err := conn.Exec(`INSERT INTO member_access(uuid, lifecycle_state, enabled, created_at_ms) VALUES (?,?,1,?)`,
-			m.uuid, m.state, 1000+i/2); err != nil {
+		if _, err := conn.Exec(`INSERT INTO member_access(uuid, credential_hash, lifecycle_state, enabled, created_at_ms) VALUES (?,?,?,1,?)`,
+			m.uuid, testHash(m.uuid), m.state, 1000+i/2); err != nil {
 			t.Fatal(err)
 		}
 	}

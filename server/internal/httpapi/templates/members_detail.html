@@ -32,7 +32,7 @@
     </div>
     <div class="form-group">
       <label>Credential (hash prefix)</label>
-      <input type="text" class="font-mono" value="{{if .CredentialHash}}{{.CredentialHash}}{{else}}— none attached —{{end}}" readonly>
+      <input type="text" class="font-mono" value="{{.CredentialHash}}" readonly>
     </div>
     <div class="form-group">
       <label>Expires</label>
@@ -107,7 +107,7 @@
   <p class="text-muted">
     Brings this member back and grants again the doors its archiving revoked (marked <em>Revoked: archived</em>
     under Door Access), except doors since retired and grants whose own expiry has passed. With no door to give
-    back, it returns waiting for a door. A label cleared when it was archived cannot be recovered.
+    back, it returns waiting for a door.
   </p>
   <form method="POST" action="/admin/ui/members/{{.UUID}}/restore">
     <button class="btn btn-primary" type="submit" data-confirm="Restore this member?">Restore</button>
@@ -120,18 +120,6 @@
 <div class="card">
   <h2 class="mt-0">Actions</h2>
   <div class="action-bar">
-
-    <!-- Attach / Replace credential -->
-    <form class="form-row no-wrap" method="POST" action="/admin/ui/members/{{.UUID}}/credential">
-      <div class="form-group m-0">
-        <label for="credential_id">{{if .CredentialHash}}Replace{{else}}Attach{{end}} Credential UID (e.g. 04:A3:2B:1C)</label>
-        <input id="credential_id" name="credential_id" type="text" class="font-mono uid-input"
-          placeholder="XX:XX:XX:XX" maxlength="29">
-      </div>
-      <button class="btn {{if .CredentialHash}}btn-secondary{{else}}btn-primary{{end}}" type="submit">
-        {{if .CredentialHash}}Replace{{else}}Attach{{end}}
-      </button>
-    </form>
 
     <!-- Enable / Disable -->
     {{if .Enabled}}

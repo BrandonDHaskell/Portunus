@@ -5,6 +5,7 @@ package service_test
 // database with the production schema applied via the migration runner.
 
 import (
+	"errors"
 	"context"
 	"database/sql"
 	"fmt"
@@ -91,11 +92,8 @@ func TestAccessService_MemberPath_Granted(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x01}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
@@ -133,11 +131,8 @@ func TestAccessService_MemberPath_NoAuthorization(t *testing.T) {
 	memberUUID := "aaaaaaaa-0000-4000-8000-000000000002"
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x02}, nil)
 
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	// The member holds a door, but not the one it taps: the per-door check
 	// must deny it (a member with no door at all is denied earlier, as
@@ -175,11 +170,8 @@ func TestAccessService_MemberPath_RevokedAuthorization(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x03}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
@@ -225,11 +217,8 @@ func TestAccessService_MemberPath_ExpiredAuthorization(t *testing.T) {
 	pastExpiry := time.Now().UTC().Add(-24 * time.Hour)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", &pastExpiry); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
@@ -263,11 +252,8 @@ func TestAccessService_MemberPath_InactiveMember(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x05}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
@@ -309,11 +295,8 @@ func TestAccessService_MemberPath_DisabledMember(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x06}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
@@ -376,11 +359,8 @@ func TestAccessService_MemberPath_UpdatesLastAccess(t *testing.T) {
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x07}, nil)
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
@@ -436,7 +416,7 @@ func TestExpiryWorker_RunsOnStart(t *testing.T) {
 	seedDoor(t, dbConn, "front")
 
 	past := time.Now().UTC().Add(-1 * time.Hour)
-	if err := maStore.CreateMember(ctx, "worker-001", "", &past, nil); err != nil {
+	if err := maStore.CreateMember(ctx, "worker-001", "", testHash("worker-001"), &past, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	if _, err := moStore.GrantAuthorization(ctx, "worker-001", "front", "", nil); err != nil {
@@ -462,64 +442,38 @@ func TestExpiryWorker_RunsOnStart(t *testing.T) {
 
 // ── credential uniqueness tests ───────────────────────────────────────────────
 
-func TestMemberAccessService_AttachCredential_DuplicateActive(t *testing.T) {
+func TestMemberAccessService_Enroll_DuplicateActive(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-
 	svc := service.NewMemberAccessService(maStore, nil)
 
-	// Provision first member and attach a credential.
-	m1, err := svc.ProvisionMember(ctx, "", nil, nil)
-	if err != nil {
-		t.Fatalf("ProvisionMember m1: %v", err)
-	}
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x08}, nil)
-	if err := svc.AttachCredential(ctx, m1.UUID, credHash, "test-admin"); err != nil {
-		t.Fatalf("AttachCredential m1: %v", err)
+	if _, err := svc.Enroll(ctx, "", credHash, nil, nil); err != nil {
+		t.Fatalf("Enroll m1: %v", err)
 	}
-
-	// Provision second member and try to attach the same credential.
-	m2, err := svc.ProvisionMember(ctx, "", nil, nil)
-	if err != nil {
-		t.Fatalf("ProvisionMember m2: %v", err)
-	}
-	err = svc.AttachCredential(ctx, m2.UUID, credHash, "test-admin")
-	if err == nil {
-		t.Fatal("expected duplicate credential error, got nil")
-	}
-	if err != service.ErrDuplicateCredentialActive && err != service.ErrDuplicateCredentialPending {
-		t.Errorf("expected ErrDuplicateCredentialActive or ErrDuplicateCredentialPending, got %v", err)
+	// A card waiting for its first scan is refused as pending.
+	if _, err := svc.Enroll(ctx, "", credHash, nil, nil); !errors.Is(err, service.ErrDuplicateCredentialPending) {
+		t.Errorf("second enroll: got %v, want ErrDuplicateCredentialPending", err)
 	}
 }
 
-func TestMemberAccessService_AttachCredential_DuplicateInactive(t *testing.T) {
+func TestMemberAccessService_Enroll_DuplicateInactive(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-
 	svc := service.NewMemberAccessService(maStore, nil)
 
-	m1, err := svc.ProvisionMember(ctx, "", nil, nil)
-	if err != nil {
-		t.Fatalf("ProvisionMember: %v", err)
-	}
 	credHash := service.HashCredentialID([]byte{0x04, 0x01, 0x00, 0x09}, nil)
-	if err := svc.AttachCredential(ctx, m1.UUID, credHash, "test-admin"); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
+	m1, err := svc.Enroll(ctx, "", credHash, nil, nil)
+	if err != nil {
+		t.Fatalf("Enroll: %v", err)
 	}
-	// Archive the first member.
 	if _, err := maStore.ArchiveMember(ctx, m1.UUID, ""); err != nil {
 		t.Fatalf("ArchiveMember: %v", err)
 	}
-
-	m2, err := svc.ProvisionMember(ctx, "", nil, nil)
-	if err != nil {
-		t.Fatalf("ProvisionMember m2: %v", err)
-	}
-	err = svc.AttachCredential(ctx, m2.UUID, credHash, "test-admin")
-	if err != service.ErrDuplicateCredentialInactive {
-		t.Errorf("expected ErrDuplicateCredentialInactive, got %v", err)
+	if _, err := svc.Enroll(ctx, "", credHash, nil, nil); !errors.Is(err, service.ErrDuplicateCredentialInactive) {
+		t.Errorf("enroll of an archived card: got %v, want ErrDuplicateCredentialInactive", err)
 	}
 }
 
@@ -549,11 +503,8 @@ func TestAccess_FirmwareEnrolledCredential_IsGranted(t *testing.T) {
 	// ── End firmware side ──
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", enrolledHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, enrolledHash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	if _, err := moStore.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
@@ -603,11 +554,8 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 
 	credHash := service.HashCredentialID([]byte{0x04, 0xBB, 0xCC, 0xDD}, nil)
 
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, credHash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	// The member holds a door, but not the one it taps: the per-door check
 	// must deny it (a member with no door at all is denied earlier, as
@@ -654,11 +602,8 @@ func TestAccessService_CreatedMember_DeniedWhateverRowsExist(t *testing.T) {
 	secret := []byte("pending-test-secret")
 
 	seedModule(t, dbConn, moduleID)
-	if err := maStore.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := maStore.CreateMember(ctx, memberUUID, "", service.HashCredentialID([]byte{0x04, 0x11, 0x22, 0x33}, secret), nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := maStore.AttachCredential(ctx, memberUUID, service.HashCredentialID([]byte{0x04, 0x11, 0x22, 0x33}, secret)); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	if _, err := dbConn.Exec(`INSERT INTO door_authorizations(member_uuid, door_id, granted_at_ms) VALUES (?, ?, 0)`, memberUUID, moduleID); err != nil {
 		t.Fatal(err)

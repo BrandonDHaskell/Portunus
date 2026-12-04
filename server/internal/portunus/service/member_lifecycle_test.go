@@ -113,9 +113,6 @@ func TestMemberLifecycle_ErrorMapping(t *testing.T) {
 		"UpdateMemberPolicy": func(u string) error {
 			return ms.UpdateMemberPolicy(ctx, u, nil, nil, "test-admin")
 		},
-		"AttachCredential": func(u string) error {
-			return ms.AttachCredential(ctx, u, service.HashCredentialID([]byte{0x09, 0x09}, branchSecret), "test-admin")
-		},
 	}
 	for name, call := range calls {
 		if err := call("  "); !errors.Is(err, service.ErrMemberUUIDRequired) {
@@ -129,8 +126,8 @@ func TestMemberLifecycle_ErrorMapping(t *testing.T) {
 	if _, err := ms.GetMember(ctx, "no-such-member"); !errors.Is(err, service.ErrMemberNotFound) {
 		t.Errorf("GetMember(unknown): got %v", err)
 	}
-	if err := ms.AttachCredential(ctx, f.member, nil, "test-admin"); !errors.Is(err, service.ErrCredentialHashRequired) {
-		t.Errorf("AttachCredential(nil hash): got %v", err)
+	if _, err := ms.Enroll(ctx, "test-admin", nil, nil, nil); !errors.Is(err, service.ErrCredentialHashRequired) {
+		t.Errorf("Enroll(nil hash): got %v", err)
 	}
 }
 
@@ -139,9 +136,9 @@ func TestMemberLifecycle_ProvisionAndLists(t *testing.T) {
 	ms := service.NewMemberAccessService(f.ma, nil)
 	ctx := context.Background()
 
-	rec, err := ms.ProvisionMember(ctx, "admin-1", nil, intPtr(30))
+	rec, err := ms.Enroll(ctx, "admin-1", testHash("enroll"), nil, intPtr(30))
 	if err != nil {
-		t.Fatalf("ProvisionMember: %v", err)
+		t.Fatalf("Enroll: %v", err)
 	}
 	if rec.State != store.MemberStateCreated || rec.CreatedByUUID != "admin-1" || len(rec.UUID) != 36 {
 		t.Fatalf("provisioned member = %+v", rec)

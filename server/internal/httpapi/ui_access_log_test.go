@@ -10,13 +10,13 @@ import (
 )
 
 type logEvent struct {
-	ID          int64  `json:"id"`
-	DoorID      string `json:"door_id"`
-	DoorName    string `json:"door_name"`
-	ModuleID    string `json:"module_id"`
-	MemberUUID  string `json:"member_uuid"`
-	Granted     bool   `json:"granted"`
-	Reason      string `json:"reason"`
+	ID         int64  `json:"id"`
+	DoorID     string `json:"door_id"`
+	DoorName   string `json:"door_name"`
+	ModuleID   string `json:"module_id"`
+	MemberUUID string `json:"member_uuid"`
+	Granted    bool   `json:"granted"`
+	Reason     string `json:"reason"`
 }
 
 type logPage struct {

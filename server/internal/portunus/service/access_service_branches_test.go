@@ -88,11 +88,8 @@ func newBranchFixture(t *testing.T) branchFixture {
 		member: "abababab-0000-4000-8000-000000000001",
 	}
 	seedModule(t, conn, "door-1")
-	if err := f.ma.CreateMember(ctx, f.member, "", nil, nil); err != nil {
+	if err := f.ma.CreateMember(ctx, f.member, "", service.HashCredentialID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret), nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
-	}
-	if err := f.ma.AttachCredential(ctx, f.member, service.HashCredentialID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret)); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
 	}
 	if _, err := f.mo.GrantAuthorization(ctx, f.member, "door-1", "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)

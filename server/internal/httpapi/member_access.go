@@ -62,11 +62,17 @@ func (s *Server) handleAdminGetMember(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "member": memberRecordToInfo(rec)})
 }
 
-func (s *Server) handleAdminProvisionMember(w http.ResponseWriter, r *http.Request) {
-	var req types.ProvisionMemberRequest
+func (s *Server) handleAdminEnrollMember(w http.ResponseWriter, r *http.Request) {
+	var req types.EnrollMemberRequest
 	r.Body = http.MaxBytesReader(w, r.Body, maxAdminBody)
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
 		writeError(w, http.StatusBadRequest, "bad_json", "invalid JSON body")
+		return
+	}
+
+	credHash, err := s.credentialHashFromUID(req.CredentialID)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_credential_id", "credential_id must be colon-separated hex, e.g. 04:A3:2B:1C")
 		return
 	}
 
@@ -81,72 +87,24 @@ func (s *Server) handleAdminProvisionMember(w http.ResponseWriter, r *http.Reque
 		expiresAt = &u
 	}
 
-	sess := sessionFromContext(r.Context())
-	createdByUUID := ""
-	if sess != nil {
-		createdByUUID = sess.AdminUUID
-	}
-
-	rec, err := s.memberAccessService.ProvisionMember(r.Context(), createdByUUID, expiresAt, req.InactivityLimitDays)
+	rec, err := s.memberAccessService.Enroll(r.Context(), actorOf(r), credHash, expiresAt, req.InactivityLimitDays)
 	if err != nil {
-		s.logger.Printf("admin provision member: %v", err)
-		writeError(w, http.StatusInternalServerError, "internal_error", "failed to provision member")
-		return
-	}
-
-	s.logger.Printf("admin: provisioned member uuid=%s", rec.UUID)
-	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "member": memberRecordToInfo(rec)})
-}
-
-// handleAdminApprovePending answers the retired approve route. Approval was
-// replaced by the member lifecycle (migration 0038): granting a member its
-// first door moves it to pending_permission_assignment, and its first
-// successful scan, or POST /admin/v1/members/{member_uuid}/activate, makes it
-// active.
-func (s *Server) handleAdminApprovePending(w http.ResponseWriter, _ *http.Request) {
-	writeError(w, http.StatusGone, "approval_retired",
-		"members are no longer approved: grant the member a door with POST /admin/v1/doors/{door_id}/authorizations, then it is active at its first scan, or activate it with POST /admin/v1/members/{member_uuid}/activate")
-}
-
-func (s *Server) handleAdminAttachCredential(w http.ResponseWriter, r *http.Request) {
-	memberUUID := r.PathValue("member_uuid")
-	if memberUUID == "" {
-		writeError(w, http.StatusBadRequest, "missing_member_uuid", "member_uuid path parameter is required")
-		return
-	}
-
-	var req types.AttachCredentialRequest
-	r.Body = http.MaxBytesReader(w, r.Body, maxAdminBody)
-	if err := json.NewDecoder(r.Body).Decode(&req); err != nil {
-		writeError(w, http.StatusBadRequest, "bad_json", "invalid JSON body")
-		return
-	}
-
-	credHash, err := s.credentialHashFromUID(req.CredentialID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_credential_id", "credential_id must be colon-separated hex, e.g. 04:A3:2B:1C")
-		return
-	}
-
-	if err := s.memberAccessService.AttachCredential(r.Context(), memberUUID, credHash, actorOf(r)); err != nil {
 		switch {
-		case errors.Is(err, service.ErrMemberNotFound):
-			writeError(w, http.StatusNotFound, "not_found", "member not found")
 		case errors.Is(err, service.ErrDuplicateCredentialActive):
-			writeError(w, http.StatusConflict, "duplicate_credential_active", "credential is already assigned to an active member")
+			writeError(w, http.StatusConflict, "duplicate_credential_active", "credential is already enrolled and active")
 		case errors.Is(err, service.ErrDuplicateCredentialPending):
-			writeError(w, http.StatusConflict, "duplicate_credential_pending", "credential is already attached to a pending member — resolve the pending record first")
+			writeError(w, http.StatusConflict, "duplicate_credential_pending", "credential is already enrolled and has not scanned yet")
 		case errors.Is(err, service.ErrDuplicateCredentialInactive):
-			writeError(w, http.StatusConflict, "duplicate_credential_inactive", "credential belongs to an inactive or archived member: reactivate or restore that member instead")
+			writeError(w, http.StatusConflict, "duplicate_credential_inactive", "credential is inactive or archived: reactivate or restore it instead")
 		default:
-			s.logger.Printf("admin attach credential: %v", err)
-			writeError(w, http.StatusInternalServerError, "internal_error", "failed to attach credential")
+			s.logger.Printf("admin enroll member: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to enroll member")
 		}
 		return
 	}
 
-	s.logger.Printf("admin: attached credential to member %s", memberUUID)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "member_uuid": memberUUID})
+	s.logger.Printf("admin: enrolled member uuid=%s", rec.UUID)
+	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "member": memberRecordToInfo(rec)})
 }
 
 func (s *Server) handleAdminDisableMember(w http.ResponseWriter, r *http.Request) {

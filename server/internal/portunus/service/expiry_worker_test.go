@@ -48,7 +48,7 @@ func sweepOnce(t *testing.T, w *service.ExpiryWorker) {
 func (f expiryFixture) member(t *testing.T, id string, withDoor bool) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.ms.CreateMember(ctx, id, "", nil, nil); err != nil {
+	if err := f.ms.CreateMember(ctx, id, "", testHash(id), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if withDoor {

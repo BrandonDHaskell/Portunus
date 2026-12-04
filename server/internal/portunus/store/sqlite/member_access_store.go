@@ -3,6 +3,7 @@ package sqlite
 import (
 	"context"
 	"database/sql"
+	"errors"
 	"fmt"
 	"slices"
 	"time"
@@ -21,9 +22,12 @@ func NewMemberAccessStore(db *sql.DB, writer *dbpkg.Worker) *MemberAccessStore {
 }
 
 func (s *MemberAccessStore) CreateMember(ctx context.Context,
-	uuid, createdByUUID string,
+	uuid, createdByUUID string, credentialHash []byte,
 	expiresAt *time.Time, inactivityLimitDays *int,
 ) error {
+	if len(credentialHash) != 32 {
+		return fmt.Errorf("credential_hash must be 32 bytes, got %d", len(credentialHash))
+	}
 	now := time.Now().UTC().UnixMilli()
 	var expiresAtMs *int64
 	if expiresAt != nil {
@@ -31,19 +35,37 @@ func (s *MemberAccessStore) CreateMember(ctx context.Context,
 		expiresAtMs = &ms
 	}
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
+		if err := credentialFree(ctx, tx, credentialHash); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, `
 INSERT INTO member_access(
-  uuid, enabled,
+  uuid, credential_hash, enabled,
   expires_at_ms, inactivity_limit_days,
   created_at_ms, created_by_uuid,
   lifecycle_state, state_changed_at_ms)
-VALUES (?, 1, ?, ?, ?, ?, 'created', ?);
-`, uuid, expiresAtMs, inactivityLimitDays, now, nullIfEmpty(createdByUUID), now)
-		if err != nil {
+VALUES (?, ?, 1, ?, ?, ?, ?, 'created', ?);
+`, uuid, credentialHash, expiresAtMs, inactivityLimitDays, now, nullIfEmpty(createdByUUID), now); err != nil {
 			return fmt.Errorf("CreateMember: %w", err)
 		}
 		return nil
 	})
+}
+
+// credentialFree returns ErrMemberCredentialConflict when the hash already
+// belongs to a member, so a duplicate reads as a domain error rather than a
+// UNIQUE constraint failure.
+func credentialFree(ctx context.Context, tx *sql.Tx, credentialHash []byte) error {
+	var existing string
+	err := tx.QueryRowContext(ctx, `SELECT uuid FROM member_access WHERE credential_hash = ?;`, credentialHash).Scan(&existing)
+	switch {
+	case err == nil:
+		return store.ErrMemberCredentialConflict
+	case errors.Is(err, sql.ErrNoRows):
+		return nil
+	default:
+		return fmt.Errorf("credential conflict check: %w", err)
+	}
 }
 
 func (s *MemberAccessStore) CreateSponsoredMember(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string) error {
@@ -52,13 +74,8 @@ func (s *MemberAccessStore) CreateSponsoredMember(ctx context.Context, uuid stri
 	}
 	now := time.Now().UTC().UnixMilli()
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		var existing string
-		err := tx.QueryRowContext(ctx, `SELECT uuid FROM member_access WHERE credential_hash = ?;`, credentialHash).Scan(&existing)
-		if err == nil {
-			return store.ErrMemberCredentialConflict
-		}
-		if err != sql.ErrNoRows {
-			return fmt.Errorf("CreateSponsoredMember conflict check: %w", err)
+		if err := credentialFree(ctx, tx, credentialHash); err != nil {
+			return err
 		}
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO member_access(
@@ -118,32 +135,6 @@ func (s *MemberAccessStore) SetEnabled(ctx context.Context, uuid string, enabled
 			return fmt.Errorf("SetEnabled: %w", err)
 		}
 		return requireOneRow(res, "SetEnabled")
-	})
-}
-
-func (s *MemberAccessStore) AttachCredential(ctx context.Context, uuid string, credentialHash []byte) error {
-	if len(credentialHash) != 32 {
-		return fmt.Errorf("credential_hash must be 32 bytes, got %d", len(credentialHash))
-	}
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		// Pre-check for a meaningful duplicate error before hitting the UNIQUE constraint.
-		var existingUUID string
-		err := tx.QueryRowContext(ctx,
-			`SELECT uuid FROM member_access WHERE credential_hash = ?;`, credentialHash,
-		).Scan(&existingUUID)
-		if err == nil {
-			return store.ErrMemberCredentialConflict
-		}
-		if err != sql.ErrNoRows {
-			return fmt.Errorf("AttachCredential conflict check: %w", err)
-		}
-
-		res, err := tx.ExecContext(ctx,
-			`UPDATE member_access SET credential_hash = ? WHERE uuid = ?;`, credentialHash, uuid)
-		if err != nil {
-			return fmt.Errorf("AttachCredential: %w", err)
-		}
-		return requireOneRow(res, "AttachCredential")
 	})
 }
 
@@ -552,7 +543,6 @@ SELECT uuid, credential_hash, lifecycle_state, COALESCE(inactive_reason,''),
        state_changed_at_ms, enabled,
        expires_at_ms, inactivity_limit_days, activated_at_ms, last_access_at_ms,
        created_at_ms, COALESCE(created_by_uuid,''),
-       COALESCE(promoted_from_uuid,''),
        archived_at_ms, COALESCE(archived_by_uuid,''),
        restored_at_ms, COALESCE(restored_by_uuid,''),
        COALESCE(sponsored_by_uuid,''), COALESCE(enrolled_at_module_id,'')
@@ -572,7 +562,7 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		lastAccessMs                sql.NullInt64
 		inactivityDays              sql.NullInt64
 		createdMs                   int64
-		createdBy, promotedFrom     string
+		createdBy                   string
 		archivedMs, restoredMs      sql.NullInt64
 		archivedBy                  string
 		restoredBy                  string
@@ -581,7 +571,7 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 	err := row.Scan(
 		&uuid, &credHash, &state, &inactiveReason, &stateChangedMs, &enabled,
 		&expiresMs, &inactivityDays, &activatedMs, &lastAccessMs,
-		&createdMs, &createdBy, &promotedFrom,
+		&createdMs, &createdBy,
 		&archivedMs, &archivedBy,
 		&restoredMs, &restoredBy,
 		&sponsoredBy, &enrolledAt,
@@ -599,7 +589,6 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		Enabled:            enabled == 1,
 		CreatedAt:          time.UnixMilli(createdMs).UTC(),
 		CreatedByUUID:      createdBy,
-		PromotedFromUUID:   promotedFrom,
 		ArchivedByUUID:     archivedBy,
 		RestoredByUUID:     restoredBy,
 		SponsoredByUUID:    sponsoredBy,

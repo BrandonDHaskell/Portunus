@@ -232,11 +232,12 @@ func (h *harness) discover(moduleID string) {
 	}
 }
 
-// seedActiveMember creates an enabled member with no credential, in the
-// created state (grant it a door to let it in), and returns its UUID.
+// seedActiveMember creates an enabled member with a stand-in card, in the
+// created state (grant it a door to let it in), and returns its UUID. enroll
+// swaps in a real card's hash.
 func (h *harness) seedActiveMember(memberUUID string) string {
 	h.t.Helper()
-	if err := h.Members.CreateMember(context.Background(), memberUUID, "", nil, nil); err != nil {
+	if err := h.Members.CreateMember(context.Background(), memberUUID, "", testHash(memberUUID), nil, nil); err != nil {
 		h.t.Fatalf("CreateMember: %v", err)
 	}
 	return memberUUID
@@ -304,16 +305,17 @@ func (h *harness) seedPEU(moduleID string) {
 	}
 }
 
-// enroll attaches the canonical hash of a colon UID to memberUUID, the same
-// hash every enrollment path produces.
+// enroll gives memberUUID the canonical hash of a colon UID, the same hash
+// every enrollment path produces. Test-only: members never change cards.
 func (h *harness) enroll(memberUUID, uid string) {
 	h.t.Helper()
 	raw, err := service.ParseCredentialUID(uid)
 	if err != nil {
 		h.t.Fatalf("ParseCredentialUID(%q): %v", uid, err)
 	}
-	if err := h.Members.AttachCredential(context.Background(), memberUUID, service.HashCredentialID(raw, testCredentialHashSecret)); err != nil {
-		h.t.Fatalf("AttachCredential: %v", err)
+	if _, err := h.Conn.Exec(`UPDATE member_access SET credential_hash = ? WHERE uuid = ?`,
+		service.HashCredentialID(raw, testCredentialHashSecret), memberUUID); err != nil {
+		h.t.Fatalf("enroll %s: %v", memberUUID, err)
 	}
 }
 

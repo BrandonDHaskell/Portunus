@@ -52,7 +52,7 @@ func seedActiveMemberWithAuth(
 	memberUUID, moduleID string,
 ) {
 	t.Helper()
-	if err := ms.CreateMember(ctx, memberUUID, "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, memberUUID, "", testHash(memberUUID), nil, nil); err != nil {
 		t.Fatalf("CreateMember %s: %v", memberUUID, err)
 	}
 	if _, err := as.GrantAuthorization(ctx, memberUUID, moduleID, "", nil); err != nil {
@@ -69,7 +69,7 @@ func TestDoorAuthService_Grant(t *testing.T) {
 	ctx := context.Background()
 
 	target := "member-target"
-	if err := ms.CreateMember(ctx, target, "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, target, "", testHash(target), nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 
@@ -103,7 +103,7 @@ func TestDoorAuthService_Grant_NoPermission(t *testing.T) {
 	ctx := context.Background()
 
 	target := "target-member"
-	if err := ms.CreateMember(ctx, target, "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, target, "", testHash(target), nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 
@@ -150,7 +150,7 @@ func TestDoorAuthService_Grant_InactiveOrArchivedMemberRefused(t *testing.T) {
 	if _, err := ms.InactivateByHardDeadline(ctx, time.Now()); err != nil {
 		t.Fatal(err)
 	}
-	if err := ms.CreateMember(ctx, "gone-1", "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, "gone-1", "", testHash("gone-1"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ms.ArchiveMember(ctx, "gone-1", ""); err != nil {
@@ -180,7 +180,7 @@ func TestDoorAuthService_GrantAndRevokeAuditStateChanges(t *testing.T) {
 	ctx := context.Background()
 	seedModule(t, dbConn, "woodshop")
 
-	if err := ms.CreateMember(ctx, "new-1", "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, "new-1", "", testHash("new-1"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	actor := grantActor()

@@ -46,7 +46,7 @@ func auditedFixture(t *testing.T) uiFixture {
 	t.Helper()
 	f := newUIFixture(t)
 	const archived = "eeeeeeee-0000-4000-8000-0000000000f8"
-	if err := f.Members.CreateMember(context.Background(), archived, "", nil, nil); err != nil {
+	if err := f.Members.CreateMember(context.Background(), archived, "", testHash(archived), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Members.ArchiveMember(context.Background(), archived, ""); err != nil {

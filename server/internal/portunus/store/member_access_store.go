@@ -21,8 +21,7 @@ var (
 )
 
 // MemberState is a member's lifecycle state (docs/member_lifecycle_plan.md).
-// It is the only state a member has; the retired status and
-// provisioning_status columns (migration 0038) are never read.
+// It is the only state a member has.
 type MemberState string
 
 const (
@@ -77,7 +76,6 @@ type MemberAccessRecord struct {
 	LastAccessAt        *time.Time
 	CreatedAt           time.Time
 	CreatedByUUID       string
-	PromotedFromUUID    string
 	ArchivedAt          *time.Time
 	ArchivedByUUID      string
 	RestoredAt          *time.Time // last restore from archived; nil if never
@@ -104,9 +102,11 @@ type SkippedGrant struct {
 type MemberAccessStore interface {
 	MemberPager
 
-	// CreateMember inserts a new member in the created state. uuid must be a
-	// v4 UUID string. createdByUUID may be empty (a PEU capture, bootstrap).
-	CreateMember(ctx context.Context, uuid, createdByUUID string,
+	// CreateMember inserts a new member in the created state with its
+	// credential hash: a member never exists without its card. uuid must be
+	// a v4 UUID string. Returns ErrMemberCredentialConflict if the hash
+	// already belongs to a member.
+	CreateMember(ctx context.Context, uuid, createdByUUID string, credentialHash []byte,
 		expiresAt *time.Time, inactivityLimitDays *int) error
 
 	// CreateSponsoredMember creates a member in the created state with its
@@ -131,11 +131,6 @@ type MemberAccessStore interface {
 
 	// SetEnabled updates the enabled flag.
 	SetEnabled(ctx context.Context, uuid string, enabled bool) error
-
-	// AttachCredential sets credential_hash on a member that does not yet have
-	// one. Returns ErrMemberCredentialConflict if the hash is already assigned
-	// to any other member. Returns ErrNotFound if uuid does not exist.
-	AttachCredential(ctx context.Context, uuid string, credentialHash []byte) error
 
 	// RecordGrantedAccess records a granted scan at t. In the same write it
 	// moves a pending_permission_assignment member to active, and reports

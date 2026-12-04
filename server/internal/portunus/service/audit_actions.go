@@ -7,8 +7,6 @@ package service
 const (
 	// Members
 	ActionMemberCreate            = "member.create"
-	ActionMemberCredentialAttach  = "member.credential_attach"
-	ActionMemberApprove           = "member.approve"
 	ActionMemberPolicyUpdate      = "member.policy_update"
 	ActionMemberDisable           = "member.disable"
 	ActionMemberEnable            = "member.enable"
@@ -57,7 +55,7 @@ const (
 // AuditActions returns every action the services can record.
 func AuditActions() []string {
 	return []string{
-		ActionMemberCreate, ActionMemberCredentialAttach, ActionMemberApprove,
+		ActionMemberCreate,
 		ActionMemberPolicyUpdate, ActionMemberDisable,
 		ActionMemberEnable, ActionMemberArchive, ActionMemberCapture,
 		ActionMemberExpire, ActionMemberState, ActionMemberReactivate, ActionMemberRestore, ActionMemberActivate,

@@ -70,7 +70,7 @@ func newUIFixture(t *testing.T) uiFixture {
 		}
 	}
 
-	if err := h.Members.CreateMember(ctx, f.pending, "", nil, nil); err != nil {
+	if err := h.Members.CreateMember(ctx, f.pending, "", testHash(f.pending), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.Roles.CreateRole(ctx, "crew", "Crew", "test role"); err != nil {
@@ -288,10 +288,11 @@ func flashOf(t testing.TB, resp *http.Response) (dest, msg, kind string) {
 // Flash messages containing non-ASCII text must survive the redirect intact.
 func TestUI_FlashPreservesUnicode(t *testing.T) {
 	f := newUIFixture(t)
-	resp := f.postForm("/admin/ui/members/"+f.member+"/credential", url.Values{"credential_id": {"bad"}}, f.Admin)
+	f.discover("door-legacy")
+	resp := f.postForm("/admin/ui/modules/door-legacy/commission", url.Values{"door_id": {"front"}}, f.Admin)
 	resp.Body.Close()
 	_, msg, kind := flashOf(t, resp)
-	if kind != "error" || !strings.Contains(msg, "Invalid credential UID — use colon-separated hex") {
+	if kind != "error" || !strings.Contains(msg, "(ac-… or pm-…)") {
 		t.Fatalf("flash = %q (%s)", msg, kind)
 	}
 }
@@ -316,7 +317,7 @@ func TestUI_DetailPagesOfferRevokeAndGrant(t *testing.T) {
 		}
 	}
 	const gone = "eeeeeeee-0000-4000-8000-0000000000f9"
-	if err := f.Members.CreateMember(context.Background(), gone, "", nil, nil); err != nil {
+	if err := f.Members.CreateMember(context.Background(), gone, "", testHash(gone), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Members.ArchiveMember(context.Background(), gone, ""); err != nil {

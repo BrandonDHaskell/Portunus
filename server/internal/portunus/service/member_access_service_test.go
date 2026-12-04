@@ -17,17 +17,17 @@ func newMemberSvc(t *testing.T) (*service.MemberAccessService, store.MemberAcces
 	return svc, maStore
 }
 
-// A member made in the console starts in created, with the policy it was
+// A card enrolled in the console starts in created, with the policy it was
 // given, and waits among the members that need a door. There is no approval
 // step: granting a door is what moves it on.
-func TestProvisionMember_StartsCreatedAndWaitsForADoor(t *testing.T) {
+func TestEnroll_StartsCreatedAndWaitsForADoor(t *testing.T) {
 	svc, _ := newMemberSvc(t)
 	ctx := context.Background()
 
 	days := 30
-	rec, err := svc.ProvisionMember(ctx, "admin-001", nil, &days)
+	rec, err := svc.Enroll(ctx, "admin-001", testHash("enroll"), nil, &days)
 	if err != nil {
-		t.Fatalf("ProvisionMember: %v", err)
+		t.Fatalf("Enroll: %v", err)
 	}
 	if rec.State != store.MemberStateCreated || !rec.Enabled || rec.CreatedByUUID != "admin-001" {
 		t.Errorf("new member = state %s enabled %v by %q", rec.State, rec.Enabled, rec.CreatedByUUID)

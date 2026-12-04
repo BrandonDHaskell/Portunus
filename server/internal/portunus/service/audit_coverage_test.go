@@ -58,16 +58,12 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 	ctx := service.WithRequestIP(context.Background(), "10.1.2.3:5555")
 	hash := service.HashCredentialID([]byte{0x04, 0x99}, []byte("s"))
 
-	rec, err := svc.ProvisionMember(ctx, "adm", nil, intPtr(30))
+	rec, err := svc.Enroll(ctx, "adm", hash, nil, intPtr(30))
 	if err != nil {
 		t.Fatal(err)
 	}
 	m := rec.UUID
-	if err := svc.AttachCredential(ctx, m, hash, "adm"); err != nil {
-		t.Fatal(err)
-	}
-	other, _ := svc.ProvisionMember(ctx, "adm", nil, nil)
-	_ = svc.AttachCredential(ctx, other.UUID, hash, "adm") // duplicate: refused
+	_, _ = svc.Enroll(ctx, "adm", hash, nil, nil) // duplicate: refused
 	exp := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
 	_ = svc.UpdateMemberPolicy(ctx, m, &exp, intPtr(60), "adm")
 	_ = svc.Disable(ctx, m, "adm")
@@ -77,20 +73,18 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 
 	got := auditTrail(t, audit)
 	wantAudit(t, got, 0, "member.create", m, "adm", "success")
-	wantAudit(t, got, 1, "member.credential_attach", m, "adm", "success")
-	wantAudit(t, got, 2, "member.create", other.UUID, "adm", "success")
-	if d := wantAudit(t, got, 3, "member.credential_attach", other.UUID, "adm", "failure"); d["reason"] != "duplicate_credential_pending" {
-		t.Errorf("duplicate attach reason = %v", d["reason"])
+	if d := wantAudit(t, got, 1, "member.create", "", "adm", "failure"); d["reason"] != "duplicate_credential_pending" {
+		t.Errorf("duplicate enroll reason = %v", d["reason"])
 	}
-	if d := wantAudit(t, got, 4, "member.policy_update", m, "adm", "success"); d["expires_at"] != "2030-01-01T00:00:00Z" {
+	if d := wantAudit(t, got, 2, "member.policy_update", m, "adm", "success"); d["expires_at"] != "2030-01-01T00:00:00Z" {
 		t.Errorf("policy details = %v", d)
 	}
-	wantAudit(t, got, 5, "member.disable", m, "adm", "success")
-	wantAudit(t, got, 6, "member.enable", m, "adm", "success")
-	if d := wantAudit(t, got, 7, "member.archive", m, "adm", "success"); d["revoked_grants"] != float64(0) {
+	wantAudit(t, got, 3, "member.disable", m, "adm", "success")
+	wantAudit(t, got, 4, "member.enable", m, "adm", "success")
+	if d := wantAudit(t, got, 5, "member.archive", m, "adm", "success"); d["revoked_grants"] != float64(0) {
 		t.Errorf("archive details = %v", d)
 	}
-	if d := wantAudit(t, got, 8, "member.disable", "no-such-member", "adm", "failure"); d["reason"] != "member_not_found" {
+	if d := wantAudit(t, got, 6, "member.disable", "no-such-member", "adm", "failure"); d["reason"] != "member_not_found" {
 		t.Errorf("unknown member reason = %v", d["reason"])
 	}
 
@@ -195,7 +189,7 @@ func TestAudit_AutomaticExpiry(t *testing.T) {
 	seedDoor(t, conn, "front")
 	doors := sqlitestore.NewDoorAuthorizationStore(conn, w)
 	for _, id := range []string{"m-exp", "m-exp2"} {
-		if err := ma.CreateMember(ctx, id, "", &past, nil); err != nil {
+		if err := ma.CreateMember(ctx, id, "", testHash(id), &past, nil); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := doors.GrantAuthorization(ctx, id, "front", "", nil); err != nil {

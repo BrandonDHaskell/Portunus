@@ -289,8 +289,8 @@ func seedMember(t *testing.T, conn *sql.DB, uuid string) {
 	t.Helper()
 	nowMs := time.Now().UTC().UnixMilli()
 	_, err := conn.ExecContext(context.Background(), `
-INSERT OR IGNORE INTO member_access(uuid, status, enabled, provisioning_status, created_at_ms)
-VALUES (?, 'active', 1, 'active', ?);`, uuid, nowMs)
+INSERT OR IGNORE INTO member_access(uuid, credential_hash, enabled, created_at_ms)
+VALUES (?, ?, 1, ?);`, uuid, testHash(uuid), nowMs)
 	if err != nil {
 		t.Fatalf("seedMember(%s): %v", uuid, err)
 	}

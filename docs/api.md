@@ -487,18 +487,19 @@ Get a single member record.
 
 #### POST /admin/v1/members
 
-Create a new member. It starts in the `created` state and opens no door until it is granted one ([`POST /admin/v1/doors/{door_id}/authorizations`](#post-adminv1doorsdoor_idauthorizations)). Both request fields are optional; send `{}` for none.
+Enroll a card. The request carries the card's raw RFID UID; the server hashes it with HMAC-SHA256, producing the same hash as the PEU enrollment path, and stores only the hash. A member never exists without its card. It starts in the `created` state and opens no door until it is granted one ([`POST /admin/v1/doors/{door_id}/authorizations`](#post-adminv1doorsdoor_idauthorizations)).
 
 **Request:**
 
 ```json
 {
+  "credential_id": "04:A3:2B:1C",
   "expires_at": "2027-01-01T00:00:00Z",
   "inactivity_limit_days": 90
 }
 ```
 
-`expires_at` (RFC 3339) and `inactivity_limit_days` are optional. Omit for no hard deadline or inactivity policy.
+`credential_id` is required. `expires_at` (RFC 3339) and `inactivity_limit_days` are optional: omit them for no hard deadline or inactivity policy. A precomputed hash is never accepted.
 
 **Response (201):**
 
@@ -507,6 +508,7 @@ Create a new member. It starts in the `created` state and opens no door until it
   "ok": true,
   "member": {
     "uuid": "550e8400-e29b-41d4-a716-446655440000",
+    "credential_hash": "a1b2c3d4e5f6a7b8",
     "state": "created",
     "state_changed_at": "2026-04-22T10:00:00Z",
     "enabled": true,
@@ -515,35 +517,9 @@ Create a new member. It starts in the `created` state and opens no door until it
 }
 ```
 
-**Response (400):** invalid JSON or `expires_at` not RFC 3339.
+**Response (400):** `bad_json`, `invalid_credential_id` (missing or not colon-separated hex) or `invalid_expires_at`.
 
-#### POST /admin/v1/members/{member_uuid}/credential
-
-Attach a credential to a member by supplying the raw RFID UID. The server hashes it with HMAC-SHA256 before storing, producing the same hash as the PEU enrollment path.
-
-**Request:**
-
-```json
-{
-  "credential_id": "04:A3:2B:1C"
-}
-```
-
-**Response (200):**
-
-```json
-{ "ok": true, "member_uuid": "550e8400-..." }
-```
-
-**Response (404):** Member not found.
-
-**Response (409):** The credential is already assigned to another member: `duplicate_credential_pending` (a member that has not scanned yet), `duplicate_credential_active` or `duplicate_credential_inactive` (inactive or archived: reactivate or restore that member instead of enrolling the card again).
-
-#### POST /admin/v1/members/{member_uuid}/approve
-
-Retired: members are no longer approved. Granting a member its first door moves it to `pending_permission_assignment`, and its first successful scan makes it `active`. Expiry and inactivity limits are set when the member is created, or later on the member's Edit page in the console.
-
-**Response (410):** `approval_retired`, pointing to the door grant route.
+**Response (409):** The card is already enrolled: `duplicate_credential_pending` (it has not scanned yet), `duplicate_credential_active`, or `duplicate_credential_inactive` (inactive or archived: reactivate or restore it instead of enrolling it again).
 
 #### POST /admin/v1/members/{member_uuid}/disable
 
@@ -559,8 +535,6 @@ Disable a member. The member record is retained but `enabled` is set to `false`.
 
 Archive a member. Moves it to `archived` and records `archived_at` and `archived_by_uuid` from the session. In the same transaction it revokes the member's active door grants (`revoked_reason = 'member_archived'`), so no door lists an archived member as having access; each revocation is audited as `door_auth.revoked` against its door. [Restore](#post-adminv1membersmember_uuidrestore) brings the member back with those doors.
 
-Optional query parameter `clear_label=true` also clears the member's `label` in the same transaction. Members are never deleted, so this is how their name leaves the system. Default `false`; any other value returns `400 invalid_clear_label`.
-
 **Response (200):**
 
 ```json
@@ -569,7 +543,7 @@ Optional query parameter `clear_label=true` also clears the member's `label` in 
 
 #### POST /admin/v1/members/{member_uuid}/activate
 
-Make a `pending_permission_assignment` member `active` now, as its first successful scan would. An active member can sponsor at a PEU, so this is how the first sponsor on a new database is made: create the member with its card's UID, grant it a door, then activate it. The member must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `member.activate` (admin and operator). A disabled member stays disabled. No request body.
+Make a `pending_permission_assignment` member `active` now, as its first successful scan would. An active member can sponsor at a PEU, so this is how the first sponsor on a new database is made: enroll the card, grant it a door, then activate it. The member must hold at least one active, unexpired door grant. `activated_at` keeps the first activation, and the inactivity clock starts again. Requires `member.activate` (admin and operator). A disabled member stays disabled. No request body.
 
 **Response (200):** `{"ok": true, "member": {...}}` with the member as `GET /admin/v1/members/{member_uuid}` returns it.
 

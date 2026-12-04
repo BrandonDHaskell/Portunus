@@ -5,7 +5,6 @@ import (
 	"crypto/rand"
 	"database/sql"
 	"errors"
-	"strings"
 	"testing"
 	"time"
 
@@ -52,7 +51,7 @@ func TestMemberAccessStore_CreateMember_InsertsRow(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "11111111-1111-4111-8111-111111111111"
-	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "", testHash(uuid), nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 
@@ -74,7 +73,7 @@ func TestMemberAccessStore_CreateMember_DefaultsCorrect(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "22222222-2222-4222-8222-222222222222"
-	if err := ms.CreateMember(ctx, uuid, "operator-uuid", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "operator-uuid", testHash(uuid), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 
@@ -101,7 +100,7 @@ func TestMemberAccessStore_CreateMember_WithExpiry(t *testing.T) {
 
 	uuid := "44444444-4444-4444-8444-444444444444"
 	exp := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
-	_ = ms.CreateMember(ctx, uuid, "", &exp, nil)
+	_ = ms.CreateMember(ctx, uuid, "", testHash(uuid), &exp, nil)
 
 	var expiresMs sql.NullInt64
 	if err := conn.QueryRowContext(ctx, `SELECT expires_at_ms FROM member_access WHERE uuid = ?`, uuid).Scan(&expiresMs); err != nil {
@@ -132,7 +131,7 @@ func TestMemberAccessStore_GetMember_RoundTrip(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "55555555-5555-4555-8555-555555555555"
-	_ = ms.CreateMember(ctx, uuid, "op-uuid", nil, nil)
+	_ = ms.CreateMember(ctx, uuid, "op-uuid", testHash(uuid), nil, nil)
 
 	rec, err := ms.GetMember(ctx, uuid)
 	if err != nil {
@@ -154,8 +153,7 @@ func TestMemberAccessStore_GetMemberByCredential_Found(t *testing.T) {
 
 	uuid := "66666666-6666-4666-8666-666666666666"
 	hash := randomHash(t)
-	_ = ms.CreateMember(ctx, uuid, "", nil, nil)
-	_ = ms.AttachCredential(ctx, uuid, hash)
+	_ = ms.CreateMember(ctx, uuid, "", hash, nil, nil)
 
 	rec, err := ms.GetMemberByCredential(ctx, hash)
 	if err != nil {
@@ -179,7 +177,7 @@ func TestMemberAccessStore_ListMembers_ReturnsAll(t *testing.T) {
 		"bbbbbbbb-bbbb-4bbb-8bbb-bbbbbbbbbbbb",
 	}
 	for _, id := range uuids {
-		_ = ms.CreateMember(ctx, id, "", nil, nil)
+		_ = ms.CreateMember(ctx, id, "", testHash(id), nil, nil)
 	}
 
 	members, err := ms.ListMembers(ctx)
@@ -201,7 +199,7 @@ func TestMemberAccessStore_ListCreated(t *testing.T) {
 	seedDoor(t, conn, "front")
 
 	for _, id := range []string{"c-waiting", "c-has-door", "c-archived"} {
-		if err := ms.CreateMember(ctx, id, "", nil, nil); err != nil {
+		if err := ms.CreateMember(ctx, id, "", testHash(id), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -223,31 +221,6 @@ func TestMemberAccessStore_ListCreated(t *testing.T) {
 
 // ── Status / Enabled mutations ────────────────────────────────────────────────
 
-// The status and provisioning_status columns are retired (migration 0038):
-// the database refuses any write that would give them meaning again.
-func TestMemberAccessStore_OldStatusColumnsAreRetired(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	ms := sqlitestore.NewMemberAccessStore(conn, w)
-	ctx := context.Background()
-
-	uuid := "eeeeeeee-eeee-4eee-8eee-eeeeeeeeeeee"
-	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
-		t.Fatal(err)
-	}
-	for name, q := range map[string]string{
-		"status":              `UPDATE member_access SET status = 'expired' WHERE uuid = ?`,
-		"provisioning_status": `UPDATE member_access SET provisioning_status = 'pending_authorization' WHERE uuid = ?`,
-	} {
-		if _, err := conn.ExecContext(ctx, q, uuid); err == nil || !strings.Contains(err.Error(), "retired") {
-			t.Errorf("writing %s: %v, want the retired-column trigger", name, err)
-		}
-	}
-	if _, err := conn.ExecContext(ctx, `INSERT INTO member_access(uuid, status, created_at_ms) VALUES ('x', 'expired', 0)`); err == nil {
-		t.Error("inserting a member with a non-default status should be refused")
-	}
-}
-
 func TestMemberAccessStore_SetEnabled_False(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
@@ -255,7 +228,7 @@ func TestMemberAccessStore_SetEnabled_False(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "ffffffff-ffff-4fff-8fff-ffffffffffff"
-	_ = ms.CreateMember(ctx, uuid, "", nil, nil)
+	_ = ms.CreateMember(ctx, uuid, "", testHash(uuid), nil, nil)
 	_ = ms.SetEnabled(ctx, uuid, false)
 
 	rec, _ := ms.GetMember(ctx, uuid)
@@ -274,11 +247,7 @@ func TestMemberAccessStore_AttachCredential_Success(t *testing.T) {
 
 	uuid := "11111111-aaaa-4aaa-8aaa-111111111111"
 	hash := randomHash(t)
-	_ = ms.CreateMember(ctx, uuid, "", nil, nil)
-
-	if err := ms.AttachCredential(ctx, uuid, hash); err != nil {
-		t.Fatalf("AttachCredential: %v", err)
-	}
+	_ = ms.CreateMember(ctx, uuid, "", hash, nil, nil)
 
 	rec, _ := ms.GetMember(ctx, uuid)
 	if string(rec.CredentialHash) != string(hash) {
@@ -286,7 +255,7 @@ func TestMemberAccessStore_AttachCredential_Success(t *testing.T) {
 	}
 }
 
-func TestMemberAccessStore_AttachCredential_DuplicateConflict(t *testing.T) {
+func TestMemberAccessStore_CreateMember_DuplicateConflict(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
@@ -296,24 +265,23 @@ func TestMemberAccessStore_AttachCredential_DuplicateConflict(t *testing.T) {
 	uuid2 := "33333333-aaaa-4aaa-8aaa-333333333333"
 	hash := randomHash(t)
 
-	_ = ms.CreateMember(ctx, uuid1, "", nil, nil)
-	_ = ms.CreateMember(ctx, uuid2, "", nil, nil)
-	_ = ms.AttachCredential(ctx, uuid1, hash)
+	_ = ms.CreateMember(ctx, uuid1, "", hash, nil, nil)
 
-	err := ms.AttachCredential(ctx, uuid2, hash)
+	err := ms.CreateMember(ctx, uuid2, "", hash, nil, nil)
 	if err != store.ErrMemberCredentialConflict {
 		t.Errorf("expected ErrMemberCredentialConflict, got %v", err)
 	}
 }
 
-func TestMemberAccessStore_AttachCredential_InvalidHashLength(t *testing.T) {
+func TestMemberAccessStore_CreateMember_InvalidHashLength(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	ms := sqlitestore.NewMemberAccessStore(conn, w)
 
-	err := ms.AttachCredential(context.Background(), "any-uuid", []byte{0x01, 0x02})
-	if err == nil {
-		t.Error("expected error for short hash, got nil")
+	for _, h := range [][]byte{nil, {0x01, 0x02}} {
+		if err := ms.CreateMember(context.Background(), "any-uuid", "", h, nil, nil); err == nil {
+			t.Errorf("CreateMember with a %d-byte hash: got nil error", len(h))
+		}
 	}
 }
 
@@ -330,7 +298,7 @@ func TestMemberAccessStore_RecordGrantedAccess(t *testing.T) {
 	seedDoor(t, conn, "front")
 
 	uuid := "55555555-aaaa-4aaa-8aaa-555555555555"
-	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "", testHash(uuid), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := as.GrantAuthorization(ctx, uuid, "front", "", nil); err != nil {
@@ -376,7 +344,7 @@ func TestMemberAccessStore_ArchiveMember(t *testing.T) {
 	seedDoor(t, conn, "lab")
 
 	uuid := "66666666-aaaa-4aaa-8aaa-666666666666"
-	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "", testHash(uuid), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range []string{"front", "lab"} {
@@ -417,9 +385,8 @@ func TestMigration_CredentialHashUniqueConstraint(t *testing.T) {
 	uuid1 := "77777777-aaaa-4aaa-8aaa-777777777777"
 	uuid2 := "88888888-aaaa-4aaa-8aaa-888888888888"
 
-	_ = ms.CreateMember(ctx, uuid1, "", nil, nil)
-	_ = ms.CreateMember(ctx, uuid2, "", nil, nil)
-	_ = ms.AttachCredential(ctx, uuid1, hash)
+	_ = ms.CreateMember(ctx, uuid1, "", hash, nil, nil)
+	_ = ms.CreateMember(ctx, uuid2, "", testHash(uuid2), nil, nil)
 
 	// Direct SQL to bypass the pre-check: the DB constraint must still fire.
 	_, err := conn.ExecContext(ctx,
@@ -448,7 +415,7 @@ func TestMemberAccessStore_ArchiveStaleCreated_ArchivesOldRow(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "stale-001"
-	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "", testHash(uuid), nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	setStateChanged(t, conn, uuid, time.Now().Add(-8*24*time.Hour))
@@ -470,7 +437,7 @@ func TestMemberAccessStore_ArchiveStaleCreated_KeepsYoungRow(t *testing.T) {
 	ctx := context.Background()
 
 	uuid := "fresh-001"
-	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "", testHash(uuid), nil, nil); err != nil {
 		t.Fatalf("CreateMember: %v", err)
 	}
 	n, err := ms.ArchiveStaleCreated(ctx, time.Now().UTC(), 7)
@@ -503,7 +470,7 @@ func TestMemberAccessStore_ArchiveStaleCreated_SkipsMembersWithDoors(t *testing.
 	seedDoor(t, conn, "front")
 
 	uuid := "pending-old-001"
-	if err := ms.CreateMember(ctx, uuid, "", nil, nil); err != nil {
+	if err := ms.CreateMember(ctx, uuid, "", testHash(uuid), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := as.GrantAuthorization(ctx, uuid, "front", "", nil); err != nil {
@@ -536,7 +503,7 @@ func TestMemberAccessStore_ArchivedLeavesStaleSweepAlone(t *testing.T) {
 	ctx := context.Background()
 
 	for _, id := range []string{"p-live", "p-archived"} {
-		if err := ms.CreateMember(ctx, id, "", nil, nil); err != nil {
+		if err := ms.CreateMember(ctx, id, "", testHash(id), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -557,4 +524,3 @@ func TestMemberAccessStore_ArchivedLeavesStaleSweepAlone(t *testing.T) {
 		t.Errorf("sweep rewrote an existing archive: by %q at %v (was %q at %v)", after.ArchivedByUUID, after.ArchivedAt, before.ArchivedByUUID, before.ArchivedAt)
 	}
 }
-

@@ -62,12 +62,14 @@ CREATE TABLE doors (
   created_at_ms INTEGER NOT NULL,
   updated_at_ms INTEGER NOT NULL
 , retired_at_ms INTEGER, retired_by_uuid TEXT);
-CREATE TABLE "member_access" (
+CREATE TABLE member_access (
   uuid                  TEXT    PRIMARY KEY,
-  credential_hash       BLOB    UNIQUE
-                                CHECK (credential_hash IS NULL OR length(credential_hash) = 32),
-  status                TEXT    NOT NULL DEFAULT 'active'
-                                CHECK (status IN ('active','suspended','expired','archived')),
+  credential_hash       BLOB    NOT NULL UNIQUE CHECK (length(credential_hash) = 32),
+  lifecycle_state       TEXT    NOT NULL DEFAULT 'created'
+                                CHECK (lifecycle_state IN
+                                  ('created', 'pending_permission_assignment', 'active', 'inactive', 'archived')),
+  inactive_reason       TEXT    CHECK (inactive_reason IS NULL OR inactive_reason IN ('hard_expiry', 'inactivity')),
+  state_changed_at_ms   INTEGER NOT NULL DEFAULT 0,
   enabled               INTEGER NOT NULL DEFAULT 1 CHECK (enabled IN (0,1)),
   expires_at_ms         INTEGER,
   inactivity_limit_days INTEGER,
@@ -75,16 +77,13 @@ CREATE TABLE "member_access" (
   last_access_at_ms     INTEGER,
   created_at_ms         INTEGER NOT NULL,
   created_by_uuid       TEXT,
-  promoted_from_uuid    TEXT,
-  provisioning_status   TEXT    NOT NULL DEFAULT 'active'
-                                CHECK (provisioning_status IN
-                                  ('pending_authorization','active','incomplete')),
+  sponsored_by_uuid     TEXT,
+  enrolled_at_module_id TEXT,
   archived_at_ms        INTEGER,
-  archived_by_uuid      TEXT
-, lifecycle_state TEXT NOT NULL DEFAULT 'created'
-  CHECK (lifecycle_state IN
-    ('created', 'pending_permission_assignment', 'active', 'inactive', 'archived')), inactive_reason TEXT
-  CHECK (inactive_reason IS NULL OR inactive_reason IN ('hard_expiry', 'inactivity')), state_changed_at_ms INTEGER NOT NULL DEFAULT 0, sponsored_by_uuid TEXT, enrolled_at_module_id TEXT, restored_at_ms INTEGER, restored_by_uuid TEXT);
+  archived_by_uuid      TEXT,
+  restored_at_ms        INTEGER,
+  restored_by_uuid      TEXT
+);
 CREATE TABLE module_heartbeats (
   heartbeat_id INTEGER PRIMARY KEY AUTOINCREMENT,
   module_id TEXT NOT NULL REFERENCES modules(module_id) ON DELETE CASCADE,
@@ -200,18 +199,6 @@ BEFORE UPDATE OF retired_at_ms ON doors
 WHEN OLD.retired_at_ms IS NOT NULL AND NEW.retired_at_ms IS NULL
 BEGIN
   SELECT RAISE(ABORT, 'door retirement is permanent');
-END;
-CREATE TRIGGER trg_member_access_old_status_insert
-BEFORE INSERT ON member_access
-WHEN NEW.status <> 'active' OR NEW.provisioning_status <> 'active'
-BEGIN
-  SELECT RAISE(ABORT, 'member_access.status and provisioning_status are retired; write lifecycle_state');
-END;
-CREATE TRIGGER trg_member_access_old_status_update
-BEFORE UPDATE OF status, provisioning_status ON member_access
-WHEN NEW.status IS NOT OLD.status OR NEW.provisioning_status IS NOT OLD.provisioning_status
-BEGIN
-  SELECT RAISE(ABORT, 'member_access.status and provisioning_status are retired; write lifecycle_state');
 END;
 CREATE TRIGGER trg_modules_binding_fixed
 BEFORE UPDATE OF door_id, module_type ON modules

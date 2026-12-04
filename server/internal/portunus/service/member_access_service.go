@@ -87,62 +87,52 @@ func policyDetails(expiresAt *time.Time, inactivityLimitDays *int) map[string]an
 	return d
 }
 
-// ProvisionMember creates a new member, in the created state, with a fresh
-// v4 UUID. createdByUUID may be empty for system-initiated provisioning.
-func (s *MemberAccessService) ProvisionMember(
+// Enroll creates a member for a card, in the created state, with a fresh v4
+// UUID. The card's hash is required: a member never exists without its
+// card. A card already in use is refused with an error that says which kind
+// of member holds it. The hash itself is never written to the audit log.
+func (s *MemberAccessService) Enroll(
 	ctx context.Context,
 	createdByUUID string,
+	credentialHash []byte,
 	expiresAt *time.Time,
 	inactivityLimitDays *int,
 ) (*store.MemberAccessRecord, error) {
 	memberUUID := uuid.New().String()
-
-	err := s.memberStore.CreateMember(ctx, memberUUID, createdByUUID, expiresAt, inactivityLimitDays)
-	s.audit(ctx, createdByUUID, ActionMemberCreate, memberUUID, err, policyDetails(expiresAt, inactivityLimitDays))
+	err := s.enroll(ctx, memberUUID, createdByUUID, credentialHash, expiresAt, inactivityLimitDays)
+	auditID := memberUUID
 	if err != nil {
-		return nil, fmt.Errorf("create member: %w", err)
+		auditID = "" // no member was created
 	}
-
+	s.audit(ctx, createdByUUID, ActionMemberCreate, auditID, err, policyDetails(expiresAt, inactivityLimitDays))
+	if err != nil {
+		return nil, err
+	}
 	rec, err := s.memberStore.GetMember(ctx, memberUUID)
 	if err != nil {
-		return nil, fmt.Errorf("get member after provision: %w", err)
+		return nil, fmt.Errorf("get member after enroll: %w", err)
 	}
 	return rec, nil
 }
 
-// AttachCredential assigns a credential hash to a member. Returns a specific
-// error indicating why a duplicate is rejected. The hash itself is never
-// written to the audit log.
-func (s *MemberAccessService) AttachCredential(ctx context.Context, memberUUID string, credentialHash []byte, actorUUID string) error {
-	err := s.attachCredential(ctx, memberUUID, credentialHash)
-	s.audit(ctx, actorUUID, ActionMemberCredentialAttach, memberUUID, err, nil)
-	return err
-}
-
-func (s *MemberAccessService) attachCredential(ctx context.Context, memberUUID string, credentialHash []byte) error {
-	memberUUID = strings.TrimSpace(memberUUID)
-	if memberUUID == "" {
-		return ErrMemberUUIDRequired
-	}
+func (s *MemberAccessService) enroll(ctx context.Context, memberUUID, createdByUUID string, credentialHash []byte,
+	expiresAt *time.Time, inactivityLimitDays *int,
+) error {
 	if len(credentialHash) == 0 {
 		return ErrCredentialHashRequired
 	}
-
-	// Pre-check: distinguish the type of duplicate before hitting the UNIQUE
-	// constraint so callers get an actionable error.
+	// Distinguish the kind of duplicate before the insert, so callers get an
+	// actionable error.
 	if err := s.checkCredentialUniqueness(ctx, credentialHash); err != nil {
 		return err
 	}
-
-	if err := s.memberStore.AttachCredential(ctx, memberUUID, credentialHash); err != nil {
-		if errors.Is(err, store.ErrMemberCredentialConflict) {
-			// Raced with another request between check and insert — still a conflict.
-			return ErrDuplicateCredentialActive
-		}
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrMemberNotFound
-		}
-		return fmt.Errorf("attach credential: %w", err)
+	err := s.memberStore.CreateMember(ctx, memberUUID, createdByUUID, credentialHash, expiresAt, inactivityLimitDays)
+	if errors.Is(err, store.ErrMemberCredentialConflict) {
+		// Raced with another enrollment between the check and the insert.
+		return ErrDuplicateCredentialActive
+	}
+	if err != nil {
+		return fmt.Errorf("create member: %w", err)
 	}
 	return nil
 }

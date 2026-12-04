@@ -33,7 +33,7 @@ func newModAuthFixture(t *testing.T) modAuthFixture {
 	f.svc = service.NewDoorAuthorizationService(f.as, f.ms, f.audit)
 	seedModule(t, conn, "woodshop")
 	seedModule(t, conn, "laser")
-	if err := f.ms.CreateMember(context.Background(), "target", "", nil, nil); err != nil {
+	if err := f.ms.CreateMember(context.Background(), "target", "", testHash("target"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	return f
@@ -173,7 +173,7 @@ func TestDoorAuth_GrantOntoRetiredDoorRefused(t *testing.T) {
 	admin := service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil, nil)
 
 	seedDoor(t, conn, "old-door")
-	if err := members.CreateMember(ctx, "target", "", nil, nil); err != nil {
+	if err := members.CreateMember(ctx, "target", "", testHash("target"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := admin.RetireDoor(ctx, "old-door", "adm"); err != nil {

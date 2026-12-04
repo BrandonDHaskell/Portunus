@@ -32,7 +32,7 @@ func newLifecycleFixture(t *testing.T) lifecycleFixture {
 func (f lifecycleFixture) member(t *testing.T, id string, doors ...string) {
 	t.Helper()
 	ctx := context.Background()
-	if err := f.ms.CreateMember(ctx, id, "", nil, nil); err != nil {
+	if err := f.ms.CreateMember(ctx, id, "", testHash(id), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	for _, d := range doors {
