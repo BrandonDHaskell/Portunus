@@ -1,6 +1,6 @@
 # Portunus: Member Lifecycle and PEU Sponsor Plan
 
-> **Status: implemented** (all three phases: states, the access decision and the expiry worker; reactivate and restore; the PEU sponsor flow). See [Database: Member lifecycle states](database.md#member-lifecycle-states) and [API: provision_credential](api.md#post-v1provision_credential). This plan is kept for its reasoning.
+> **Superseded** by the [Credential model plan](credential_model_plan.md): Portunus stores credentials, not members. **Status: implemented** (all three phases: states, the access decision and the expiry worker; reactivate and restore; the PEU sponsor flow). See [Database: Member lifecycle states](database.md#member-lifecycle-states) and [API: provision_credential](api.md#post-v1provision_credential). This plan is kept for its reasoning.
 
 ## 1. Why
 
