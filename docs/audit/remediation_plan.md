@@ -1,6 +1,6 @@
 # Audit remediation plan
 
-Status: approved 2026-12-04. Phase 0 (this document) in progress.
+Status: approved 2026-12-04. Phases 0 and 1 done (#160, #161); Phase 2 credential work in progress (account archiving still to do).
 
 The four audits ([database](01_database.md), [server](02_server.md), [firmware](03_firmware.md),
 [gRPC](04_grpc.md)) were written on 2026-12-02 and 2026-12-03, before the credential model reset
@@ -166,13 +166,13 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 
 | Finding | State | Phase | Note |
 |---|---|---|---|
-| DB-BL-01 | open | 1 | |
-| DB-BL-02 | open | 2 | |
+| DB-BL-01 | fixed | 1 |  |
+| DB-BL-02 | fixed | 2 |  |
 | DB-BL-03 | open | 3 | |
-| DB-INT-01 | open | 2 | |
-| DB-INT-02 | partial | 2 | Card replacement and attach are gone with single-step enrollment; archived cards are reused by restoring the credential (Q3) |
-| DB-INT-03 | open | 2 | |
-| DB-INT-04 | partial | 2 | A trigger now refuses an archived role; door and credential checks still run before the write |
+| DB-INT-01 | fixed | 2 | Migration 0003 |
+| DB-INT-02 | fixed | 2 | Archived cards are reused by restoring the credential (Q3) |
+| DB-INT-03 | fixed | 2 | Migration 0003 |
+| DB-INT-04 | fixed | 2 | Checked again inside the write; migration 0004 |
 | DB-INT-05 | open | 5 | |
 | DB-INT-06 | partial | 5 | The old columns are gone; `access_events.policy_version` is unused |
 | DB-REC-01 | open | backlog | Q9 |
@@ -223,9 +223,9 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | Finding | State | Phase | Note |
 |---|---|---|---|
 | FW-SEC-01 | open | backlog | |
-| FW-LOG-01 | open | 1 | |
-| FW-HAL-01 | open | 1 | |
-| FW-AV-01 | open | 1 | |
+| FW-LOG-01 | fixed | 1 |  |
+| FW-HAL-01 | fixed | 1 | Bench-checked, both strike polarities |
+| FW-AV-01 | fixed | 1 |  |
 | FW-LOG-02 | open | backlog | Q15 |
 | FW-SEC-02 | open | 7, backlog | Version in Phase 7, OTA in backlog |
 | FW-BLD-01 | open | 7 | |
@@ -239,12 +239,12 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 
 | Finding | State | Phase | Note |
 |---|---|---|---|
-| GRPC-LOG-01 | open | 1 | Same cause as FW-LOG-01 |
+| GRPC-LOG-01 | fixed | 1 |  |
 | GRPC-SEC-01 | open | 4 | |
 | GRPC-TEST-01 | open | 7 | Worse: the runner also calls removed `/members` and `/authorizations` routes |
 | GRPC-AUD-01 | open | 4 | |
 | GRPC-INT-01 | open | 4 | |
-| GRPC-CON-01 | open | 1 | Worse: two `detail` strings now overflow the buffer |
+| GRPC-CON-01 | fixed | 1 |  |
 | GRPC-OPS-01 | open | 4 | |
 | GRPC-POS-01 | info | | |
 
