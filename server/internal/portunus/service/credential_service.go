@@ -14,7 +14,7 @@ import (
 
 var (
 	ErrCredentialNotFound          = errors.New("credential not found")
-	ErrCredentialUUIDRequired      = errors.New("credential_id is required")
+	ErrCredentialIDRequired        = errors.New("credential_id is required")
 	ErrCredentialHashRequired      = errors.New("credential_hash is required")
 	ErrDuplicateCredentialActive   = errors.New("credential already assigned to an active credential")
 	ErrDuplicateCredentialPending  = errors.New("credential already assigned to a credential that has not scanned yet")
@@ -31,7 +31,7 @@ var (
 // credentialAuditReasons maps credential errors to the reason recorded on a failed
 // audit entry.
 var credentialAuditReasons = []auditReason{
-	{ErrCredentialUUIDRequired, "credential_uuid_required"},
+	{ErrCredentialIDRequired, "credential_id_required"},
 	{ErrCredentialNotFound, "credential_not_found"},
 	{ErrCredentialHashRequired, "credential_required"},
 	{ErrDuplicateCredentialActive, "duplicate_credential_active"},
@@ -173,7 +173,7 @@ func (s *CredentialService) Enable(ctx context.Context, credentialID, actorUUID 
 
 func (s *CredentialService) setEnabled(ctx context.Context, credentialID string, enabled bool) error {
 	if strings.TrimSpace(credentialID) == "" {
-		return ErrCredentialUUIDRequired
+		return ErrCredentialIDRequired
 	}
 	if err := s.credentialStore.SetEnabled(ctx, credentialID, enabled); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -210,7 +210,7 @@ func (s *CredentialService) Archive(ctx context.Context, credentialID, archivedB
 
 func (s *CredentialService) archive(ctx context.Context, credentialID, archivedByUUID string) ([]string, error) {
 	if strings.TrimSpace(credentialID) == "" {
-		return nil, ErrCredentialUUIDRequired
+		return nil, ErrCredentialIDRequired
 	}
 	doors, err := s.credentialStore.ArchiveCredential(ctx, credentialID, archivedByUUID)
 	if err != nil {
@@ -252,7 +252,7 @@ func (s *CredentialService) UpdateCredentialPolicy(ctx context.Context, credenti
 
 func (s *CredentialService) updateCredentialPolicy(ctx context.Context, credentialID string, expiresAt *time.Time, inactivityLimitDays *int) error {
 	if strings.TrimSpace(credentialID) == "" {
-		return ErrCredentialUUIDRequired
+		return ErrCredentialIDRequired
 	}
 	if err := s.credentialStore.UpdateCredentialPolicy(ctx, credentialID, expiresAt, inactivityLimitDays); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
@@ -284,7 +284,7 @@ func (s *CredentialService) Reactivate(ctx context.Context, credentialID, actorU
 func (s *CredentialService) reactivate(ctx context.Context, credentialID string, newExpiry *time.Time, noExpiry bool) (store.InactiveReason, error) {
 	credentialID = strings.TrimSpace(credentialID)
 	if credentialID == "" {
-		return "", ErrCredentialUUIDRequired
+		return "", ErrCredentialIDRequired
 	}
 	rec, err := s.credentialStore.GetCredential(ctx, credentialID)
 	if errors.Is(err, store.ErrNotFound) {
@@ -350,7 +350,7 @@ func (s *CredentialService) Restore(ctx context.Context, credentialID, actorUUID
 func (s *CredentialService) restore(ctx context.Context, credentialID, actorUUID string) (store.RestoreResult, error) {
 	credentialID = strings.TrimSpace(credentialID)
 	if credentialID == "" {
-		return store.RestoreResult{}, ErrCredentialUUIDRequired
+		return store.RestoreResult{}, ErrCredentialIDRequired
 	}
 	res, err := s.credentialStore.RestoreCredential(ctx, credentialID, actorUUID)
 	switch {
@@ -378,7 +378,7 @@ func (s *CredentialService) Activate(ctx context.Context, credentialID, actorUUI
 func (s *CredentialService) activate(ctx context.Context, credentialID string) error {
 	credentialID = strings.TrimSpace(credentialID)
 	if credentialID == "" {
-		return ErrCredentialUUIDRequired
+		return ErrCredentialIDRequired
 	}
 	err := s.credentialStore.ActivateCredential(ctx, credentialID, time.Now())
 	switch {

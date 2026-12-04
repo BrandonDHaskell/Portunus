@@ -416,6 +416,7 @@ func (s *CredentialStore) RestoreCredential(ctx context.Context, uuid, restoredB
 		// Only the doors the most recent archiving revoked: an earlier
 		// archiving's doors were already given back, or chosen not to be.
 		type revoked struct {
+			grantID   int64
 			door      string
 			expiresMs sql.NullInt64
 			retired   bool
@@ -423,7 +424,7 @@ func (s *CredentialStore) RestoreCredential(ctx context.Context, uuid, restoredB
 		var grants []revoked
 		if archivedMs.Valid {
 			rows, err := tx.QueryContext(ctx, `
-SELECT a.door_id, a.expires_at_ms, d.retired_at_ms IS NOT NULL
+SELECT a.grant_id, a.door_id, a.expires_at_ms, d.retired_at_ms IS NOT NULL
   FROM door_grants a JOIN doors d ON d.door_id = a.door_id
  WHERE a.credential_id = ? AND a.revoked_reason = 'credential_archived' AND a.revoked_at_ms = ?
  ORDER BY a.door_id;
@@ -433,7 +434,7 @@ SELECT a.door_id, a.expires_at_ms, d.retired_at_ms IS NOT NULL
 			}
 			for rows.Next() {
 				var g revoked
-				if err := rows.Scan(&g.door, &g.expiresMs, &g.retired); err != nil {
+				if err := rows.Scan(&g.grantID, &g.door, &g.expiresMs, &g.retired); err != nil {
 					_ = rows.Close()
 					return fmt.Errorf("RestoreCredential grants: %w", err)
 				}
@@ -468,9 +469,12 @@ SELECT COUNT(*) FROM door_grants
 				res.Skipped = append(res.Skipped, store.SkippedGrant{DoorID: g.door, Why: "already_held"})
 				continue
 			}
+			// The restored grant keeps the schedule archiving revoked with it:
+			// restoring never widens access.
 			if _, err := tx.ExecContext(ctx, `
-INSERT INTO door_grants(credential_id, door_id, granted_at_ms, granted_by_uuid, expires_at_ms)
-VALUES (?, ?, ?, ?, ?);`, uuid, g.door, nowMs, nullIfEmpty(restoredByUUID), g.expiresMs); err != nil {
+INSERT INTO door_grants(credential_id, door_id, granted_at_ms, granted_by_uuid, expires_at_ms, `+scheduleColumns+`)
+SELECT ?, ?, ?, ?, ?, `+scheduleColumns+` FROM door_grants WHERE grant_id = ?;`, //nolint:gosec // G202: scheduleColumns is fixed text
+				uuid, g.door, nowMs, nullIfEmpty(restoredByUUID), g.expiresMs, g.grantID); err != nil {
 				return fmt.Errorf("RestoreCredential grant %s: %w", g.door, err)
 			}
 			res.Restored = append(res.Restored, g.door)

@@ -45,7 +45,7 @@ func (s *Server) handleAdminListPendingAuthorizations(w http.ResponseWriter, r *
 func (s *Server) handleAdminGetCredential(w http.ResponseWriter, r *http.Request) {
 	credentialID := r.PathValue("credential_id")
 	if credentialID == "" {
-		writeError(w, http.StatusBadRequest, "missing_credential_uuid", "credential_id path parameter is required")
+		writeError(w, http.StatusBadRequest, "missing_credential_id", "credential_id path parameter is required")
 		return
 	}
 	rec, err := s.credentialService.GetCredential(r.Context(), credentialID)
@@ -109,7 +109,7 @@ func (s *Server) handleAdminEnrollCredential(w http.ResponseWriter, r *http.Requ
 func (s *Server) handleAdminDisableCredential(w http.ResponseWriter, r *http.Request) {
 	credentialID := r.PathValue("credential_id")
 	if credentialID == "" {
-		writeError(w, http.StatusBadRequest, "missing_credential_uuid", "credential_id path parameter is required")
+		writeError(w, http.StatusBadRequest, "missing_credential_id", "credential_id path parameter is required")
 		return
 	}
 	if err := s.credentialService.Disable(r.Context(), credentialID, actorOf(r)); err != nil {
@@ -128,7 +128,7 @@ func (s *Server) handleAdminDisableCredential(w http.ResponseWriter, r *http.Req
 func (s *Server) handleAdminArchiveCredential(w http.ResponseWriter, r *http.Request) {
 	credentialID := r.PathValue("credential_id")
 	if credentialID == "" {
-		writeError(w, http.StatusBadRequest, "missing_credential_uuid", "credential_id path parameter is required")
+		writeError(w, http.StatusBadRequest, "missing_credential_id", "credential_id path parameter is required")
 		return
 	}
 
@@ -289,7 +289,7 @@ func (s *Server) handleAdminActivateCredential(w http.ResponseWriter, r *http.Re
 // writeCredentialLifecycleError maps an activate, reactivate or restore error to its REST status.
 func writeCredentialLifecycleError(w http.ResponseWriter, s *Server, op string, err error) {
 	switch {
-	case errors.Is(err, service.ErrCredentialNotFound), errors.Is(err, service.ErrCredentialUUIDRequired):
+	case errors.Is(err, service.ErrCredentialNotFound), errors.Is(err, service.ErrCredentialIDRequired):
 		writeError(w, http.StatusNotFound, "not_found", "credential not found")
 	case errors.Is(err, service.ErrCredentialNotInactive):
 		writeError(w, http.StatusConflict, "credential_not_inactive", err.Error())

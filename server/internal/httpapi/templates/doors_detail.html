@@ -70,6 +70,7 @@
         <th>Granted</th>
         <th>Granted By</th>
         <th>Expires</th>
+        <th>Schedule</th>
         <th>Status</th>
         <th>Actions</th>
       </tr>
@@ -83,9 +84,11 @@
           {{if .GrantedByUUID}}{{.GrantedByUUID}}{{else}}<em>system</em>{{end}}
         </td>
         <td class="text-muted text-sm">{{if .ExpiresAt}}{{.ExpiresAt}}{{else}}—{{end}}</td>
+        <td class="text-sm">{{.Schedule.Summary}}</td>
         <td>{{if .RevokedAt}}<span class="badge badge-red">Revoked</span>{{else}}<span class="badge badge-green">Active</span>{{end}}</td>
         <td>
           {{if not .RevokedAt}}
+          {{if $.Session.HasPermission "door_grant.grant"}}<a class="btn btn-secondary btn-sm" href="/admin/ui/doors/{{$.Door.DoorID}}/grants/{{.CredentialID}}/schedule">Schedule</a>{{end}}
           <form method="POST" action="/admin/ui/doors/{{$.Door.DoorID}}/grants/{{.CredentialID}}/revoke">
             <button class="btn btn-danger btn-sm" type="submit"
               data-confirm="Revoke door access for this credential?">Revoke</button>

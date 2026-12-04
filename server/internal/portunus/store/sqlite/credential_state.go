@@ -30,11 +30,11 @@ UPDATE credentials
 // demoteWithoutDoors moves each listed credential that is
 // pending_permission_assignment and holds no active grant back to created,
 // as revoking its last door does. It returns the credentials it moved, sorted.
-func demoteWithoutDoors(ctx context.Context, tx *sql.Tx, credentialUUIDs []string, nowMs int64) ([]string, error) {
-	if len(credentialUUIDs) == 0 {
+func demoteWithoutDoors(ctx context.Context, tx *sql.Tx, credentialIDs []string, nowMs int64) ([]string, error) {
+	if len(credentialIDs) == 0 {
 		return nil, nil
 	}
-	list, err := json.Marshal(credentialUUIDs)
+	list, err := json.Marshal(credentialIDs)
 	if err != nil {
 		return nil, fmt.Errorf("demote credentials: %w", err)
 	}

@@ -310,18 +310,44 @@ Records which credentials may open which physical doors. Access is granted to th
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `grant_id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Row ID |
-| `credential_id` | TEXT | NOT NULL, FK → `credentials(uuid)` ON DELETE CASCADE | Authorized credential |
+| `credential_id` | TEXT | NOT NULL, FK → `credentials(credential_id)` ON DELETE CASCADE | Authorized credential |
 | `door_id` | TEXT | NOT NULL, FK → `doors(door_id)` | Target door (doors are never deleted) |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `granted_by_uuid` | TEXT | nullable | Admin UUID who created the grant |
 | `expires_at_ms` | INTEGER | nullable | Authorization-level expiry; null means no expiry |
 | `revoked_at_ms` | INTEGER | nullable | Set on revocation; null means active |
 | `revoked_by_uuid` | TEXT | nullable | Admin UUID who revoked the grant |
-| `revoked_reason` | TEXT | nullable, CHECK null or in `account`, `credential_archived`, `door_retired` | Why the grant was revoked, so a restore can give back exactly the doors archiving took. Null for grants revoked before migration `0038` |
+| `revoked_reason` | TEXT | nullable, CHECK null or in `account`, `credential_archived`, `door_retired` | Why the grant was revoked, so a restore can give back exactly the doors archiving took |
+| `schedule_applies` | INTEGER | NOT NULL default `0`, CHECK in (0,1) | `0`: the grant opens the door at all hours and the day columns are ignored. `1`: only inside the day windows below |
+| `mon` | INTEGER | NOT NULL default `0`, CHECK in (0,1) | Monday is on |
+| `mon_start_minute` | INTEGER | nullable, CHECK 0 to 1439 | Monday's window start, minutes after local midnight |
+| `mon_duration_minutes` | INTEGER | nullable, CHECK 1 to 1440 | Monday's window length in elapsed minutes |
+| `tue` | INTEGER | NOT NULL default `0`, CHECK in (0,1) | Tuesday is on |
+| `tue_start_minute` | INTEGER | nullable, CHECK 0 to 1439 | Tuesday's window start, minutes after local midnight |
+| `tue_duration_minutes` | INTEGER | nullable, CHECK 1 to 1440 | Tuesday's window length in elapsed minutes |
+| `wed` | INTEGER | NOT NULL default `0`, CHECK in (0,1) | Wednesday is on |
+| `wed_start_minute` | INTEGER | nullable, CHECK 0 to 1439 | Wednesday's window start, minutes after local midnight |
+| `wed_duration_minutes` | INTEGER | nullable, CHECK 1 to 1440 | Wednesday's window length in elapsed minutes |
+| `thu` | INTEGER | NOT NULL default `0`, CHECK in (0,1) | Thursday is on |
+| `thu_start_minute` | INTEGER | nullable, CHECK 0 to 1439 | Thursday's window start, minutes after local midnight |
+| `thu_duration_minutes` | INTEGER | nullable, CHECK 1 to 1440 | Thursday's window length in elapsed minutes |
+| `fri` | INTEGER | NOT NULL default `0`, CHECK in (0,1) | Friday is on |
+| `fri_start_minute` | INTEGER | nullable, CHECK 0 to 1439 | Friday's window start, minutes after local midnight |
+| `fri_duration_minutes` | INTEGER | nullable, CHECK 1 to 1440 | Friday's window length in elapsed minutes |
+| `sat` | INTEGER | NOT NULL default `0`, CHECK in (0,1) | Saturday is on |
+| `sat_start_minute` | INTEGER | nullable, CHECK 0 to 1439 | Saturday's window start, minutes after local midnight |
+| `sat_duration_minutes` | INTEGER | nullable, CHECK 1 to 1440 | Saturday's window length in elapsed minutes |
+| `sun` | INTEGER | NOT NULL default `0`, CHECK in (0,1) | Sunday is on |
+| `sun_start_minute` | INTEGER | nullable, CHECK 0 to 1439 | Sunday's window start, minutes after local midnight |
+| `sun_duration_minutes` | INTEGER | nullable, CHECK 1 to 1440 | Sunday's window length in elapsed minutes |
 
 Revoking a grant sets `revoked_at_ms` and keeps the row for audit history. A partial UNIQUE index on `(credential_id, door_id) WHERE revoked_at_ms IS NULL` enforces one active grant per credential per door while allowing historical revoked rows to accumulate. Retiring a door revokes all of its active grants in the same transaction.
 
-The old `time_restriction` column was never enforced, so it was not carried over. Migration `0030` moved each `module_authorizations` row to its module's door, kept one active grant per credential and door (no expiry first, then the latest expiry), and recorded active grants that carried a `time_restriction` as revoked so none became unrestricted. Grants on modules without a door were dropped.
+#### Grant schedules
+
+With `schedule_applies = 1`, each day that is on and has both a start and a duration opens one window: from the start, for the duration. Days run Monday to Sunday (ISO 8601 order). A window belongs to the day it starts on, so Monday 22:00 for 480 minutes covers Monday 22:00 to Tuesday 06:00 whatever Tuesday's own setting. There is no stored end time: it is derived. A schedule that applies with no usable day never opens the door (`schedule_empty`); outside every window the decision is `outside_schedule`.
+
+Schedules are read in the site time zone (`PORTUNUS_TIMEZONE`). The duration counts elapsed minutes, so across a daylight saving change a window keeps its length and its wall-clock end moves by an hour. A day's start and duration are kept while the day is off. Restoring an archived credential restores each grant with the schedule archiving revoked with it. The evaluation lives in `internal/portunus/schedule`.
 
 ---
 
@@ -447,6 +473,8 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 | `credential_not_authorized` | No `door_grants` row for this credential + the module's door |
 | `authorization_revoked` | Authorization row exists but `revoked_at_ms` is set |
 | `authorization_expired` | Authorization `expires_at_ms` is in the past |
+| `schedule_empty` | The grant's schedule applies but no day opens a window |
+| `outside_schedule` | The grant's schedule has windows and none covers the scan, read in the site time zone |
 | `credential_allowed` | Access granted: credential `pending_permission_assignment` or `active`, enabled, authorized on the module's door. A pending credential's first grant makes it `active` |
 | `credential_lookup_error`, `module_lookup_error` | Database error during the credential or module lookup; the request fails with an error instead of a decision |
 | `service_misconfigured` | `AccessService` not fully wired; `Validate()` was not called before serving traffic |

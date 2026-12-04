@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
@@ -293,7 +294,7 @@ func (s *Server) handleUIGrantAuthorization(w http.ResponseWriter, r *http.Reque
 	}
 
 	actor := grantActorFrom(r)
-	if err := s.doorGrantService.GrantAuthorization(r.Context(), actor, credentialID, doorID, expiresAt); err != nil {
+	if err := s.doorGrantService.GrantAuthorization(r.Context(), actor, credentialID, doorID, expiresAt, schedule.Schedule{}); err != nil {
 		flashRedirect(w, r, back, s.grantErrorMessage("grant authorization", err), "error")
 		return
 	}

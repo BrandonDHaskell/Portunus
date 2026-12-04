@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"errors"
 	"testing"
+	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/db"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/memory"
@@ -49,6 +51,7 @@ func newDoorFixture(t *testing.T) doorFixture {
 		service.AccessPolicy{}, memory.NewAccessEventStore())
 	f.access.SetCredentialStore(credentials)
 	f.access.SetDoorGrantStore(doorGrant)
+	f.access.SetTimeZone(time.UTC)
 	f.access.SetCredentialHashSecret(doorSecret)
 	if err := f.access.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
@@ -60,7 +63,7 @@ func newDoorFixture(t *testing.T) doorFixture {
 	if err := credentials.CreateCredential(ctx, doorCredential, "", service.HashCardUID([]byte{0x04, 0xDD, 0xEE, 0x01}, doorSecret), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.auth.GrantAuthorization(ctx, grantActor(), doorCredential, "front", nil); err != nil {
+	if err := f.auth.GrantAuthorization(ctx, grantActor(), doorCredential, "front", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("grant door: %v", err)
 	}
 	return f
@@ -185,6 +188,7 @@ func withRegistry(t *testing.T, f doorFixture, trusted ...string) *service.Acces
 		service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(sqlitestore.NewCredentialStore(f.conn, f.w))
 	svc.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(f.conn, f.w))
+	svc.SetTimeZone(time.UTC)
 	svc.SetCredentialHashSecret(doorSecret)
 	if err := svc.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
@@ -211,6 +215,7 @@ func TestDoorAccess_DoorLookupErrorFailsClosed(t *testing.T) {
 		service.AccessPolicy{}, events)
 	svc.SetCredentialStore(sqlitestore.NewCredentialStore(f.conn, f.w))
 	svc.SetDoorGrantStore(failingResolveStore{sqlitestore.NewDoorGrantStore(f.conn, f.w)})
+	svc.SetTimeZone(time.UTC)
 	svc.SetCredentialHashSecret(doorSecret)
 
 	resp, err := svc.Decide(context.Background(), types.AccessRequest{ModuleID: "ac-0000000000f8", CardUID: "04:DD:EE:01"})

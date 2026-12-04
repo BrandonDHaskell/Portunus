@@ -8,6 +8,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 )
@@ -45,6 +46,7 @@ type AccessService struct {
 	credentialStore      store.CredentialStore
 	doorGrantStore       store.DoorGrantStore
 	credentialHashSecret []byte
+	location             *time.Location // site time zone for grant schedules
 	logger               *log.Logger
 	audit                auditState
 	auditStore           store.AuditStore // credential state changes; nil skips them
@@ -112,6 +114,13 @@ func (s *AccessService) SetDoorGrantStore(das store.DoorGrantStore) {
 	s.doorGrantStore = das
 }
 
+// SetTimeZone sets the site time zone in which grant schedules are read.
+// Validate refuses to start without it, so a missing wire never reads
+// schedules in the wrong zone.
+func (s *AccessService) SetTimeZone(loc *time.Location) {
+	s.location = loc
+}
+
 // SetCredentialHashSecret sets the HMAC key used to hash credential IDs. Must
 // match the key used at registration time. Call after NewAccessService, before serving traffic.
 func (s *AccessService) SetCredentialHashSecret(secret []byte) {
@@ -130,6 +139,9 @@ func (s *AccessService) Validate() error {
 	}
 	if s.doorGrantStore == nil {
 		return errors.New("access service: SetDoorGrantStore was not called")
+	}
+	if s.location == nil {
+		return errors.New("access service: SetTimeZone was not called")
 	}
 	return nil
 }
@@ -361,6 +373,21 @@ func (s *AccessService) decideCredential(
 	}
 	if auth.ExpiresAt != nil && auth.ExpiresAt.Before(now) {
 		return false, ReasonAuthorizationExpired, credential.CredentialID, nil
+	}
+
+	// The schedule runs last, so a refused card learns nothing about it.
+	// A missing time zone is a wiring fault: deny rather than guess a zone.
+	if s.location == nil {
+		return false, ReasonServiceMisconfigured, credential.CredentialID, nil
+	}
+	switch auth.Schedule.Check(now, s.location) {
+	case schedule.Open:
+	case schedule.Empty:
+		return false, ReasonScheduleEmpty, credential.CredentialID, nil
+	case schedule.Closed:
+		return false, ReasonOutsideSchedule, credential.CredentialID, nil
+	default:
+		return false, ReasonDenied, credential.CredentialID, nil
 	}
 
 	return true, ReasonCredentialAllowed, credential.CredentialID, nil

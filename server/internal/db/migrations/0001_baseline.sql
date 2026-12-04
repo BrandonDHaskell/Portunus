@@ -45,16 +45,41 @@ CREATE TABLE "audit_log" (
   result         TEXT    NOT NULL DEFAULT 'success' CHECK (result IN ('success', 'failure'))
 );
 CREATE TABLE door_grants (
-  grant_id INTEGER PRIMARY KEY AUTOINCREMENT,
-  credential_id      TEXT    NOT NULL REFERENCES credentials(credential_id) ON DELETE CASCADE,
-  door_id          TEXT    NOT NULL REFERENCES doors(door_id),
-  granted_at_ms    INTEGER NOT NULL,
-  granted_by_uuid  TEXT,
-  expires_at_ms    INTEGER,
-  revoked_at_ms    INTEGER,
-  revoked_by_uuid  TEXT
-, revoked_reason TEXT
-  CHECK (revoked_reason IS NULL OR revoked_reason IN ('account', 'credential_archived', 'door_retired')));
+  grant_id               INTEGER PRIMARY KEY AUTOINCREMENT,
+  credential_id          TEXT    NOT NULL REFERENCES credentials(credential_id) ON DELETE CASCADE,
+  door_id                TEXT    NOT NULL REFERENCES doors(door_id),
+  granted_at_ms          INTEGER NOT NULL,
+  granted_by_uuid        TEXT,
+  expires_at_ms          INTEGER,
+  revoked_at_ms          INTEGER,
+  revoked_by_uuid        TEXT,
+  revoked_reason         TEXT    CHECK (revoked_reason IS NULL OR revoked_reason IN ('account', 'credential_archived', 'door_retired')),
+  -- Weekly schedule (docs/credential_model_plan.md section 4.3). With
+  -- schedule_applies = 0 the grant is open at all times. Days in ISO order;
+  -- a day's start and duration are kept while the day is off.
+  schedule_applies       INTEGER NOT NULL DEFAULT 0 CHECK (schedule_applies IN (0,1)),
+  mon                    INTEGER NOT NULL DEFAULT 0 CHECK (mon IN (0,1)),
+  mon_start_minute       INTEGER CHECK (mon_start_minute IS NULL OR mon_start_minute BETWEEN 0 AND 1439),
+  mon_duration_minutes   INTEGER CHECK (mon_duration_minutes IS NULL OR mon_duration_minutes BETWEEN 1 AND 1440),
+  tue                    INTEGER NOT NULL DEFAULT 0 CHECK (tue IN (0,1)),
+  tue_start_minute       INTEGER CHECK (tue_start_minute IS NULL OR tue_start_minute BETWEEN 0 AND 1439),
+  tue_duration_minutes   INTEGER CHECK (tue_duration_minutes IS NULL OR tue_duration_minutes BETWEEN 1 AND 1440),
+  wed                    INTEGER NOT NULL DEFAULT 0 CHECK (wed IN (0,1)),
+  wed_start_minute       INTEGER CHECK (wed_start_minute IS NULL OR wed_start_minute BETWEEN 0 AND 1439),
+  wed_duration_minutes   INTEGER CHECK (wed_duration_minutes IS NULL OR wed_duration_minutes BETWEEN 1 AND 1440),
+  thu                    INTEGER NOT NULL DEFAULT 0 CHECK (thu IN (0,1)),
+  thu_start_minute       INTEGER CHECK (thu_start_minute IS NULL OR thu_start_minute BETWEEN 0 AND 1439),
+  thu_duration_minutes   INTEGER CHECK (thu_duration_minutes IS NULL OR thu_duration_minutes BETWEEN 1 AND 1440),
+  fri                    INTEGER NOT NULL DEFAULT 0 CHECK (fri IN (0,1)),
+  fri_start_minute       INTEGER CHECK (fri_start_minute IS NULL OR fri_start_minute BETWEEN 0 AND 1439),
+  fri_duration_minutes   INTEGER CHECK (fri_duration_minutes IS NULL OR fri_duration_minutes BETWEEN 1 AND 1440),
+  sat                    INTEGER NOT NULL DEFAULT 0 CHECK (sat IN (0,1)),
+  sat_start_minute       INTEGER CHECK (sat_start_minute IS NULL OR sat_start_minute BETWEEN 0 AND 1439),
+  sat_duration_minutes   INTEGER CHECK (sat_duration_minutes IS NULL OR sat_duration_minutes BETWEEN 1 AND 1440),
+  sun                    INTEGER NOT NULL DEFAULT 0 CHECK (sun IN (0,1)),
+  sun_start_minute       INTEGER CHECK (sun_start_minute IS NULL OR sun_start_minute BETWEEN 0 AND 1439),
+  sun_duration_minutes   INTEGER CHECK (sun_duration_minutes IS NULL OR sun_duration_minutes BETWEEN 1 AND 1440)
+);
 CREATE TABLE doors (
   door_id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

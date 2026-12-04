@@ -1,0 +1,43 @@
+{{define "title"}}Grant Schedule — Portunus Admin{{end}}
+{{define "content"}}
+{{with .Grant}}
+<div class="page-header">
+  <h1>Grant Schedule</h1>
+  <a class="btn btn-secondary" href="/admin/ui/doors/{{.DoorID}}">← Door {{.DoorID}}</a>
+</div>
+
+<div class="card maxw-720">
+  <p class="hint mt-0">
+    Credential <a class="font-mono" href="/admin/ui/credentials/{{.CredentialID}}">{{.CredentialID}}</a>
+    at door <span class="font-mono">{{.DoorID}}</span>. Now: <strong id="schedule-summary">{{.Schedule.Summary}}</strong>.
+  </p>
+  <form method="POST" action="/admin/ui/doors/{{.DoorID}}/grants/{{.CredentialID}}/schedule">
+    <div class="form-group">
+      <label><input type="checkbox" name="applies" value="1"{{if .Schedule.Applies}} checked{{end}}> Limit access to the days and times below</label>
+      <p class="hint">Unchecked, the grant opens the door at any time. Checked with no day on, it never opens it.</p>
+    </div>
+    <table id="schedule-days">
+      <thead>
+        <tr><th>Day</th><th>On</th><th>Start (HH:MM)</th><th>Duration (minutes)</th><th>Ends</th></tr>
+      </thead>
+      <tbody>
+      {{range $.ScheduleDays}}
+        <tr>
+          <td>{{.Label}}</td>
+          <td><input type="checkbox" name="{{.Name}}_on" value="1"{{if .On}} checked{{end}} aria-label="{{.Label}} on"></td>
+          <td><input type="time" name="{{.Name}}_start" value="{{.Start}}" aria-label="{{.Label}} start"></td>
+          <td><input type="number" name="{{.Name}}_duration" min="1" max="1440" value="{{.Duration}}" aria-label="{{.Label}} duration in minutes"></td>
+          <td class="text-muted text-sm">{{if .End}}{{.End}}{{else}}—{{end}}</td>
+        </tr>
+      {{end}}
+      </tbody>
+    </table>
+    <p class="hint">Times are the site's local time. A window that passes midnight belongs to the day it starts on: Monday 22:00 for 480 minutes runs to Tuesday 06:00.</p>
+    <div class="actions">
+      <button class="btn btn-primary" type="submit">Save Schedule</button>
+      <a class="btn btn-secondary" href="/admin/ui/doors/{{.DoorID}}">Cancel</a>
+    </div>
+  </form>
+</div>
+{{end}}
+{{end}}

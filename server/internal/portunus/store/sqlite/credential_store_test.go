@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 )
@@ -203,7 +204,7 @@ func TestCredentialStore_ListCreated(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
-	if _, err := as.GrantAuthorization(ctx, "c-has-door", "front", "", nil); err != nil {
+	if _, err := as.GrantAuthorization(ctx, "c-has-door", "front", "", nil, schedule.Schedule{}); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := ms.ArchiveCredential(ctx, "c-archived", "admin-1"); err != nil {
@@ -301,7 +302,7 @@ func TestCredentialStore_RecordGrantedAccess(t *testing.T) {
 	if err := ms.CreateCredential(ctx, uuid, "", testHash(uuid), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := as.GrantAuthorization(ctx, uuid, "front", "", nil); err != nil {
+	if _, err := as.GrantAuthorization(ctx, uuid, "front", "", nil, schedule.Schedule{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -348,7 +349,7 @@ func TestCredentialStore_ArchiveCredential(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, d := range []string{"front", "lab"} {
-		if _, err := as.GrantAuthorization(ctx, uuid, d, "", nil); err != nil {
+		if _, err := as.GrantAuthorization(ctx, uuid, d, "", nil, schedule.Schedule{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -473,7 +474,7 @@ func TestCredentialStore_ArchiveStaleCreated_SkipsCredentialsWithDoors(t *testin
 	if err := ms.CreateCredential(ctx, uuid, "", testHash(uuid), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := as.GrantAuthorization(ctx, uuid, "front", "", nil); err != nil {
+	if _, err := as.GrantAuthorization(ctx, uuid, "front", "", nil, schedule.Schedule{}); err != nil {
 		t.Fatal(err)
 	}
 	setStateChanged(t, conn, uuid, time.Now().Add(-30*24*time.Hour))

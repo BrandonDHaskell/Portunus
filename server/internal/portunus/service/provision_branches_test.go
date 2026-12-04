@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/memory"
@@ -70,7 +71,7 @@ func (f provFixture) credential(t *testing.T, id string, uid []byte, state store
 	if state == store.CredentialStateCreated {
 		return
 	}
-	if _, err := f.doors.GrantAuthorization(ctx, id, "front", "", nil); err != nil {
+	if _, err := f.doors.GrantAuthorization(ctx, id, "front", "", nil, schedule.Schedule{}); err != nil {
 		t.Fatal(err)
 	}
 	switch state {
@@ -316,13 +317,14 @@ func TestProvision_SponsorEnrolledCard_IsGrantedAtTheDoor(t *testing.T) {
 	}
 	// ── End firmware side ──
 
-	if _, err := f.doors.GrantAuthorization(ctx, resp.CredentialID, testModuleID, "adm", nil); err != nil {
+	if _, err := f.doors.GrantAuthorization(ctx, resp.CredentialID, testModuleID, "adm", nil, schedule.Schedule{}); err != nil {
 		t.Fatal(err)
 	}
 	access := service.NewAccessService(service.NewDeviceRegistry(memory.NewDeviceStore([]string{testModuleID})),
 		service.AccessPolicy{}, memory.NewAccessEventStore())
 	access.SetCredentialStore(f.ms)
 	access.SetDoorGrantStore(f.doors)
+	access.SetTimeZone(time.UTC)
 	access.SetCredentialHashSecret(testSecret)
 	if err := access.Validate(); err != nil {
 		t.Fatal(err)

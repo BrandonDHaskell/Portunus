@@ -29,6 +29,11 @@ const (
 	ReasonAuthorizationRevoked    = "authorization_revoked"
 	ReasonAuthorizationExpired    = "authorization_expired"
 
+	// The grant's schedule: it applies with no window (schedule_empty), or no
+	// window covers the scan (outside_schedule).
+	ReasonScheduleEmpty   = "schedule_empty"
+	ReasonOutsideSchedule = "outside_schedule"
+
 	// Recorded when the request fails with an error instead of a decision.
 	ReasonCredentialLookupError = "credential_lookup_error" //nolint:gosec // G101: a reason code, not a secret
 	ReasonModuleLookupError     = "module_lookup_error"
@@ -66,6 +71,8 @@ func DecisionReasons() []string {
 		ReasonCredentialDisabled,
 		ReasonCredentialNotAuthorized,
 		ReasonAuthorizationRevoked,
+		ReasonScheduleEmpty,
+		ReasonOutsideSchedule,
 		ReasonAuthorizationExpired,
 		ReasonCredentialLookupError,
 		ReasonModuleLookupError,

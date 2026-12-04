@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 )
 
@@ -20,6 +21,9 @@ var (
 	// ErrCredentialInactive and ErrCredentialArchived are returned when granting a door
 	// to a credential that must be reactivated or restored first.
 	ErrCredentialInactive = errors.New("credential is inactive; reactivate it before granting doors")
+	// ErrInvalidSchedule wraps schedule.ErrInvalid for a start or duration
+	// out of range.
+	ErrInvalidSchedule    = schedule.ErrInvalid
 	ErrCredentialArchived = errors.New("credential is archived; restore it before granting doors")
 )
 
@@ -51,14 +55,19 @@ func (s *DoorGrantService) GrantAuthorization(
 	actor GrantActor,
 	credentialID, doorID string,
 	expiresAt *time.Time,
+	sched schedule.Schedule,
 ) error {
 	credentialID = strings.TrimSpace(credentialID)
 	doorID = strings.TrimSpace(doorID)
 	if credentialID == "" {
-		return ErrCredentialUUIDRequired
+		return ErrCredentialIDRequired
 	}
 	if doorID == "" {
 		return ErrDoorIDRequired
+	}
+
+	if err := sched.Validate(); err != nil {
+		return err
 	}
 
 	if _, ok := actor.Perms[permissions.DoorGrantGrant]; !ok {
@@ -101,7 +110,7 @@ func (s *DoorGrantService) GrantAuthorization(
 		return ErrCredentialInactive
 	}
 
-	promoted, err := s.authStore.GrantAuthorization(ctx, credentialID, doorID, actor.AdminUUID, expiresAt)
+	promoted, err := s.authStore.GrantAuthorization(ctx, credentialID, doorID, actor.AdminUUID, expiresAt, sched)
 	if err != nil {
 		if errors.Is(err, store.ErrAuthorizationAlreadyExists) {
 			return ErrAuthorizationAlreadyExists
@@ -113,9 +122,63 @@ func (s *DoorGrantService) GrantAuthorization(
 			store.CredentialStateCreated, store.CredentialStatePendingPermission, stateWhyDoorGranted)
 	}
 
-	details := fmt.Sprintf(`{"credential_id":%q,"door_id":%q}`, credentialID, doorID)
+	details := auditDetails(map[string]any{"credential_id": credentialID, "door_id": doorID, "schedule": sched.String()})
 	s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantGranted, "door_grant",
 		doorID, "success", details)
+	return nil
+}
+
+// ActiveGrant returns the active grant of credentialID at doorID, or
+// ErrAuthorizationNotFound.
+func (s *DoorGrantService) ActiveGrant(ctx context.Context, credentialID, doorID string) (*store.DoorGrantRecord, error) {
+	rec, err := s.authStore.GetAuthorization(ctx, strings.TrimSpace(credentialID), strings.TrimSpace(doorID))
+	if errors.Is(err, store.ErrNotFound) || (err == nil && rec.RevokedAt != nil) {
+		return nil, ErrAuthorizationNotFound
+	}
+	if err != nil {
+		return nil, fmt.Errorf("load grant: %w", err)
+	}
+	return rec, nil
+}
+
+// SetSchedule replaces the schedule on the active grant of credentialID
+// at doorID. It needs the grant permission: a schedule decides when the
+// grant opens the door. The audit entry records the old and new schedule.
+func (s *DoorGrantService) SetSchedule(ctx context.Context, actor GrantActor, credentialID, doorID string, sched schedule.Schedule) error {
+	credentialID = strings.TrimSpace(credentialID)
+	doorID = strings.TrimSpace(doorID)
+	if credentialID == "" {
+		return ErrCredentialIDRequired
+	}
+	if doorID == "" {
+		return ErrDoorIDRequired
+	}
+	if _, ok := actor.Perms[permissions.DoorGrantGrant]; !ok {
+		s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantScheduleSet, "door_grant", doorID, "failure",
+			auditDetails(map[string]any{"reason": "no_grant_permission", "credential_id": credentialID}))
+		return ErrGrantOutOfScope
+	}
+	if err := sched.Validate(); err != nil {
+		return err
+	}
+	old, err := s.authStore.GetAuthorization(ctx, credentialID, doorID)
+	if errors.Is(err, store.ErrNotFound) || (err == nil && old.RevokedAt != nil) {
+		return ErrAuthorizationNotFound
+	}
+	if err != nil {
+		return fmt.Errorf("set schedule: load grant: %w", err)
+	}
+	if err := s.authStore.SetGrantSchedule(ctx, credentialID, doorID, sched); err != nil {
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrAuthorizationNotFound
+		}
+		return fmt.Errorf("set schedule: %w", err)
+	}
+	s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantScheduleSet, "door_grant", doorID, "success",
+		auditDetails(map[string]any{
+			"credential_id": credentialID, "door_id": doorID,
+			"schedule": sched.String(), "previous_schedule": old.Schedule.String(),
+		}))
 	return nil
 }
 
@@ -124,7 +187,7 @@ func (s *DoorGrantService) RevokeAuthorization(ctx context.Context, actor GrantA
 	credentialID = strings.TrimSpace(credentialID)
 	doorID = strings.TrimSpace(doorID)
 	if credentialID == "" {
-		return ErrCredentialUUIDRequired
+		return ErrCredentialIDRequired
 	}
 	if doorID == "" {
 		return ErrDoorIDRequired

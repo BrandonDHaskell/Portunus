@@ -8,6 +8,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 )
@@ -36,7 +37,7 @@ func (f lifecycleFixture) credential(t *testing.T, id string, doors ...string) {
 		t.Fatal(err)
 	}
 	for _, d := range doors {
-		if _, err := f.as.GrantAuthorization(ctx, id, d, "", nil); err != nil {
+		if _, err := f.as.GrantAuthorization(ctx, id, d, "", nil, schedule.Schedule{}); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -59,13 +60,13 @@ func TestLifecycle_GrantAndRevokeMoveState(t *testing.T) {
 	ctx := context.Background()
 	f.credential(t, "m1")
 
-	if promoted, err := f.as.GrantAuthorization(ctx, "m1", "front", "", nil); err != nil || !promoted {
+	if promoted, err := f.as.GrantAuthorization(ctx, "m1", "front", "", nil, schedule.Schedule{}); err != nil || !promoted {
 		t.Fatalf("first grant: promoted %v, %v", promoted, err)
 	}
 	if st, _ := f.state(t, "m1"); st != store.CredentialStatePendingPermission {
 		t.Fatalf("after first grant: %s", st)
 	}
-	if promoted, err := f.as.GrantAuthorization(ctx, "m1", "lab", "", nil); err != nil || promoted {
+	if promoted, err := f.as.GrantAuthorization(ctx, "m1", "lab", "", nil, schedule.Schedule{}); err != nil || promoted {
 		t.Fatalf("second grant: promoted %v, %v; want no state change", promoted, err)
 	}
 	if demoted, err := f.as.RevokeAuthorization(ctx, "m1", "lab", "adm"); err != nil || demoted {

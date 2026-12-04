@@ -33,7 +33,7 @@ func (s *Server) handleAdminGrantDoorGrant(w http.ResponseWriter, r *http.Reques
 		return
 	}
 	if req.CredentialID == "" {
-		writeError(w, http.StatusBadRequest, "missing_credential_uuid", "credential_id is required")
+		writeError(w, http.StatusBadRequest, "missing_credential_id", "credential_id is required")
 		return
 	}
 
@@ -48,8 +48,14 @@ func (s *Server) handleAdminGrantDoorGrant(w http.ResponseWriter, r *http.Reques
 		expiresAt = &u
 	}
 
+	sched, err := scheduleFromAPI(req.Schedule)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_schedule", err.Error())
+		return
+	}
+
 	actor := grantActorFrom(r)
-	if err := s.doorGrantService.GrantAuthorization(r.Context(), actor, req.CredentialID, doorID, expiresAt); err != nil {
+	if err := s.doorGrantService.GrantAuthorization(r.Context(), actor, req.CredentialID, doorID, expiresAt, sched); err != nil {
 		switch {
 		case errors.Is(err, service.ErrAuthorizationAlreadyExists):
 			writeError(w, http.StatusConflict, "authorization_exists", "an active authorization already exists for this credential and door")
@@ -65,8 +71,8 @@ func (s *Server) handleAdminGrantDoorGrant(w http.ResponseWriter, r *http.Reques
 			writeError(w, http.StatusNotFound, "door_not_found", "door not found")
 		case errors.Is(err, service.ErrDoorRetired):
 			writeError(w, http.StatusConflict, "door_retired", err.Error())
-		case errors.Is(err, service.ErrCredentialUUIDRequired):
-			writeError(w, http.StatusBadRequest, "missing_credential_uuid", err.Error())
+		case errors.Is(err, service.ErrCredentialIDRequired):
+			writeError(w, http.StatusBadRequest, "missing_credential_id", err.Error())
 		case errors.Is(err, service.ErrDoorIDRequired):
 			writeError(w, http.StatusBadRequest, "missing_door_id", err.Error())
 		default:
@@ -78,6 +84,36 @@ func (s *Server) handleAdminGrantDoorGrant(w http.ResponseWriter, r *http.Reques
 
 	s.logger.Printf("admin: granted authorization credential=%s door=%s by=%s", req.CredentialID, doorID, actor.AdminUUID)
 	writeJSON(w, http.StatusCreated, map[string]any{"ok": true, "credential_id": req.CredentialID, "door_id": doorID})
+}
+
+// handleAdminSetGrantSchedule replaces the schedule on an active grant.
+func (s *Server) handleAdminSetGrantSchedule(w http.ResponseWriter, r *http.Request) {
+	doorID := r.PathValue("door_id")
+	credentialID := r.PathValue("credential_id")
+
+	var req types.Schedule
+	if !decodeStrict(w, r, &req) {
+		return
+	}
+	sched, err := scheduleFromAPI(&req)
+	if err != nil {
+		writeError(w, http.StatusBadRequest, "invalid_schedule", err.Error())
+		return
+	}
+	actor := grantActorFrom(r)
+	if err := s.doorGrantService.SetSchedule(r.Context(), actor, credentialID, doorID, sched); err != nil {
+		switch {
+		case errors.Is(err, service.ErrAuthorizationNotFound):
+			writeError(w, http.StatusNotFound, "not_found", "no active grant for this credential and door")
+		case errors.Is(err, service.ErrGrantOutOfScope):
+			writeError(w, http.StatusForbidden, "grant_out_of_scope", "insufficient permissions for door access changes")
+		default:
+			s.logger.Printf("admin set grant schedule: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "failed to set the schedule")
+		}
+		return
+	}
+	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "credential_id": credentialID, "door_id": doorID, "schedule": scheduleToAPI(sched)})
 }
 
 func (s *Server) handleAdminRevokeDoorGrant(w http.ResponseWriter, r *http.Request) {
@@ -141,6 +177,7 @@ func doorGrantRecordToInfo(rec *store.DoorGrantRecord) types.DoorGrantInfo {
 		GrantedByUUID: rec.GrantedByUUID,
 		RevokedByUUID: rec.RevokedByUUID,
 		RevokedReason: string(rec.RevokedReason),
+		Schedule:      scheduleToAPI(rec.Schedule),
 	}
 	if rec.ExpiresAt != nil {
 		info.ExpiresAt = rec.ExpiresAt.Format(time.RFC3339)

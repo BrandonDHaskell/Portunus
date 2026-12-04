@@ -179,6 +179,8 @@ func NewServer(d Dependencies) *Server {
 			requirePermission(permissions.DoorGrantGrant, s.handleAdminGrantDoorGrant))
 		mux.HandleFunc("DELETE /admin/v1/doors/{door_id}/grants/{credential_id}",
 			requirePermission(permissions.DoorGrantRevoke, s.handleAdminRevokeDoorGrant))
+		mux.HandleFunc("PUT /admin/v1/doors/{door_id}/grants/{credential_id}/schedule",
+			requirePermission(permissions.DoorGrantGrant, s.handleAdminSetGrantSchedule))
 		mux.HandleFunc("GET /admin/v1/credentials/{credential_id}/grants",
 			requirePermission(permissions.DoorGrantList, s.handleAdminListAuthorizationsByCredential))
 	}

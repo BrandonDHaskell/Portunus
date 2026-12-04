@@ -140,6 +140,7 @@ Credential tap event: the module sends the credential UID and receives a grant/d
    - If none found → deny with `credential_not_authorized`.
    - If authorization is revoked → deny with `authorization_revoked`.
    - If authorization is expired → deny with `authorization_expired`.
+   - If the grant's schedule applies: no usable day → deny with `schedule_empty`; no window covers the scan in the site time zone (`PORTUNUS_TIMEZONE`) → deny with `outside_schedule`. The schedule is checked last, so a card refused for another reason never learns the schedule.
    - Otherwise → grant with `credential_allowed`. A `pending_permission_assignment` credential's first grant makes it `active`; that write follows the decision and never changes it.
 
 A store failure during the lookup returns an error (HTTP 500 / gRPC `Internal`), never a grant.
@@ -602,7 +603,8 @@ List all authorizations for a door (active and revoked). Optional fields (`expir
       "granted_by_uuid": "admin-uuid",
       "expires_at": "2027-01-01T00:00:00Z",
       "revoked_at": "2026-06-01T00:00:00Z",
-      "revoked_by_uuid": "admin-uuid"
+      "revoked_by_uuid": "admin-uuid",
+      "schedule": { "applies": false, "summary": "24/7" }
     }
   ]
 }
@@ -617,11 +619,18 @@ Grant a credential access to a door.
 ```json
 {
   "credential_id": "550e8400-...",
-  "expires_at": "2027-01-01T00:00:00Z"
+  "expires_at": "2027-01-01T00:00:00Z",
+  "schedule": {
+    "applies": true,
+    "days": {
+      "mon": { "on": true, "start": "08:00", "duration_minutes": 600 },
+      "fri": { "on": true, "start": "22:00", "duration_minutes": 480 }
+    }
+  }
 }
 ```
 
-`expires_at` is optional. Unknown fields are rejected: time-of-day restrictions are not supported, so a request carrying `time_restriction` fails with `bad_json` instead of granting at all hours. `granted_by_uuid` is filled automatically from the session. A credential's first door moves it from `created` to `pending_permission_assignment` in the same write. An `inactive` or `archived` credential cannot be given a door. An admin holding only `door_grant.grant_held` (the `operator` role) can grant only doors its own linked credential currently holds (see [Security: grant-scoping model](security.md#grant-scoping-model)).
+`expires_at` and `schedule` are optional; without a schedule the grant opens the door at all hours. A schedule's `days` are keyed `mon` to `sun` (a missing day is off); `start` is ISO 8601 `HH:MM` site time and `duration_minutes` is 1 to 1440. See [Grant schedules](database.md#grant-schedules). Unknown fields and day keys are rejected, never ignored. `granted_by_uuid` is filled automatically from the session. A credential's first door moves it from `created` to `pending_permission_assignment` in the same write. An `inactive` or `archived` credential cannot be given a door. Requires `door_grant.grant`.
 
 **Response (201):**
 
@@ -629,7 +638,26 @@ Grant a credential access to a door.
 { "ok": true, "credential_id": "550e8400-...", "door_id": "door_main" }
 ```
 
-**Response (400):** `bad_json`, `missing_credential_uuid` or `invalid_expires_at`. **Response (403):** `grant_out_of_scope`. **Response (404):** `not_found` (credential) or `door_not_found`. **Response (409):** `authorization_exists` (an active authorization already exists), `credential_inactive`, `credential_archived` or `door_retired`.
+**Response (400):** `bad_json`, `missing_credential_id`, `invalid_expires_at` or `invalid_schedule`. **Response (403):** `grant_out_of_scope`. **Response (404):** `not_found` (credential) or `door_not_found`. **Response (409):** `authorization_exists` (an active authorization already exists), `credential_inactive`, `credential_archived` or `door_retired`.
+
+#### PUT /admin/v1/doors/{door_id}/grants/{credential_id}/schedule
+
+Replace the schedule on a credential's active grant at a door. The body is a schedule, as in the grant request above; `{"applies": false}` opens the door at all hours again. Requires `door_grant.grant`. Audited as `door_grant.schedule_set`, with the old and new schedule.
+
+**Response (200):**
+
+```json
+{
+  "ok": true, "credential_id": "550e8400-...", "door_id": "lab",
+  "schedule": {
+    "applies": true,
+    "days": { "mon": { "on": true, "start": "08:00", "duration_minutes": 600, "end": "18:00" } },
+    "summary": "Mon 08:00-18:00"
+  }
+}
+```
+
+**Response (400):** `bad_json` or `invalid_schedule`. **Response (403):** `grant_out_of_scope`. **Response (404):** `not_found` (no active grant).
 
 #### DELETE /admin/v1/doors/{door_id}/grants/{credential_id}
 
@@ -641,7 +669,7 @@ Revoke a credential's access to a door. Despite the method, nothing is deleted: 
 { "ok": true, "credential_id": "550e8400-...", "door_id": "door_main", "status": "revoked" }
 ```
 
-**Response (403):** `grant_out_of_scope` (scoped revoke, as for grants). **Response (404):** No active authorization found for this credential and door.
+**Response (403):** `grant_out_of_scope` (the session lacks `door_grant.revoke`). **Response (404):** No active authorization found for this credential and door.
 
 #### GET /admin/v1/credentials/{credential_id}/grants
 

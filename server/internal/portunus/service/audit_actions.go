@@ -30,8 +30,9 @@ const (
 	ActionDoorRetire          = "door.retire"
 
 	// Door access
-	ActionDoorGrantGranted = "door_grant.granted"
-	ActionDoorGrantRevoked = "door_grant.revoked"
+	ActionDoorGrantGranted     = "door_grant.granted"
+	ActionDoorGrantRevoked     = "door_grant.revoked"
+	ActionDoorGrantScheduleSet = "door_grant.schedule_set"
 
 	// Roles
 	ActionRoleCreate         = "role.create"
@@ -62,7 +63,7 @@ func AuditActions() []string {
 		ActionCredentialSponsorEnroll, ActionCredentialSponsorReactivate, ActionArchiveStalePending,
 		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke, ActionModuleReplace,
 		ActionDoorRegister, ActionDoorRetire,
-		ActionDoorGrantGranted, ActionDoorGrantRevoked,
+		ActionDoorGrantGranted, ActionDoorGrantRevoked, ActionDoorGrantScheduleSet,
 		ActionRoleCreate, ActionRoleUpdate, ActionRoleDelete, ActionRoleArchive, ActionRoleRestore, ActionRolePermissionsSet,
 		ActionAdminUserCreated, ActionAdminUserRoleAssigned, ActionAdminUserEnabled,
 		ActionAdminUserDisabled, ActionAdminUserExpirySet,

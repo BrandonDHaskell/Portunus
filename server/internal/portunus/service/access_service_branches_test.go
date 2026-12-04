@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/memory"
@@ -91,7 +92,7 @@ func newBranchFixture(t *testing.T) branchFixture {
 	if err := f.ma.CreateCredential(ctx, f.credential, "", service.HashCardUID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret), nil, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := f.mo.GrantAuthorization(ctx, f.credential, "door-1", "", nil); err != nil {
+	if _, err := f.mo.GrantAuthorization(ctx, f.credential, "door-1", "", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	return f
@@ -110,6 +111,7 @@ func (f branchFixture) svc(devices store.DeviceStore, ma store.CredentialStore, 
 	s := service.NewAccessService(service.NewDeviceRegistry(devices), service.AccessPolicy{}, events)
 	s.SetCredentialStore(ma)
 	s.SetDoorGrantStore(mo)
+	s.SetTimeZone(time.UTC)
 	s.SetCredentialHashSecret(branchSecret)
 	return s
 }

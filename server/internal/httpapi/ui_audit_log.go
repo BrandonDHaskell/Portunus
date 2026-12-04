@@ -44,6 +44,7 @@ var auditActionTexts = map[string]string{
 	service.ActionDoorRetire:                  "Retired door",
 	service.ActionDoorGrantGranted:            "Granted door access",
 	service.ActionDoorGrantRevoked:            "Revoked door access",
+	service.ActionDoorGrantScheduleSet:        "Changed door access schedule",
 	service.ActionRoleCreate:                  "Created role",
 	service.ActionRoleUpdate:                  "Renamed role or changed its description",
 	service.ActionRoleDelete:                  "Deleted role",

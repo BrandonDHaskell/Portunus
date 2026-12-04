@@ -26,6 +26,8 @@ var reasonTexts = map[string]string{
 	service.ReasonCredentialNotAuthorized: "Card not authorized for this door",
 	service.ReasonAuthorizationRevoked:    "Access to this door was revoked",
 	service.ReasonAuthorizationExpired:    "Access to this door has expired",
+	service.ReasonScheduleEmpty:           "The grant's schedule allows no time",
+	service.ReasonOutsideSchedule:         "Outside the grant's schedule",
 	service.ReasonCredentialLookupError:   "Server error while looking up the credential",
 	service.ReasonModuleLookupError:       "Server error while looking up the reader",
 	service.ReasonServiceMisconfigured:    "Server is misconfigured and refused the request",

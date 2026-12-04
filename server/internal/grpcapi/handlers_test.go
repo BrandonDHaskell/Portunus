@@ -10,6 +10,7 @@ import (
 	"net"
 	"strings"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -51,6 +52,7 @@ func newSQLiteServer(t *testing.T) (*grpcapi.Server, *sql.DB) {
 	access.SetCredentialHashSecret(testCredSecret)
 	access.SetCredentialStore(credentials)
 	access.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(conn, w))
+	access.SetTimeZone(time.UTC)
 
 	srv := grpcapi.NewServer(grpcapi.Dependencies{
 		Logger:           log.New(io.Discard, "", 0),

@@ -6,6 +6,7 @@ import (
 	"os"
 	"strconv"
 	"strings"
+	"time"
 )
 
 // Env is the server runtime profile. It selects validation strictness and a
@@ -85,6 +86,13 @@ type Config struct {
 	// (resulting in reversible SHA-256 hashes).  Dev/test escape hatch only —
 	// never set in production.  Set PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true.
 	AllowUnkeyedCredentialHash bool
+
+	// TimeZone is the site's time zone, in which door grant schedules are
+	// read (PORTUNUS_TIMEZONE, an IANA name such as America/Los_Angeles).
+	// TimeZoneName is "" when the variable is unset; TimeZone is then UTC,
+	// which prod refuses so schedules never run on the wrong clock.
+	TimeZone     *time.Location
+	TimeZoneName string
 }
 
 // Validate enforces per-profile invariants.
@@ -108,6 +116,9 @@ func (c Config) Validate() error {
 		}
 		if c.CredentialHashSecret == "" {
 			errs = append(errs, errors.New("prod requires a credential hash secret: set PORTUNUS_CREDENTIAL_HASH_SECRET"))
+		}
+		if c.TimeZoneName == "" {
+			errs = append(errs, errors.New("prod requires the site time zone for door schedules: set PORTUNUS_TIMEZONE to an IANA name, e.g. America/Los_Angeles"))
 		}
 		return errors.Join(errs...)
 	case EnvCI:
@@ -155,6 +166,7 @@ func FromEnv() (Config, error) {
 		CredentialHashSecret:       os.Getenv("PORTUNUS_CREDENTIAL_HASH_SECRET"),
 		AllowUnkeyedCredentialHash: p.bool("PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH"),
 	}
+	cfg.TimeZoneName, cfg.TimeZone = p.timeZone("PORTUNUS_TIMEZONE")
 	if len(p.errs) > 0 {
 		return Config{}, errors.Join(p.errs...)
 	}
@@ -232,4 +244,19 @@ func splitCSV(v string) []string {
 		}
 	}
 	return out
+}
+
+// timeZone reads an IANA time zone name. Unset means UTC and returns "" as
+// the name; an unknown name is an error.
+func (p *envParser) timeZone(key string) (string, *time.Location) {
+	name := strings.TrimSpace(os.Getenv(key))
+	if name == "" {
+		return "", time.UTC
+	}
+	loc, err := time.LoadLocation(name)
+	if err != nil {
+		p.errs = append(p.errs, fmt.Errorf("%s=%q is not an IANA time zone name: %w", key, name, err))
+		return name, time.UTC
+	}
+	return name, loc
 }

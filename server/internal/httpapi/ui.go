@@ -48,6 +48,10 @@ type UIPageData struct {
 	Credentials    []types.CredentialInfo
 	Credential     *types.CredentialInfo
 	Authorizations []types.DoorGrantInfo
+	// Grant and ScheduleDays are the grant schedule editor's grant and one
+	// row per day, Monday first.
+	Grant        *types.DoorGrantInfo
+	ScheduleDays []UIScheduleDay
 	// ActiveGrantDoors are the doors a credential holds an active grant on:
 	// what archiving them would revoke.
 	ActiveGrantDoors []string

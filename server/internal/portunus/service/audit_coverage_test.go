@@ -11,6 +11,7 @@ import (
 	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
@@ -192,7 +193,7 @@ func TestAudit_AutomaticExpiry(t *testing.T) {
 		if err := ma.CreateCredential(ctx, id, "", testHash(id), &past, nil); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := doors.GrantAuthorization(ctx, id, "front", "", nil); err != nil {
+		if _, err := doors.GrantAuthorization(ctx, id, "front", "", nil, schedule.Schedule{}); err != nil {
 			t.Fatal(err)
 		}
 	}

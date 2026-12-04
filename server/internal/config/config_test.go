@@ -1,6 +1,9 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestParseEnvRejectsLegacyNames(t *testing.T) {
 	for _, bad := range []string{"dev", "test", "staging", ""} {
@@ -16,9 +19,14 @@ func TestParseEnvRejectsLegacyNames(t *testing.T) {
 }
 
 func TestValidateProd(t *testing.T) {
-	ok := Config{Env: EnvProd, TLSCertFile: "c", TLSKeyFile: "k", HMACSecret: "h", CredentialHashSecret: "x"}
+	ok := Config{Env: EnvProd, TLSCertFile: "c", TLSKeyFile: "k", HMACSecret: "h", CredentialHashSecret: "x", TimeZoneName: "America/Los_Angeles"}
 	if err := ok.Validate(); err != nil {
 		t.Errorf("complete prod config rejected: %v", err)
+	}
+	noZone := ok
+	noZone.TimeZoneName = ""
+	if err := noZone.Validate(); err == nil || !strings.Contains(err.Error(), "PORTUNUS_TIMEZONE") {
+		t.Errorf("prod without a time zone: %v, want an error naming PORTUNUS_TIMEZONE", err)
 	}
 	if err := (Config{Env: EnvProd}).Validate(); err == nil {
 		t.Error("empty prod config accepted, want error")

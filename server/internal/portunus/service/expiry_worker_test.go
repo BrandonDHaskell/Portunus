@@ -6,6 +6,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
@@ -52,7 +53,7 @@ func (f expiryFixture) credential(t *testing.T, id string, withDoor bool) {
 		t.Fatal(err)
 	}
 	if withDoor {
-		if _, err := f.as.GrantAuthorization(ctx, id, "front", "", nil); err != nil {
+		if _, err := f.as.GrantAuthorization(ctx, id, "front", "", nil, schedule.Schedule{}); err != nil {
 			t.Fatal(err)
 		}
 	}

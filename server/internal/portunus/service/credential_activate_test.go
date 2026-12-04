@@ -63,7 +63,7 @@ func TestActivate_UnknownCredential(t *testing.T) {
 	if err := svc.Activate(context.Background(), "nobody", "acct-1"); !errors.Is(err, service.ErrCredentialNotFound) {
 		t.Errorf("unknown: %v", err)
 	}
-	if err := svc.Activate(context.Background(), " ", "acct-1"); !errors.Is(err, service.ErrCredentialUUIDRequired) {
+	if err := svc.Activate(context.Background(), " ", "acct-1"); !errors.Is(err, service.ErrCredentialIDRequired) {
 		t.Errorf("blank: %v", err)
 	}
 }

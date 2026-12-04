@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 )
 
 var ErrAuthorizationAlreadyExists = errors.New("authorization already exists for this credential and door")
@@ -21,6 +23,7 @@ type DoorGrantRecord struct {
 	RevokedAt     *time.Time
 	RevokedByUUID string
 	RevokedReason RevokedReason // empty for grants revoked before migration 0038
+	Schedule      schedule.Schedule
 }
 
 // RevokedReason says why a door grant was revoked, so restoring an archived
@@ -52,7 +55,11 @@ type DoorGrantStore interface {
 	// created credential moves to pending_permission_assignment; promoted reports
 	// whether it did.
 	GrantAuthorization(ctx context.Context, credentialID, doorID, grantedByUUID string,
-		expiresAt *time.Time) (promoted bool, err error)
+		expiresAt *time.Time, sched schedule.Schedule) (promoted bool, err error)
+
+	// SetGrantSchedule replaces the schedule of the active grant for the
+	// (credentialID, doorID) pair. Returns ErrNotFound if there is none.
+	SetGrantSchedule(ctx context.Context, credentialID, doorID string, sched schedule.Schedule) error
 
 	// RevokeAuthorization revokes the authorization (revoked_at_ms set,
 	// revoked_reason account; the row is kept). Returns ErrNotFound if no

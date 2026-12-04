@@ -16,6 +16,7 @@ import (
 	_ "modernc.org/sqlite"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/db"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/memory"
@@ -95,7 +96,7 @@ func TestAccessService_CredentialPath_Granted(t *testing.T) {
 	if err := maStore.CreateCredential(ctx, credentialID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -105,6 +106,7 @@ func TestAccessService_CredentialPath_Granted(t *testing.T) {
 	svc := service.NewAccessService(registry, service.AccessPolicy{}, eventStore)
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{
 		ModuleID: moduleID,
@@ -138,7 +140,7 @@ func TestAccessService_CredentialPath_NoAuthorization(t *testing.T) {
 	// must deny it (a credential with no door at all is denied earlier, as
 	// credential_created).
 	seedDoor(t, dbConn, "other-door")
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, "other-door", "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, credentialID, "other-door", "", nil, schedule.Schedule{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -146,6 +148,7 @@ func TestAccessService_CredentialPath_NoAuthorization(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: "module-a", CardUID: "04:01:00:02"})
 	if err != nil {
@@ -173,7 +176,7 @@ func TestAccessService_CredentialPath_RevokedAuthorization(t *testing.T) {
 	if err := maStore.CreateCredential(ctx, credentialID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	// An active credential keeps its state when it loses its only door (a credential
@@ -189,6 +192,7 @@ func TestAccessService_CredentialPath_RevokedAuthorization(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:03"})
 	if err != nil {
@@ -220,7 +224,7 @@ func TestAccessService_CredentialPath_ExpiredAuthorization(t *testing.T) {
 	if err := maStore.CreateCredential(ctx, credentialID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", &pastExpiry); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", &pastExpiry, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -228,6 +232,7 @@ func TestAccessService_CredentialPath_ExpiredAuthorization(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:04"})
 	if err != nil {
@@ -255,7 +260,7 @@ func TestAccessService_CredentialPath_InactiveCredential(t *testing.T) {
 	if err := maStore.CreateCredential(ctx, credentialID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	// Its hard expiry passes and the sweep makes it inactive; it keeps its grant.
@@ -271,6 +276,7 @@ func TestAccessService_CredentialPath_InactiveCredential(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:05"})
 	if err != nil {
@@ -298,7 +304,7 @@ func TestAccessService_CredentialPath_DisabledCredential(t *testing.T) {
 	if err := maStore.CreateCredential(ctx, credentialID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	if err := maStore.SetEnabled(ctx, credentialID, false); err != nil {
@@ -309,6 +315,7 @@ func TestAccessService_CredentialPath_DisabledCredential(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:06"})
 	if err != nil {
@@ -333,6 +340,7 @@ func TestAccessService_CredentialPath_UnknownCredential(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: "module-a", CardUID: "04:FF:FF:FF"})
 	if err != nil {
@@ -362,7 +370,7 @@ func TestAccessService_CredentialPath_UpdatesLastAccess(t *testing.T) {
 	if err := maStore.CreateCredential(ctx, credentialID, "", credHash, nil, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -375,6 +383,7 @@ func TestAccessService_CredentialPath_UpdatesLastAccess(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 	svc.SetAuditStore(sqlitestore.NewAuditStore(dbConn, writer))
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:01:00:07"})
@@ -419,7 +428,7 @@ func TestExpiryWorker_RunsOnStart(t *testing.T) {
 	if err := maStore.CreateCredential(ctx, "worker-001", "", testHash("worker-001"), &past, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := moStore.GrantAuthorization(ctx, "worker-001", "front", "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, "worker-001", "front", "", nil, schedule.Schedule{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -506,7 +515,7 @@ func TestAccess_FirmwareEnrolledCredential_IsGranted(t *testing.T) {
 	if err := maStore.CreateCredential(ctx, credentialID, "", enrolledHash, nil, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, credentialID, moduleID, "", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 
@@ -514,6 +523,7 @@ func TestAccess_FirmwareEnrolledCredential_IsGranted(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 	svc.SetCredentialHashSecret(secret)
 
 	// ── Door side (mirrors system_fsm + server_comm card_uid encoding) ──
@@ -561,7 +571,7 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 	// must deny it (a credential with no door at all is denied earlier, as
 	// credential_created).
 	seedDoor(t, dbConn, "other-door")
-	if _, err := moStore.GrantAuthorization(ctx, credentialID, "other-door", "", nil); err != nil {
+	if _, err := moStore.GrantAuthorization(ctx, credentialID, "other-door", "", nil, schedule.Schedule{}); err != nil {
 		t.Fatal(err)
 	}
 
@@ -569,6 +579,7 @@ func TestAccessService_FailOpen_UnauthorizedModuleIsDenied(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(deviceStore), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 	if err := svc.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
 	}
@@ -612,6 +623,7 @@ func TestAccessService_CreatedCredential_DeniedWhateverRowsExist(t *testing.T) {
 	svc := service.NewAccessService(service.NewDeviceRegistry(memory.NewDeviceStore([]string{moduleID})), service.AccessPolicy{}, memory.NewAccessEventStore())
 	svc.SetCredentialStore(maStore)
 	svc.SetDoorGrantStore(moStore)
+	svc.SetTimeZone(time.UTC)
 	svc.SetCredentialHashSecret(secret)
 
 	resp, err := svc.Decide(ctx, types.AccessRequest{ModuleID: moduleID, CardUID: "04:11:22:33"})

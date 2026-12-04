@@ -45,23 +45,44 @@ type ListPendingAuthorizationsResponse struct {
 // ── Door authorization types ─────────────────────────────────────────────────
 
 // GrantAuthorizationRequest grants a credential access to a door. The door comes
-// from the route. There is no time restriction: none is enforced, so the
-// REST decoder rejects one instead of granting at all hours.
+// from the route. Omit schedule for access at all hours.
 type GrantAuthorizationRequest struct {
-	CredentialID string `json:"credential_id"`
-	ExpiresAt    string `json:"expires_at,omitempty"` // RFC 3339; omit for no expiry
+	CredentialID string    `json:"credential_id"`
+	ExpiresAt    string    `json:"expires_at,omitempty"` // RFC 3339; omit for no expiry
+	Schedule     *Schedule `json:"schedule,omitempty"`
+}
+
+// Schedule is a door grant's weekly schedule in the API. With Applies false
+// the grant is open at all times and Days is ignored. Days is keyed mon, tue,
+// wed, thu, fri, sat, sun (ISO 8601 week order); a missing day is off.
+// Summary is set on responses and ignored on requests.
+type Schedule struct {
+	Applies bool                   `json:"applies"`
+	Days    map[string]ScheduleDay `json:"days,omitempty"`
+	Summary string                 `json:"summary,omitempty"`
+}
+
+// ScheduleDay is one day's window: from Start (ISO 8601 HH:MM, local site
+// time) for DurationMinutes (1 to 1440). A window that passes midnight
+// belongs to the day it starts on. End is derived and set on responses only.
+type ScheduleDay struct {
+	On              bool   `json:"on"`
+	Start           string `json:"start,omitempty"`
+	DurationMinutes *int   `json:"duration_minutes,omitempty"`
+	End             string `json:"end,omitempty"`
 }
 
 type DoorGrantInfo struct {
-	GrantID       int64  `json:"grant_id"`
-	CredentialID  string `json:"credential_id"`
-	DoorID        string `json:"door_id"`
-	GrantedAt     string `json:"granted_at"`
-	GrantedByUUID string `json:"granted_by_uuid,omitempty"`
-	ExpiresAt     string `json:"expires_at,omitempty"`
-	RevokedAt     string `json:"revoked_at,omitempty"`
-	RevokedByUUID string `json:"revoked_by_uuid,omitempty"`
-	RevokedReason string `json:"revoked_reason,omitempty"` // account, credential_archived or door_retired
+	GrantID       int64    `json:"grant_id"`
+	CredentialID  string   `json:"credential_id"`
+	DoorID        string   `json:"door_id"`
+	GrantedAt     string   `json:"granted_at"`
+	GrantedByUUID string   `json:"granted_by_uuid,omitempty"`
+	ExpiresAt     string   `json:"expires_at,omitempty"`
+	RevokedAt     string   `json:"revoked_at,omitempty"`
+	RevokedByUUID string   `json:"revoked_by_uuid,omitempty"`
+	RevokedReason string   `json:"revoked_reason,omitempty"` // account, credential_archived or door_retired
+	Schedule      Schedule `json:"schedule"`
 }
 
 type ListDoorGrantsResponse struct {

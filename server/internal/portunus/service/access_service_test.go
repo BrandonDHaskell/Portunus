@@ -3,6 +3,7 @@ package service_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/memory"
@@ -116,6 +117,7 @@ func TestAccessService_Validate(t *testing.T) {
 		dbConn, writer := openSvcTestDB(t)
 		svc := newSvc(service.AccessPolicy{})
 		svc.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(dbConn, writer))
+		svc.SetTimeZone(time.UTC)
 		if err := svc.Validate(); err == nil {
 			t.Error("expected error when credentialStore is missing")
 		}
@@ -126,6 +128,7 @@ func TestAccessService_Validate(t *testing.T) {
 		svc := newSvc(service.AccessPolicy{})
 		svc.SetCredentialStore(sqlitestore.NewCredentialStore(dbConn, writer))
 		svc.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(dbConn, writer))
+		svc.SetTimeZone(time.UTC)
 		if err := svc.Validate(); err != nil {
 			t.Errorf("expected nil error when fully wired, got: %v", err)
 		}

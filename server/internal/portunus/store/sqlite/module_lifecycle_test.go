@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 )
@@ -125,7 +126,7 @@ func TestDoorLifecycle_RetireRevokesGrantsAndNeedsNoActiveModule(t *testing.T) {
 		t.Fatalf("commission: %v", err)
 	}
 	for _, m := range []string{"m-r1", "m-r2"} {
-		if _, err := das.GrantAuthorization(ctx, m, "door-r", "admin", nil); err != nil {
+		if _, err := das.GrantAuthorization(ctx, m, "door-r", "admin", nil, schedule.Schedule{}); err != nil {
 			t.Fatalf("grant %s: %v", m, err)
 		}
 	}

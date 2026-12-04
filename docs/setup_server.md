@@ -107,6 +107,7 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_ENV` | `local`, `ci`, or `prod`. Local mode seeds the database with a default module and door on startup. Prod mode skips seeding. | `prod` |
 | `PORTUNUS_HMAC_SECRET` | Pre-shared key for HMAC-SHA256 request signing. Every device endpoint POST must include a valid `X-Portunus-Sig` header computed with this secret. Must match `hmac_secret` in every module's NVS. Generate with `openssl rand -hex 32`. | `a3f1...` (64 hex chars) |
 | `PORTUNUS_CREDENTIAL_HASH_SECRET` | HMAC key used to hash credential IDs before storage. Prevents rainbow-table attacks against a stolen database. Generate with `openssl rand -hex 32`. Required in prod — server refuses to start without it. | `c9d4...` (64 hex chars) |
+| `PORTUNUS_TIMEZONE` | The site's time zone, an IANA name: door grant schedules are read in it. Required in prod; local and ci default to UTC. The zone database is built into the server, so the host needs no `tzdata`. | `America/Los_Angeles` |
 | `PORTUNUS_TLS_CERT_FILE` | Path to the PEM-encoded server certificate. | `./certs/server.pem` |
 | `PORTUNUS_TLS_KEY_FILE` | Path to the PEM-encoded server private key. | `./certs/server.key` |
 
@@ -151,6 +152,7 @@ export PORTUNUS_TLS_CERT_FILE=/etc/portunus/certs/server.pem
 export PORTUNUS_TLS_KEY_FILE=/etc/portunus/certs/server.key
 export PORTUNUS_HMAC_SECRET=<your-64-char-hex-secret>
 export PORTUNUS_CREDENTIAL_HASH_SECRET=<your-64-char-hex-secret>
+export PORTUNUS_TIMEZONE=America/Los_Angeles
 export PORTUNUS_HEARTBEAT_RETENTION_DAYS=90
 
 ./server/bin/portunus-server
@@ -379,6 +381,7 @@ PORTUNUS_TLS_CERT_FILE=/etc/portunus/certs/server.pem
 PORTUNUS_TLS_KEY_FILE=/etc/portunus/certs/server.key
 PORTUNUS_HMAC_SECRET=<your-secret-here>
 PORTUNUS_CREDENTIAL_HASH_SECRET=<your-credential-hash-secret-here>
+PORTUNUS_TIMEZONE=America/Los_Angeles
 PORTUNUS_HEARTBEAT_RETENTION_DAYS=90
 EOF
 

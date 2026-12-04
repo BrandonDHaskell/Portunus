@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
@@ -55,7 +56,7 @@ func seedActiveCredentialWithAuth(
 	if err := ms.CreateCredential(ctx, credentialID, "", testHash(credentialID), nil, nil); err != nil {
 		t.Fatalf("CreateCredential %s: %v", credentialID, err)
 	}
-	if _, err := as.GrantAuthorization(ctx, credentialID, moduleID, "", nil); err != nil {
+	if _, err := as.GrantAuthorization(ctx, credentialID, moduleID, "", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization seed %s→%s: %v", credentialID, moduleID, err)
 	}
 }
@@ -73,7 +74,7 @@ func TestDoorGrantService_Grant(t *testing.T) {
 		t.Fatalf("CreateCredential: %v", err)
 	}
 
-	if err := svc.GrantAuthorization(ctx, grantActor(), target, "woodshop", nil); err != nil {
+	if err := svc.GrantAuthorization(ctx, grantActor(), target, "woodshop", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("expected success for _any actor, got: %v", err)
 	}
 }
@@ -108,7 +109,7 @@ func TestDoorGrantService_Grant_NoPermission(t *testing.T) {
 	}
 
 	actor := service.GrantActor{AdminUUID: "nobody", Perms: map[string]struct{}{}}
-	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil)
+	err := svc.GrantAuthorization(ctx, actor, target, "woodshop", nil, schedule.Schedule{})
 	if !errors.Is(err, service.ErrGrantOutOfScope) {
 		t.Fatalf("expected ErrGrantOutOfScope for actor with no permissions, got: %v", err)
 	}
@@ -158,7 +159,7 @@ func TestDoorGrantService_Grant_InactiveOrArchivedCredentialRefused(t *testing.T
 	}
 
 	for credential, want := range map[string]error{"lapsed-1": service.ErrCredentialInactive, "gone-1": service.ErrCredentialArchived} {
-		if err := svc.GrantAuthorization(ctx, grantActor(), credential, "woodshop", nil); !errors.Is(err, want) {
+		if err := svc.GrantAuthorization(ctx, grantActor(), credential, "woodshop", nil, schedule.Schedule{}); !errors.Is(err, want) {
 			t.Errorf("%s: got %v, want %v", credential, err, want)
 		}
 		if _, err := as.GetAuthorization(ctx, credential, "woodshop"); !errors.Is(err, store.ErrNotFound) {
@@ -184,7 +185,7 @@ func TestDoorGrantService_GrantAndRevokeAuditStateChanges(t *testing.T) {
 		t.Fatal(err)
 	}
 	actor := grantActor()
-	if err := svc.GrantAuthorization(ctx, actor, "new-1", "woodshop", nil); err != nil {
+	if err := svc.GrantAuthorization(ctx, actor, "new-1", "woodshop", nil, schedule.Schedule{}); err != nil {
 		t.Fatal(err)
 	}
 	if rec, _ := ms.GetCredential(ctx, "new-1"); rec.State != store.CredentialStatePendingPermission {
@@ -219,7 +220,7 @@ func TestDoorGrantService_GrantAndRevokeAuditStateChanges(t *testing.T) {
 
 func TestDoorGrantService_Grant_UnknownCredential(t *testing.T) {
 	svc, _, _ := newDoorGrantSvc(t)
-	err := svc.GrantAuthorization(context.Background(), grantActor(), "no-such-credential", "woodshop", nil)
+	err := svc.GrantAuthorization(context.Background(), grantActor(), "no-such-credential", "woodshop", nil, schedule.Schedule{})
 	if !errors.Is(err, service.ErrCredentialNotFound) {
 		t.Fatalf("got %v, want ErrCredentialNotFound", err)
 	}

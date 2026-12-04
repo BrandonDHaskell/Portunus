@@ -4,9 +4,11 @@ import (
 	"context"
 	"database/sql"
 	"fmt"
+	"strings"
 	"time"
 
 	dbpkg "github.com/BrandonDHaskell/Portunus/server/internal/db"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 )
 
@@ -21,7 +23,7 @@ func NewDoorGrantStore(db *sql.DB, writer *dbpkg.Worker) *DoorGrantStore {
 
 func (s *DoorGrantStore) GrantAuthorization(ctx context.Context,
 	credentialID, doorID, grantedByUUID string,
-	expiresAt *time.Time,
+	expiresAt *time.Time, sched schedule.Schedule,
 ) (bool, error) {
 	now := time.Now().UTC().UnixMilli()
 	var expiresAtMs *int64
@@ -45,11 +47,8 @@ SELECT 1 FROM door_grants
 			return fmt.Errorf("GrantAuthorization conflict check: %w", err)
 		}
 
-		_, err = tx.ExecContext(ctx, `
-INSERT INTO door_grants(
-  credential_id, door_id, granted_at_ms, granted_by_uuid, expires_at_ms)
-VALUES (?, ?, ?, ?, ?);
-`, credentialID, doorID, now, grantedByUUID, expiresAtMs)
+		args := append([]any{credentialID, doorID, now, grantedByUUID, expiresAtMs}, scheduleArgs(sched)...)
+		_, err = tx.ExecContext(ctx, insertGrantSQL, args...)
 		if err != nil {
 			return fmt.Errorf("GrantAuthorization insert: %w", err)
 		}
@@ -57,6 +56,17 @@ VALUES (?, ?, ?, ?, ?);
 		return err
 	})
 	return promoted && err == nil, err
+}
+
+func (s *DoorGrantStore) SetGrantSchedule(ctx context.Context, credentialID, doorID string, sched schedule.Schedule) error {
+	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		args := append(scheduleArgs(sched), credentialID, doorID)
+		res, err := tx.ExecContext(ctx, setScheduleSQL, args...)
+		if err != nil {
+			return fmt.Errorf("SetGrantSchedule: %w", err)
+		}
+		return requireOneRow(res, "SetGrantSchedule")
+	})
 }
 
 func (s *DoorGrantStore) RevokeAuthorization(ctx context.Context,
@@ -171,11 +181,11 @@ func (s *DoorGrantStore) DoorRetired(ctx context.Context, doorID string) (bool, 
 
 // ── query helpers ─────────────────────────────────────────────────────────────
 
-const doorGrantSelectSQL = `
+var doorGrantSelectSQL = `
 SELECT grant_id, credential_id, door_id,
        granted_at_ms, COALESCE(granted_by_uuid,''),
        expires_at_ms, revoked_at_ms, COALESCE(revoked_by_uuid,''),
-       COALESCE(revoked_reason,'')
+       COALESCE(revoked_reason,''), ` + scheduleColumns + `
 FROM door_grants`
 
 func scanDoorGrantRow(row rowScanner) (*store.DoorGrantRecord, error) {
@@ -187,12 +197,23 @@ func scanDoorGrantRow(row rowScanner) (*store.DoorGrantRecord, error) {
 		revokedReason        string
 		expiresMs, revokedMs sql.NullInt64
 	)
-	err := row.Scan(
+	var (
+		applies int
+		days    [7]struct {
+			on            int
+			start, length sql.NullInt64
+		}
+	)
+	dest := []any{
 		&id, &credentialID, &doorID,
 		&grantedMs, &grantedBy,
 		&expiresMs, &revokedMs, &revokedBy, &revokedReason,
-	)
-	if err != nil {
+		&applies,
+	}
+	for i := range days {
+		dest = append(dest, &days[i].on, &days[i].start, &days[i].length)
+	}
+	if err := row.Scan(dest...); err != nil {
 		return nil, err
 	}
 
@@ -213,7 +234,57 @@ func scanDoorGrantRow(row rowScanner) (*store.DoorGrantRecord, error) {
 		t := time.UnixMilli(revokedMs.Int64).UTC()
 		rec.RevokedAt = &t
 	}
+	rec.Schedule.Applies = applies == 1
+	for i, d := range days {
+		rec.Schedule.Days[i] = schedule.Day{On: d.on == 1, StartMinute: nullInt(d.start), DurationMinutes: nullInt(d.length)}
+	}
 	return rec, nil
+}
+
+// scheduleColumns are a grant's schedule columns in ISO day order;
+// scheduleArgs gives the values in the same order.
+var scheduleColumns, scheduleParams = func() (string, string) {
+	cols := []string{"schedule_applies"}
+	for _, d := range schedule.DayNames {
+		cols = append(cols, d, d+"_start_minute", d+"_duration_minutes")
+	}
+	return strings.Join(cols, ", "), strings.TrimSuffix(strings.Repeat("?, ", len(cols)), ", ")
+}()
+
+// insertGrantSQL and setScheduleSQL write a grant with its schedule columns.
+var (
+	//nolint:gosec // G202: scheduleColumns and scheduleParams are fixed text; values are bound
+	insertGrantSQL = `
+INSERT INTO door_grants(
+  credential_id, door_id, granted_at_ms, granted_by_uuid, expires_at_ms, ` + scheduleColumns + `)
+VALUES (?, ?, ?, ?, ?, ` + scheduleParams + `);`
+	//nolint:gosec // G202: scheduleColumns and scheduleParams are fixed text; values are bound
+	setScheduleSQL = `
+UPDATE door_grants SET (` + scheduleColumns + `) = (` + scheduleParams + `)
+ WHERE credential_id = ? AND door_id = ? AND revoked_at_ms IS NULL;`
+)
+
+func scheduleArgs(s schedule.Schedule) []any {
+	args := []any{boolInt(s.Applies)}
+	for _, d := range s.Days {
+		args = append(args, boolInt(d.On), d.StartMinute, d.DurationMinutes)
+	}
+	return args
+}
+
+func boolInt(b bool) int {
+	if b {
+		return 1
+	}
+	return 0
+}
+
+func nullInt(v sql.NullInt64) *int {
+	if !v.Valid {
+		return nil
+	}
+	n := int(v.Int64)
+	return &n
 }
 
 func scanDoorGrantRows(rows *sql.Rows) ([]store.DoorGrantRecord, error) {

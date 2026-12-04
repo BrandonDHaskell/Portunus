@@ -193,7 +193,7 @@ func TestAdminREST_DoorGrants(t *testing.T) {
 	m := h.seedActiveCredential("dddddddd-0000-4000-8000-0000000000e1")
 	grant := "/admin/v1/doors/door-a/grants"
 
-	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{}, h.Admin), http.StatusBadRequest, "missing_credential_uuid")
+	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{}, h.Admin), http.StatusBadRequest, "missing_credential_id")
 	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"credential_id": m, "expires_at": "later"}, h.Admin), http.StatusBadRequest, "invalid_expires_at")
 	// time_restriction is not enforced, so it is refused rather than ignored.
 	expectStatus(t, h.rest(http.MethodPost, grant, map[string]string{"credential_id": m, "time_restriction": `{"days":"mon-fri"}`}, h.Admin), http.StatusBadRequest, "bad_json")

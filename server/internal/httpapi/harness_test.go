@@ -19,6 +19,7 @@ import (
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/db"
 	"github.com/BrandonDHaskell/Portunus/server/internal/httpapi"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
@@ -86,6 +87,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	accessSvc.SetCredentialHashSecret(testCredentialHashSecret)
 	accessSvc.SetCredentialStore(credentialStore)
 	accessSvc.SetDoorGrantStore(doorGrantStore)
+	accessSvc.SetTimeZone(time.UTC)
 	if err := accessSvc.Validate(); err != nil {
 		t.Fatalf("access Validate: %v", err)
 	}
@@ -245,7 +247,7 @@ func (h *harness) seedActiveCredential(credentialID string) string {
 
 func (h *harness) grant(credentialID, doorID string) {
 	h.t.Helper()
-	if _, err := h.DoorGrants.GrantAuthorization(context.Background(), credentialID, doorID, "", nil); err != nil {
+	if _, err := h.DoorGrants.GrantAuthorization(context.Background(), credentialID, doorID, "", nil, schedule.Schedule{}); err != nil {
 		h.t.Fatalf("GrantAuthorization: %v", err)
 	}
 }

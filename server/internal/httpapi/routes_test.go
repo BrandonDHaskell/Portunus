@@ -45,6 +45,7 @@ var restRoutes = []guardedRoute{
 	{pattern: "GET /admin/v1/doors/{door_id}/grants", perms: []string{permissions.DoorGrantList}},
 	{pattern: "POST /admin/v1/doors/{door_id}/grants", perms: []string{permissions.DoorGrantGrant}},
 	{pattern: "DELETE /admin/v1/doors/{door_id}/grants/{credential_id}", perms: []string{permissions.DoorGrantRevoke}},
+	{pattern: "PUT /admin/v1/doors/{door_id}/grants/{credential_id}/schedule", perms: []string{permissions.DoorGrantGrant}},
 	{pattern: "GET /admin/v1/credentials/{credential_id}/grants", perms: []string{permissions.DoorGrantList}},
 }
 
@@ -97,6 +98,8 @@ var uiRoutes = []guardedRoute{
 	{pattern: "POST /admin/ui/doors/{door_id}/retire", perms: []string{permissions.DoorRetire}},
 	{pattern: "POST /admin/ui/doors/{door_id}/grants", perms: []string{permissions.DoorGrantGrant}},
 	{pattern: "POST /admin/ui/doors/{door_id}/grants/{credential_id}/revoke", perms: []string{permissions.DoorGrantRevoke}},
+	{pattern: "GET /admin/ui/doors/{door_id}/grants/{credential_id}/schedule", perms: []string{permissions.DoorGrantGrant}},
+	{pattern: "POST /admin/ui/doors/{door_id}/grants/{credential_id}/schedule", perms: []string{permissions.DoorGrantGrant}},
 }
 
 // sessionOnlyRoutes need a session but no specific permission.

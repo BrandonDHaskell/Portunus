@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 )
@@ -316,7 +317,7 @@ func (s *Server) grantErrorMessage(op string, err error) string {
 		return "Door not found."
 	case errors.Is(err, service.ErrDoorRetired):
 		return "That door is retired."
-	case errors.Is(err, service.ErrCredentialUUIDRequired), errors.Is(err, service.ErrDoorIDRequired):
+	case errors.Is(err, service.ErrCredentialIDRequired), errors.Is(err, service.ErrDoorIDRequired):
 		return "Credential and door are required."
 	}
 	s.logger.Printf("ui %s: %v", op, err)
@@ -352,7 +353,7 @@ func (s *Server) handleUIDoorsGrantAuthorization(w http.ResponseWriter, r *http.
 	}
 
 	actor := grantActorFrom(r)
-	if err := s.doorGrantService.GrantAuthorization(r.Context(), actor, credentialID, doorID, expiresAt); err != nil {
+	if err := s.doorGrantService.GrantAuthorization(r.Context(), actor, credentialID, doorID, expiresAt, schedule.Schedule{}); err != nil {
 		flashRedirect(w, r, back, s.grantErrorMessage("grant authorization", err), "error")
 		return
 	}
@@ -414,6 +415,10 @@ func (s *Server) uiModuleRoutes(mux *http.ServeMux) {
 	// Door authorizations.
 	mux.HandleFunc("POST /admin/ui/doors/{door_id}/grants",
 		requireUIPermission(permissions.DoorGrantGrant, s.handleUIDoorsGrantAuthorization))
+	mux.HandleFunc("GET /admin/ui/doors/{door_id}/grants/{credential_id}/schedule",
+		perm(permissions.DoorGrantGrant, s.handleUIGrantSchedule))
+	mux.HandleFunc("POST /admin/ui/doors/{door_id}/grants/{credential_id}/schedule",
+		perm(permissions.DoorGrantGrant, s.handleUIGrantScheduleSave))
 	mux.HandleFunc("POST /admin/ui/doors/{door_id}/grants/{credential_id}/revoke",
 		requireUIPermission(permissions.DoorGrantRevoke, s.handleUIDoorsRevokeAuthorization))
 }

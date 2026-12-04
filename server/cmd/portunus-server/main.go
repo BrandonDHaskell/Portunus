@@ -11,6 +11,9 @@ import (
 	"strings"
 	"syscall"
 	"time"
+	// The IANA zone database, embedded so grant schedules read PORTUNUS_TIMEZONE
+	// the same on every host, including a Pi without system tzdata.
+	_ "time/tzdata"
 
 	_ "modernc.org/sqlite"
 
@@ -105,6 +108,12 @@ func main() {
 		logger.Printf("WARNING: PORTUNUS_CREDENTIAL_HASH_SECRET not set — credential IDs hashed without a key (INSECURE, dev/test only)")
 	}
 	accessSvc.SetCredentialHashSecret(credentialHashSecret)
+	accessSvc.SetTimeZone(cfg.TimeZone)
+	if cfg.TimeZoneName == "" {
+		logger.Printf("door schedules: site time zone UTC (PORTUNUS_TIMEZONE unset)")
+	} else {
+		logger.Printf("door schedules: site time zone %s", cfg.TimeZone)
+	}
 	accessSvc.SetLogger(logger)
 	accessSvc.SetAuditStore(auditStore)
 

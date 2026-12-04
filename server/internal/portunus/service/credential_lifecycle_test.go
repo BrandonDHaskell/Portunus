@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/memory"
@@ -115,8 +116,8 @@ func TestCredentialLifecycle_ErrorMapping(t *testing.T) {
 		},
 	}
 	for name, call := range calls {
-		if err := call("  "); !errors.Is(err, service.ErrCredentialUUIDRequired) {
-			t.Errorf("%s(blank): got %v, want ErrCredentialUUIDRequired", name, err)
+		if err := call("  "); !errors.Is(err, service.ErrCredentialIDRequired) {
+			t.Errorf("%s(blank): got %v, want ErrCredentialIDRequired", name, err)
 		}
 		if err := call("no-such-credential"); !errors.Is(err, service.ErrCredentialNotFound) {
 			t.Errorf("%s(unknown): got %v, want ErrCredentialNotFound", name, err)
@@ -165,7 +166,7 @@ func TestCredentialLifecycle_GrantRefusesArchived(t *testing.T) {
 	if _, err := ms.Archive(ctx, f.credential, "admin-1"); err != nil {
 		t.Fatal(err)
 	}
-	if err := auth.GrantAuthorization(ctx, grantActor(), f.credential, "door-1", nil); !errors.Is(err, service.ErrCredentialArchived) {
+	if err := auth.GrantAuthorization(ctx, grantActor(), f.credential, "door-1", nil, schedule.Schedule{}); !errors.Is(err, service.ErrCredentialArchived) {
 		t.Fatalf("granting an archived credential: got %v, want ErrCredentialArchived", err)
 	}
 	if rec, _ := ms.GetCredential(ctx, f.credential); rec.State != store.CredentialStateArchived {
