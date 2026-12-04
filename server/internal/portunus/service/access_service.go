@@ -75,16 +75,20 @@ func (s *AccessService) SetIntegrityMonitor(m *IntegrityMonitor) { s.integrity =
 // on a credential's first scan since it got its doors, its move to active. It runs
 // after the decision and cannot change it: failures are only logged.
 func (s *AccessService) recordGrantedAccess(ctx context.Context, credentialID string, now time.Time) {
-	activated, err := s.credentialStore.RecordGrantedAccess(ctx, credentialID, now)
-	if err != nil {
-		if s.logger != nil {
-			s.logger.Printf("WARN record granted access for credential %s: %v", credentialID, err)
+	var activated bool
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		activated, err = s.credentialStore.RecordGrantedAccess(ctx, credentialID, now)
+		return err
+	}, func(err error) []store.AuditEntry {
+		if err != nil || !activated {
+			return nil
 		}
-		return
-	}
-	if activated {
-		recordCredentialState(ctx, s.auditStore, "", credentialID,
-			store.CredentialStatePendingPermission, store.CredentialStateActive, stateWhyFirstScan)
+		return []store.AuditEntry{credentialStateEntry("", credentialID,
+			store.CredentialStatePendingPermission, store.CredentialStateActive, stateWhyFirstScan)}
+	})
+	if err != nil && s.logger != nil {
+		s.logger.Printf("WARN record granted access for credential %s: %v", credentialID, err)
 	}
 }
 

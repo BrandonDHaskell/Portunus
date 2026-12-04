@@ -236,37 +236,28 @@ func TestAdminUserService_SetExpiry_AuditExpiryClear(t *testing.T) {
 	requireAuditEntry(t, as, "admin_user.expiry_set", "uuid-only")
 }
 
-// TestAdminUserService_Archive_ExpiredAdminNotCounted verifies that an
-// expired admin account does not count toward the last-admin threshold.
-func TestAdminUserService_Archive_ExpiredAdminNotCounted(t *testing.T) {
-	_, us, _, _ := newAdminUserSvc(t)
+// Two admins cannot give each other expiries and both lapse (SRV-RBAC-01):
+// an admin with a date, even a future one, does not count toward the
+// last-admin rule.
+func TestAdminUserService_DatedAdminsDoNotCount(t *testing.T) {
+	svc, us, _, _ := newAdminUserSvc(t)
 	ctx := context.Background()
+	seedAdminUser(t, us, "uuid-a", "admin", true)
+	seedAdminUser(t, us, "uuid-b", "admin", true)
 
-	// Create two admins, then expire uuid-a via the store directly.
-	if err := us.CreateAdminUser(ctx, "uuid-a", "uuid-a", "$2a$12$placeholder", "admin"); err != nil {
-		t.Fatalf("create uuid-a: %v", err)
+	later := time.Now().Add(30 * 24 * time.Hour)
+	if err := svc.SetExpiry(ctx, "uuid-a", allPerms(), "uuid-b", &later); err != nil {
+		t.Fatalf("first expiry, uuid-a still lasting: %v", err)
 	}
-	if err := us.CreateAdminUser(ctx, "uuid-b", "uuid-b", "$2a$12$placeholder", "admin"); err != nil {
-		t.Fatalf("create uuid-b: %v", err)
+	evenLater := later.Add(24 * time.Hour)
+	if err := svc.SetExpiry(ctx, "uuid-b", allPerms(), "uuid-a", &evenLater); !errors.Is(err, service.ErrLastAdmin) {
+		t.Fatalf("second expiry = %v, want ErrLastAdmin", err)
 	}
-
-	past := time.Now().Add(-time.Hour)
-	if err := us.SetAdminUserExpiry(ctx, "uuid-a", &past); err != nil {
-		t.Fatalf("expire uuid-a: %v", err)
+	if err := svc.AssignRole(ctx, "uuid-b", allPerms(), "uuid-a", "operator"); !errors.Is(err, service.ErrLastAdmin) {
+		t.Fatalf("demoting the lasting admin = %v, want ErrLastAdmin", err)
 	}
-
-	// Now uuid-b is the only qualifying admin. Disabling uuid-b must fail.
-	svc2, _, _, _ := newAdminUserSvc(t)
-	// Re-wire on same DB — use a fresh svc against the same us.
-	_ = svc2 // svc2 uses a different in-memory DB; re-use the store directly.
-
-	// Use the store to verify the count is 1 (only uuid-b qualifies).
-	n, err := us.CountEnabledAdminsWithRole(ctx, "admin")
-	if err != nil {
-		t.Fatalf("CountEnabledAdminsWithRole: %v", err)
-	}
-	if n != 1 {
-		t.Fatalf("expected 1 qualifying admin (uuid-a expired), got %d", n)
+	if err := svc.Archive(ctx, "uuid-a", "uuid-b", allPerms()); !errors.Is(err, service.ErrLastAdmin) {
+		t.Fatalf("archiving the lasting admin = %v, want ErrLastAdmin", err)
 	}
 }
 

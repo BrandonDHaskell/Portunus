@@ -12,8 +12,8 @@ var (
 	// archive of an archived account and a restore of one that is not.
 	ErrAdminUserAlreadyArchived = errors.New("account is already archived")
 	ErrAdminUserNotArchived     = errors.New("account is not archived")
-	// ErrLastActiveAdmin refuses archiving the last active, unexpired
-	// account that holds the protected role.
+	// ErrLastActiveAdmin refuses archiving the last active account with no
+	// expiry that holds the protected role (see CountLastingAdmins).
 	ErrLastActiveAdmin = errors.New("the last active admin cannot be archived")
 )
 
@@ -67,7 +67,7 @@ type AdminUserStore interface {
 
 	// ArchiveAdminUser archives an account, recording who and when. When the
 	// account holds protectRole, it is refused with ErrLastActiveAdmin if no
-	// other active, unexpired account holds it, checked inside the same
+	// other active account with no expiry holds it, checked inside the same
 	// write. Returns ErrNotFound or ErrAdminUserAlreadyArchived.
 	ArchiveAdminUser(ctx context.Context, uuid, archivedByUUID, protectRole string) error
 
@@ -85,8 +85,12 @@ type AdminUserStore interface {
 	// AnyAdminExists returns true if at least one admin_user row exists.
 	AnyAdminExists(ctx context.Context) (bool, error)
 
-	// CountEnabledAdminsWithRole returns the number of admin users with the given
-	// role that are not archived AND not yet expired. Used to enforce the last-admin
-	// protection invariant across enable/disable, role-change, and expiry-set paths.
-	CountEnabledAdminsWithRole(ctx context.Context, roleID string) (int, error)
+	// CountLastingAdmins returns how many accounts other than excludeUUID hold
+	// roleID, are not archived and have no expiry: the ones that keep the
+	// console administrable however long it runs. The last-admin rule needs
+	// one to remain after archiving, demoting or setting an expiry on an
+	// admin; counting accounts that merely have not expired yet would let two
+	// admins give each other dates and both lapse (SRV-RBAC-01). Call it
+	// inside the write it guards (DB-BL-03).
+	CountLastingAdmins(ctx context.Context, roleID, excludeUUID string) (int, error)
 }

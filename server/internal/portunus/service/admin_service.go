@@ -123,7 +123,8 @@ var adminAuditReasons = []auditReason{
 	{ErrModuleTypeMismatch, "module_type_mismatch"},
 }
 
-func (s *AdminService) audit(ctx context.Context, actorUUID, action, resourceType, resourceID string, err error, details map[string]any) {
+// adminEntry is the audit entry for a module or door action and its outcome.
+func adminEntry(actorUUID, action, resourceType, resourceID string, err error, details map[string]any) store.AuditEntry {
 	result, reason := resultOf(err, adminAuditReasons...)
 	if reason != "" {
 		if details == nil {
@@ -131,14 +132,14 @@ func (s *AdminService) audit(ctx context.Context, actorUUID, action, resourceTyp
 		}
 		details["reason"] = reason
 	}
-	writeAudit(ctx, s.auditStore, store.AuditEntry{
+	return store.AuditEntry{
 		ActorUUID:    actorUUID,
 		Action:       action,
 		ResourceType: resourceType,
 		ResourceID:   strings.TrimSpace(resourceID),
 		Result:       result,
 		Details:      auditDetails(details),
-	})
+	}
 }
 
 // ── Modules ─────────────────────────────────────────────────────────────────
@@ -148,14 +149,23 @@ func (s *AdminService) audit(ctx context.Context, actorUUID, action, resourceTyp
 // provisioning console has no door, only a human-readable location. Moving
 // hardware means revoking this module and commissioning the new one.
 func (s *AdminService) CommissionModule(ctx context.Context, moduleID string, req types.CommissionModuleRequest, actorUUID string) (*types.ModuleInfo, error) {
-	info, err := s.commissionModule(ctx, moduleID, req)
-	s.audit(ctx, actorUUID, ActionModuleCommission, "module", moduleID, err, map[string]any{
-		"door_id":      strings.TrimSpace(req.DoorID),
-		"module_type":  strings.TrimSpace(req.ModuleType),
-		"display_name": strings.TrimSpace(req.DisplayName),
-		"location":     strings.TrimSpace(req.Location),
+	var info *types.ModuleInfo
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		info, err = s.commissionModule(ctx, moduleID, req)
+		return err
+	}, func(err error) []store.AuditEntry {
+		return []store.AuditEntry{adminEntry(actorUUID, ActionModuleCommission, "module", moduleID, err, map[string]any{
+			"door_id":      strings.TrimSpace(req.DoorID),
+			"module_type":  strings.TrimSpace(req.ModuleType),
+			"display_name": strings.TrimSpace(req.DisplayName),
+			"location":     strings.TrimSpace(req.Location),
+		})}
 	})
-	return info, err
+	if err != nil {
+		return nil, err
+	}
+	return info, nil
 }
 
 func (s *AdminService) commissionModule(ctx context.Context, moduleID string, req types.CommissionModuleRequest) (*types.ModuleInfo, error) {
@@ -233,14 +243,26 @@ func (s *AdminService) UpdateModuleDetails(ctx context.Context, moduleID string,
 		DisplayName: strings.TrimSpace(req.DisplayName),
 		Location:    strings.TrimSpace(req.Location),
 	}
-	auditDetails := map[string]any{"display_name": details.DisplayName, "location": details.Location}
-	info, prev, err := s.updateModuleDetails(ctx, moduleID, details)
-	if err == nil {
-		auditDetails["previous_display_name"] = prev.DisplayName
-		auditDetails["previous_location"] = prev.Location
+	var (
+		info *types.ModuleInfo
+		prev store.ModuleDetails
+	)
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		info, prev, err = s.updateModuleDetails(ctx, moduleID, details)
+		return err
+	}, func(err error) []store.AuditEntry {
+		d := map[string]any{"display_name": details.DisplayName, "location": details.Location}
+		if err == nil {
+			d["previous_display_name"] = prev.DisplayName
+			d["previous_location"] = prev.Location
+		}
+		return []store.AuditEntry{adminEntry(actorUUID, ActionModuleUpdateDetails, "module", moduleID, err, d)}
+	})
+	if err != nil {
+		return nil, err
 	}
-	s.audit(ctx, actorUUID, ActionModuleUpdateDetails, "module", moduleID, err, auditDetails)
-	return info, err
+	return info, nil
 }
 
 func (s *AdminService) updateModuleDetails(ctx context.Context, moduleID string, details store.ModuleDetails) (*types.ModuleInfo, store.ModuleDetails, error) {
@@ -300,9 +322,11 @@ func (s *AdminService) GetModule(ctx context.Context, moduleID string) (*types.M
 // unknown_module and its ID can never be commissioned again. Grants are on
 // doors, so revoking a module changes no credential's access.
 func (s *AdminService) RevokeModule(ctx context.Context, moduleID, actorUUID string) error {
-	err := s.revokeModule(ctx, moduleID)
-	s.audit(ctx, actorUUID, ActionModuleRevoke, "module", moduleID, err, nil)
-	return err
+	return audited(ctx, s.auditStore, func(ctx context.Context) error {
+		return s.revokeModule(ctx, moduleID)
+	}, func(err error) []store.AuditEntry {
+		return []store.AuditEntry{adminEntry(actorUUID, ActionModuleRevoke, "module", moduleID, err, nil)}
+	})
 }
 
 func (s *AdminService) revokeModule(ctx context.Context, moduleID string) error {
@@ -328,20 +352,30 @@ func (s *AdminService) revokeModule(ctx context.Context, moduleID string) error 
 // its door and is revoked for good. A failure leaves both as they were.
 func (s *AdminService) ReplaceModule(ctx context.Context, oldID, newID, actorUUID string) (*types.ModuleInfo, error) {
 	oldID, newID = strings.TrimSpace(oldID), strings.TrimSpace(newID)
-	old, err := s.replaceModule(ctx, oldID, newID)
-	details := map[string]any{"new_module_id": newID}
-	if old != nil {
-		details["door_id"], details["location"] = old.DoorID, old.Location
-	}
-	s.audit(ctx, actorUUID, ActionModuleReplace, "module", oldID, err, details)
+	var old *store.ModuleRecord
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		old, err = s.replaceModule(ctx, oldID, newID)
+		return err
+	}, func(err error) []store.AuditEntry {
+		details := map[string]any{"new_module_id": newID}
+		if old != nil {
+			details["door_id"], details["location"] = old.DoorID, old.Location
+		}
+		es := []store.AuditEntry{adminEntry(actorUUID, ActionModuleReplace, "module", oldID, err, details)}
+		if err != nil {
+			return es
+		}
+		return append(es,
+			adminEntry(actorUUID, ActionModuleCommission, "module", newID, nil, map[string]any{
+				"door_id": old.DoorID, "module_type": string(old.ModuleType),
+				"display_name": old.DisplayName, "location": old.Location, "replaces": oldID,
+			}),
+			adminEntry(actorUUID, ActionModuleRevoke, "module", oldID, nil, map[string]any{"replaced_by": newID}))
+	})
 	if err != nil {
 		return nil, err
 	}
-	s.audit(ctx, actorUUID, ActionModuleCommission, "module", newID, nil, map[string]any{
-		"door_id": old.DoorID, "module_type": string(old.ModuleType),
-		"display_name": old.DisplayName, "location": old.Location, "replaces": oldID,
-	})
-	s.audit(ctx, actorUUID, ActionModuleRevoke, "module", oldID, nil, map[string]any{"replaced_by": newID})
 
 	rec, err := s.moduleStore.GetModule(ctx, newID)
 	if err != nil {
@@ -419,9 +453,19 @@ func HashCardUID(rawUID []byte, secret []byte) []byte {
 
 // RegisterDoor creates a door.
 func (s *AdminService) RegisterDoor(ctx context.Context, req types.RegisterDoorRequest, actorUUID string) (*types.DoorInfo, error) {
-	info, err := s.registerDoor(ctx, req)
-	s.audit(ctx, actorUUID, ActionDoorRegister, "door", req.DoorID, err, map[string]any{"name": strings.TrimSpace(req.Name)})
-	return info, err
+	var info *types.DoorInfo
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		info, err = s.registerDoor(ctx, req)
+		return err
+	}, func(err error) []store.AuditEntry {
+		return []store.AuditEntry{adminEntry(actorUUID, ActionDoorRegister, "door", req.DoorID, err,
+			map[string]any{"name": strings.TrimSpace(req.Name)})}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return info, nil
 }
 
 func (s *AdminService) registerDoor(ctx context.Context, req types.RegisterDoorRequest) (*types.DoorInfo, error) {
@@ -479,19 +523,35 @@ func (s *AdminService) GetDoor(ctx context.Context, doorID string) (*types.DoorI
 // is bound to it; every active grant on the door is revoked in the same
 // transaction and kept as history. The door ID is never reused.
 func (s *AdminService) RetireDoor(ctx context.Context, doorID, actorUUID string) (int, error) {
-	n, demoted, err := s.retireDoor(ctx, doorID, actorUUID)
-	var details map[string]any
-	if err == nil {
-		details = map[string]any{"revoked_grants": n}
+	var (
+		n       int
+		demoted []string
+	)
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		n, demoted, err = s.retireDoor(ctx, doorID, actorUUID)
+		return err
+	}, func(err error) []store.AuditEntry {
+		var details map[string]any
+		if err == nil {
+			details = map[string]any{"revoked_grants": n}
+		}
+		es := []store.AuditEntry{adminEntry(actorUUID, ActionDoorRetire, "door", doorID, err, details)}
+		if err != nil {
+			return es
+		}
+		// A credential waiting for its first scan that lost its only door goes
+		// back to waiting for one.
+		for _, m := range demoted {
+			es = append(es, credentialStateEntry(actorUUID, m,
+				store.CredentialStatePendingPermission, store.CredentialStateCreated, stateWhyDoorRetired))
+		}
+		return es
+	})
+	if err != nil {
+		return 0, err
 	}
-	s.audit(ctx, actorUUID, ActionDoorRetire, "door", doorID, err, details)
-	// A credential waiting for its first scan that lost its only door goes back
-	// to waiting for one.
-	for _, m := range demoted {
-		recordCredentialState(ctx, s.auditStore, actorUUID, m,
-			store.CredentialStatePendingPermission, store.CredentialStateCreated, stateWhyDoorRetired)
-	}
-	return n, err
+	return n, nil
 }
 
 func (s *AdminService) retireDoor(ctx context.Context, doorID, actorUUID string) (int, []string, error) {

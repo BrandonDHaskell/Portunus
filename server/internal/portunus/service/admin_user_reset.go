@@ -21,29 +21,27 @@ var ErrResetOwnPassword = errors.New("use Change Password for your own account")
 // reset their own account, nor one holding a permission they do not. The
 // audit entry never contains the password.
 func (s *AdminUserService) ResetPassword(ctx context.Context, callerUUID string, callerPerms map[string]struct{}, targetUUID string) (string, error) {
-	fail := func(reason string, err error) (string, error) {
-		s.recordAudit(ctx, callerUUID, ActionAdminUserPasswordReset, targetUUID, "failure",
-			auditDetails(map[string]any{"reason": reason}))
+	password, hash, err := newTemporaryPassword()
+	if err != nil {
 		return "", err
 	}
-	if targetUUID == callerUUID {
-		return fail("own_account", ErrResetOwnPassword)
-	}
-	target, err := s.loadTargetWithinCaller(ctx, targetUUID, callerPerms)
-	switch {
-	case errors.Is(err, ErrAdminUserNotFound):
-		return fail("not_found", err)
-	case errors.Is(err, ErrTargetOutranksCaller):
-		return fail("target_outranks_caller", err)
-	case err != nil:
-		return fail("error", err)
-	}
-	password, err := s.resetPassword(ctx, target.UUID)
+	err = s.auditedAccount(ctx, callerUUID, ActionAdminUserPasswordReset, targetUUID, func(ctx context.Context) error {
+		if targetUUID == callerUUID {
+			return ErrResetOwnPassword
+		}
+		if _, err := s.loadTargetWithinCaller(ctx, targetUUID, callerPerms); err != nil {
+			return err
+		}
+		return s.setTemporaryPassword(ctx, targetUUID, hash)
+	}, func(err error) map[string]any {
+		if err != nil {
+			return nil
+		}
+		return map[string]any{"sessions_ended": true}
+	})
 	if err != nil {
-		return fail("error", err)
+		return "", err
 	}
-	s.recordAudit(ctx, callerUUID, ActionAdminUserPasswordReset, target.UUID, "success",
-		auditDetails(map[string]any{"sessions_ended": true}))
 	return password, nil
 }
 
@@ -67,20 +65,22 @@ type HostResetResult struct {
 // actor. With enable it also restores an archived account and clears an
 // expiry that has passed, so the account can sign in again.
 func (s *AdminUserService) ResetPasswordFromHost(ctx context.Context, actor HostActor, username string, enable bool) (HostResetResult, error) {
-	details := map[string]any{"os_user": actor.OSUser, "host": actor.Host, "username": username}
+	password, hash, err := newTemporaryPassword()
+	if err != nil {
+		return HostResetResult{}, err
+	}
 	var res HostResetResult
-	var resourceID string
-	err := func() error {
+	err = audited(ctx, s.auditStore, func(ctx context.Context) error {
+		res = HostResetResult{Password: password}
 		user, err := s.users.GetAdminUserByUsername(ctx, username)
 		if err != nil {
 			if errors.Is(err, store.ErrNotFound) {
-				details["reason"] = "not_found"
 				return ErrAdminUserNotFound
 			}
 			return fmt.Errorf("load user: %w", err)
 		}
-		resourceID, res.AdminUUID = user.UUID, user.UUID
-		if res.Password, err = s.resetPassword(ctx, user.UUID); err != nil {
+		res.AdminUUID = user.UUID
+		if err := s.setTemporaryPassword(ctx, user.UUID, hash); err != nil {
 			return err
 		}
 		if enable && user.Archived {
@@ -96,25 +96,14 @@ func (s *AdminUserService) ResetPasswordFromHost(ctx context.Context, actor Host
 			res.ExpiryCleared = true
 		}
 		return nil
-	}()
-	result := "success"
-	if err != nil {
-		result = "failure"
-		if details["reason"] == nil {
-			details["reason"] = "error"
+	}, func(err error) []store.AuditEntry {
+		d := map[string]any{"os_user": actor.OSUser, "host": actor.Host, "username": username}
+		if err == nil {
+			d["sessions_ended"], d["restored"], d["expiry_cleared"] = true, res.Restored, res.ExpiryCleared
 		}
-	} else {
-		details["sessions_ended"] = true
-		details["restored"] = res.Restored
-		details["expiry_cleared"] = res.ExpiryCleared
-	}
-	writeAudit(ctx, s.auditStore, store.AuditEntry{
-		ActorType:    store.ActorTypeCLI,
-		Action:       ActionAdminUserPasswordReset,
-		ResourceType: "admin_user",
-		ResourceID:   resourceID,
-		Result:       result,
-		Details:      auditDetails(details),
+		e := accountEntry("", ActionAdminUserPasswordReset, res.AdminUUID, err, d)
+		e.ActorType = store.ActorTypeCLI
+		return []store.AuditEntry{e}
 	})
 	if err != nil {
 		return HostResetResult{}, err
@@ -122,28 +111,35 @@ func (s *AdminUserService) ResetPasswordFromHost(ctx context.Context, actor Host
 	return res, nil
 }
 
-// resetPassword sets a fresh temporary password, forced to change, and ends
-// every session of the account so nobody stays signed in on the old one.
-func (s *AdminUserService) resetPassword(ctx context.Context, adminUUID string) (string, error) {
+// newTemporaryPassword makes a fresh temporary password and its hash. It
+// runs before the write: bcrypt is slow, and the write holds the only writer.
+func newTemporaryPassword() (password, hash string, err error) {
+	password, err = generateRandomPassword()
+	if err != nil {
+		return "", "", fmt.Errorf("reset password: generate: %w", err)
+	}
+	h, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
+	if err != nil {
+		return "", "", fmt.Errorf("reset password: hash: %w", err)
+	}
+	return password, string(h), nil
+}
+
+// setTemporaryPassword stores a temporary password hash, forced to change,
+// and ends every session of the account so nobody stays signed in on the old
+// password.
+func (s *AdminUserService) setTemporaryPassword(ctx context.Context, adminUUID, hash string) error {
 	if s.sessions == nil {
-		return "", errors.New("reset password: no session store wired")
+		return errors.New("reset password: no session store wired")
 	}
-	password, err := generateRandomPassword()
-	if err != nil {
-		return "", fmt.Errorf("reset password: generate: %w", err)
-	}
-	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
-	if err != nil {
-		return "", fmt.Errorf("reset password: hash: %w", err)
-	}
-	if err := s.users.ResetPassword(ctx, adminUUID, string(hash)); err != nil {
+	if err := s.users.ResetPassword(ctx, adminUUID, hash); err != nil {
 		if errors.Is(err, store.ErrNotFound) {
-			return "", ErrAdminUserNotFound
+			return ErrAdminUserNotFound
 		}
-		return "", fmt.Errorf("reset password: %w", err)
+		return fmt.Errorf("reset password: %w", err)
 	}
 	if err := s.sessions.DeleteSessionsForAdmin(ctx, adminUUID); err != nil {
-		return "", fmt.Errorf("reset password: end sessions: %w", err)
+		return fmt.Errorf("reset password: end sessions: %w", err)
 	}
-	return password, nil
+	return nil
 }

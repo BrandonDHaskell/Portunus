@@ -65,22 +65,31 @@ var roleAuditReasons = []auditReason{
 	{ErrRoleNameInvalid, "invalid_name"},
 }
 
-// recordAudit records a role action and its outcome.
-func (s *RoleService) recordAudit(ctx context.Context, actorUUID, action, roleID string, err error, details map[string]any) {
-	result, reason := resultOf(err, roleAuditReasons...)
-	if reason != "" {
-		if details == nil {
-			details = map[string]any{}
+// audited runs a role change and records action with it (see the package
+// func audited). details builds the entry's details for the outcome.
+func (s *RoleService) audited(ctx context.Context, actorUUID, action, roleID string,
+	change func(ctx context.Context) error, details func(err error) map[string]any,
+) error {
+	return audited(ctx, s.audit, change, func(err error) []store.AuditEntry {
+		var d map[string]any
+		if details != nil {
+			d = details(err)
 		}
-		details["reason"] = reason
-	}
-	writeAudit(ctx, s.audit, store.AuditEntry{
-		ActorUUID:    actorUUID,
-		Action:       action,
-		ResourceType: "role",
-		ResourceID:   roleID,
-		Details:      auditDetails(details),
-		Result:       result,
+		result, reason := resultOf(err, roleAuditReasons...)
+		if reason != "" {
+			if d == nil {
+				d = map[string]any{}
+			}
+			d["reason"] = reason
+		}
+		return []store.AuditEntry{{
+			ActorUUID:    actorUUID,
+			Action:       action,
+			ResourceType: "role",
+			ResourceID:   roleID,
+			Details:      auditDetails(d),
+			Result:       result,
+		}}
 	})
 }
 
@@ -91,11 +100,18 @@ func NewRoleService(roles store.RoleStore, audit store.AuditStore) *RoleService 
 // CreateRole creates a new non-system role.  The role_id is derived from the
 // name (lowercase, spaces → underscores, non-alnum stripped).
 func (s *RoleService) CreateRole(ctx context.Context, actorUUID, name, description string) (*RoleInfo, error) {
-	info, err := s.createRole(ctx, name, description)
-	roleID := nameToRoleID(strings.TrimSpace(name))
-	s.recordAudit(ctx, actorUUID, ActionRoleCreate, roleID, err,
-		map[string]any{"name": strings.TrimSpace(name), "description": strings.TrimSpace(description)})
-	return info, err
+	var info *RoleInfo
+	err := s.audited(ctx, actorUUID, ActionRoleCreate, nameToRoleID(strings.TrimSpace(name)), func(ctx context.Context) error {
+		var err error
+		info, err = s.createRole(ctx, name, description)
+		return err
+	}, func(error) map[string]any {
+		return map[string]any{"name": strings.TrimSpace(name), "description": strings.TrimSpace(description)}
+	})
+	if err != nil {
+		return nil, err
+	}
+	return info, nil
 }
 
 func (s *RoleService) createRole(ctx context.Context, name, description string) (*RoleInfo, error) {
@@ -176,13 +192,17 @@ func (s *RoleService) GetRole(ctx context.Context, roleID string) (*RoleInfo, er
 // UpdateRole renames a role or changes its description. The audit entry
 // records the previous values alongside the new ones.
 func (s *RoleService) UpdateRole(ctx context.Context, actorUUID, roleID, name, description string) error {
-	details := map[string]any{"name": strings.TrimSpace(name), "description": strings.TrimSpace(description)}
-	if prev, err := s.roles.GetRole(ctx, roleID); err == nil {
-		details["previous_name"], details["previous_description"] = prev.Name, prev.Description
-	}
-	err := s.updateRole(ctx, roleID, name, description)
-	s.recordAudit(ctx, actorUUID, ActionRoleUpdate, roleID, err, details)
-	return err
+	var prev *store.RoleRecord
+	return s.audited(ctx, actorUUID, ActionRoleUpdate, roleID, func(ctx context.Context) error {
+		prev, _ = s.roles.GetRole(ctx, roleID)
+		return s.updateRole(ctx, roleID, name, description)
+	}, func(error) map[string]any {
+		d := map[string]any{"name": strings.TrimSpace(name), "description": strings.TrimSpace(description)}
+		if prev != nil {
+			d["previous_name"], d["previous_description"] = prev.Name, prev.Description
+		}
+		return d
+	})
 }
 
 func (s *RoleService) updateRole(ctx context.Context, roleID, name, description string) error {
@@ -204,34 +224,50 @@ func (s *RoleService) updateRole(ctx context.Context, roleID, name, description 
 // assigned or changed, and can be restored. A refusal because accounts hold
 // the role records how many do.
 func (s *RoleService) ArchiveRole(ctx context.Context, actorUUID, roleID string) error {
-	details := map[string]any{}
-	if prev, err := s.roles.GetRole(ctx, roleID); err == nil {
-		details["name"] = prev.Name
-	}
-	holders, err := s.roles.ArchiveRole(ctx, roleID, actorUUID)
-	if errors.Is(err, store.ErrNotFound) {
-		err = ErrRoleNotFound
-	}
-	if errors.Is(err, store.ErrRoleInUse) {
-		details["holders"] = holders
-		err = &RoleInUseError{Holders: holders}
-	}
-	s.recordAudit(ctx, actorUUID, ActionRoleArchive, roleID, err, details)
-	return err
+	var (
+		prev    *store.RoleRecord
+		holders int
+	)
+	return s.audited(ctx, actorUUID, ActionRoleArchive, roleID, func(ctx context.Context) error {
+		prev, _ = s.roles.GetRole(ctx, roleID)
+		var err error
+		holders, err = s.roles.ArchiveRole(ctx, roleID, actorUUID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrRoleNotFound
+		}
+		if errors.Is(err, store.ErrRoleInUse) {
+			return &RoleInUseError{Holders: holders}
+		}
+		return err
+	}, func(err error) map[string]any {
+		d := map[string]any{}
+		if prev != nil {
+			d["name"] = prev.Name
+		}
+		if errors.Is(err, store.ErrRoleInUse) {
+			d["holders"] = holders
+		}
+		return d
+	})
 }
 
 // RestoreRole un-archives a role, so it can be assigned and changed again.
 func (s *RoleService) RestoreRole(ctx context.Context, actorUUID, roleID string) error {
-	details := map[string]any{}
-	if prev, err := s.roles.GetRole(ctx, roleID); err == nil {
-		details["name"] = prev.Name
-	}
-	err := s.roles.RestoreRole(ctx, roleID, actorUUID)
-	if errors.Is(err, store.ErrNotFound) {
-		err = ErrRoleNotFound
-	}
-	s.recordAudit(ctx, actorUUID, ActionRoleRestore, roleID, err, details)
-	return err
+	var prev *store.RoleRecord
+	return s.audited(ctx, actorUUID, ActionRoleRestore, roleID, func(ctx context.Context) error {
+		prev, _ = s.roles.GetRole(ctx, roleID)
+		err := s.roles.RestoreRole(ctx, roleID, actorUUID)
+		if errors.Is(err, store.ErrNotFound) {
+			return ErrRoleNotFound
+		}
+		return err
+	}, func(error) map[string]any {
+		d := map[string]any{}
+		if prev != nil {
+			d["name"] = prev.Name
+		}
+		return d
+	})
 }
 
 // RoleInUseError refuses archiving a role that console accounts hold. It
@@ -250,15 +286,20 @@ func (e *RoleInUseError) Unwrap() error { return store.ErrRoleInUse }
 // SetPermissions replaces a role's permissions. The audit entry records
 // which were added and which removed.
 func (s *RoleService) SetPermissions(ctx context.Context, actorUUID string, callerPerms map[string]struct{}, roleID string, permissions []string) error {
-	prev, prevErr := s.roles.GetRolePermissions(ctx, roleID)
-	err := s.setPermissions(ctx, callerPerms, roleID, permissions)
-	var details map[string]any
-	if err == nil && prevErr == nil {
+	var prev []string
+	return s.audited(ctx, actorUUID, ActionRolePermissionsSet, roleID, func(ctx context.Context) error {
+		var err error
+		if prev, err = s.roles.GetRolePermissions(ctx, roleID); err != nil {
+			return fmt.Errorf("set permissions: load current: %w", err)
+		}
+		return s.setPermissions(ctx, callerPerms, roleID, permissions)
+	}, func(err error) map[string]any {
+		if err != nil {
+			return nil
+		}
 		added, removed := permissionDiff(prev, permissions)
-		details = map[string]any{"added": added, "removed": removed}
-	}
-	s.recordAudit(ctx, actorUUID, ActionRolePermissionsSet, roleID, err, details)
-	return err
+		return map[string]any{"added": added, "removed": removed}
+	})
 }
 
 // permissionDiff returns the permissions in next but not prev, and in prev

@@ -4,7 +4,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"sync"
+	"sync/atomic"
+	"time"
+
+	"modernc.org/sqlite"
+	sqlite3 "modernc.org/sqlite/lib"
 )
 
 // ErrWorkerClosed is returned by Do once Close has been called.
@@ -47,7 +53,20 @@ func (w *Worker) Close() {
 	<-w.done
 }
 
+// Do runs fn in a write transaction on the worker goroutine and commits it
+// when fn returns nil.
+//
+// Called with a ctx that fn itself received, Do runs inside that same
+// transaction under a savepoint instead of queueing (which would deadlock the
+// single worker). That is how a service makes a change and its audit entry
+// one atomic write: the outer fn calls ordinary store methods, and their
+// writes join the outer transaction. An error from the nested fn rolls back
+// only its own savepoint; the outer fn decides whether to fail the whole
+// transaction.
 func (w *Worker) Do(ctx context.Context, fn TxFn) error {
+	if tx := txFrom(ctx); tx != nil {
+		return nested(ctx, tx, fn)
+	}
 	select {
 	case <-w.quit:
 		return ErrWorkerClosed
@@ -107,16 +126,100 @@ func (w *Worker) loop() {
 	}
 }
 
+// busyRetries is how many more times run tries a transaction that SQLite
+// refused as busy or locked (another process, such as the host reset tool,
+// holding the write lock past busy_timeout) before failing it.
+const busyRetries = 3
+
+// busyBackoff is the pause before the first retry; it doubles each time.
+var busyBackoff = 50 * time.Millisecond
+
 func (w *Worker) run(j job) {
+	var err error
+	backoff := busyBackoff
+	for attempt := 0; ; attempt++ {
+		err = w.attempt(j)
+		if err == nil || attempt == busyRetries || !isBusy(err) || j.ctx.Err() != nil {
+			break
+		}
+		time.Sleep(backoff)
+		backoff *= 2
+	}
+	j.ch <- err
+}
+
+// attempt runs one try of j's transaction. fn may run more than once, so it
+// must not keep effects outside the transaction from an attempt that failed.
+func (w *Worker) attempt(j job) error {
 	tx, err := w.db.BeginTx(j.ctx, nil)
 	if err != nil {
-		j.ch <- err
-		return
+		return err
 	}
-	if err := j.fn(j.ctx, tx); err != nil {
+	if err := j.fn(withTx(j.ctx, tx), tx); err != nil {
 		_ = tx.Rollback()
-		j.ch <- err
-		return
+		return err
 	}
-	j.ch <- tx.Commit()
+	return tx.Commit()
+}
+
+// isBusy reports whether err is SQLite refusing the write for a lock held
+// elsewhere, which a later try can succeed past.
+func isBusy(err error) bool {
+	var se *sqlite.Error
+	if !errors.As(err, &se) {
+		return false
+	}
+	switch se.Code() & 0xff {
+	case sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED:
+		return true
+	}
+	return false
+}
+
+type txKey struct{}
+
+func withTx(ctx context.Context, tx *sql.Tx) context.Context {
+	return context.WithValue(ctx, txKey{}, tx)
+}
+
+func txFrom(ctx context.Context) *sql.Tx {
+	tx, _ := ctx.Value(txKey{}).(*sql.Tx)
+	return tx
+}
+
+var savepointSeq atomic.Uint64
+
+func nested(ctx context.Context, tx *sql.Tx, fn TxFn) error {
+	name := fmt.Sprintf("sp%d", savepointSeq.Add(1))
+	if _, err := tx.ExecContext(ctx, "SAVEPOINT "+name); err != nil {
+		return err
+	}
+	if err := fn(ctx, tx); err != nil {
+		_, rbErr := tx.ExecContext(ctx, "ROLLBACK TO "+name)
+		if rbErr == nil {
+			_, rbErr = tx.ExecContext(ctx, "RELEASE "+name)
+		}
+		return errors.Join(err, rbErr)
+	}
+	_, err := tx.ExecContext(ctx, "RELEASE "+name)
+	return err
+}
+
+// Querier is what a store reads through: the pool, or the write transaction
+// the call is running inside.
+type Querier interface {
+	ExecContext(ctx context.Context, query string, args ...any) (sql.Result, error)
+	QueryContext(ctx context.Context, query string, args ...any) (*sql.Rows, error)
+	QueryRowContext(ctx context.Context, query string, args ...any) *sql.Row
+}
+
+// Reader returns the transaction ctx runs inside, or pool when there is none.
+// Store reads go through it so a read inside a write transaction sees that
+// transaction's own changes and does not wait on the pool's only connection,
+// which the transaction holds.
+func Reader(ctx context.Context, pool *sql.DB) Querier {
+	if tx := txFrom(ctx); tx != nil {
+		return tx
+	}
+	return pool
 }

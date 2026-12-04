@@ -61,6 +61,8 @@ var auditActionTexts = map[string]string{
 	service.ActionAdminUserPasswordChange:     "Changed password",
 	service.ActionAdminUserPasswordReset:      "Reset password",
 	service.ActionAdminUserLogout:             "Signed out",
+	service.ActionAdminUserLogin:              "Signed in",
+	service.ActionAdminUserLoginFailed:        "Sign-in refused",
 }
 
 func auditActionText(action string) string {

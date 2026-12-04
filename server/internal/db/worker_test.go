@@ -8,6 +8,7 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
 	_ "modernc.org/sqlite"
 
@@ -149,5 +150,107 @@ func TestWorker_CloseDrainsQueuedJobs(t *testing.T) {
 	w.Close()
 	if got := readCounter(t, conn); got != 20 {
 		t.Fatalf("counter = %d, want 20", got)
+	}
+}
+
+// A Do made with the ctx an outer Do gave its fn runs inside that same
+// transaction instead of queueing behind it (which would deadlock the one
+// worker). A nested failure undoes only its own writes, and the whole
+// transaction still commits or rolls back as one.
+func TestWorker_NestedDoJoinsTheTransaction(t *testing.T) {
+	conn := memDB(t)
+	w := db.NewWorker(conn)
+	defer w.Close()
+	add := func(n int) db.TxFn {
+		return func(ctx context.Context, tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, `UPDATE counter SET n = n + ?`, n)
+			return err
+		}
+	}
+	errNested := errors.New("nested refused")
+
+	err := w.Do(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		if err := w.Do(ctx, add(1)); err != nil {
+			return err
+		}
+		failed := w.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+			if err := add(100)(ctx, tx); err != nil {
+				return err
+			}
+			return errNested
+		})
+		if !errors.Is(failed, errNested) {
+			t.Errorf("nested failure = %v, want errNested", failed)
+		}
+		// Reads through Reader see this transaction's own writes.
+		var v int
+		if err := db.Reader(ctx, conn).QueryRowContext(ctx, `SELECT n FROM counter`).Scan(&v); err != nil {
+			return err
+		}
+		if v != 1 {
+			t.Errorf("read inside the transaction = %d, want 1", v)
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatalf("Do: %v", err)
+	}
+	if got := readCounter(t, conn); got != 1 {
+		t.Fatalf("counter = %d, want 1 (nested failure undone, the rest kept)", got)
+	}
+
+	errOuter := errors.New("outer refused")
+	err = w.Do(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		if err := w.Do(ctx, add(5)); err != nil {
+			return err
+		}
+		return errOuter
+	})
+	if !errors.Is(err, errOuter) || readCounter(t, conn) != 1 {
+		t.Fatalf("outer failure: err %v, counter %d; want errOuter and 1", err, readCounter(t, conn))
+	}
+}
+
+// A write refused because another process holds the database's write lock is
+// tried again, so a short lock (the host reset tool, a backup) does not fail
+// a console change.
+func TestWorker_RetriesWhileBusy(t *testing.T) {
+	path := t.TempDir() + "/busy.db"
+	open := func() *sql.DB {
+		c, err := sql.Open("sqlite", "file:"+path+"?_pragma=journal_mode(WAL)")
+		if err != nil {
+			t.Fatal(err)
+		}
+		c.SetMaxOpenConns(1)
+		t.Cleanup(func() { c.Close() })
+		return c
+	}
+	conn, other := open(), open()
+	if _, err := conn.Exec(`CREATE TABLE counter (n INTEGER NOT NULL); INSERT INTO counter VALUES (0);`); err != nil {
+		t.Fatal(err)
+	}
+	holder, err := other.Begin()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := holder.Exec(`UPDATE counter SET n = 10`); err != nil {
+		t.Fatal(err)
+	}
+	go func() {
+		time.Sleep(80 * time.Millisecond)
+		_ = holder.Commit()
+	}()
+
+	w := db.NewWorker(conn)
+	defer w.Close()
+	err = w.Do(context.Background(), func(ctx context.Context, tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, `UPDATE counter SET n = n + 1`)
+		return err
+	})
+	if err != nil {
+		t.Fatalf("Do while another connection held the lock: %v", err)
+	}
+	if got := readCounter(t, conn); got != 11 {
+		t.Fatalf("counter = %d, want 11", got)
 	}
 }

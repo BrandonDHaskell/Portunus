@@ -124,8 +124,9 @@ func TestAuditLog_Filters(t *testing.T) {
 	if got := q(url.Values{"resource_type": {"module"}, "resource": {"ac-0000000000a1"}}); len(got) != 1 || got[0].ResourceName != "Main entrance" || got[0].ActorUsername != "admin" {
 		t.Errorf("module entries = %+v", got)
 	}
-	if got := q(url.Values{"actor": {f.adminUUID()}}); len(got) != 3 {
-		t.Errorf("admin's entries = %d, want 3", len(got))
+	// The fixture's three steps, and the admin's sign-in.
+	if got := q(url.Values{"actor": {f.adminUUID()}}); len(got) != 4 {
+		t.Errorf("admin's entries = %d, want 4", len(got))
 	}
 	if got := q(url.Values{"until": {"2001-01-01"}}); len(got) != 0 {
 		t.Errorf("entries before 2001 = %+v", got)

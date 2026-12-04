@@ -24,7 +24,7 @@ func (s *AccessEventStore) ListEventsByCredential(ctx context.Context, credentia
 	if limit <= 0 {
 		limit = 50
 	}
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, `
 SELECT module_id, received_at_ms, requested_at_ms, door_closed,
        credential_hash, decision_granted, decision_reason, decided_at_ms
 FROM access_events
@@ -190,7 +190,7 @@ func (s *AccessEventStore) ListEvents(ctx context.Context, f store.AccessEventFi
 	where, args := eventWhere(f)
 	// where holds only fixed condition text; every value is a bound argument.
 	query := `SELECT ` + eventColumns + ` FROM access_events ` + where + ` ORDER BY access_event_id DESC LIMIT ?` //nolint:gosec // G202: where is built from constant fragments
-	rows, err := s.db.QueryContext(ctx, query, append(args, limit)...)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, query, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("ListEvents query: %w", err)
 	}
@@ -232,7 +232,7 @@ func (s *AccessEventStore) CountEvents(ctx context.Context, f store.AccessEventF
 	where, args := eventWhere(f)
 	var n int
 	query := `SELECT COUNT(*) FROM access_events ` + where //nolint:gosec // G202: where is built from constant fragments
-	if err := s.db.QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
+	if err := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, query, args...).Scan(&n); err != nil {
 		return 0, fmt.Errorf("CountEvents: %w", err)
 	}
 	return n, nil

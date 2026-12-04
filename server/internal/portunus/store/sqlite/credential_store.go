@@ -139,7 +139,7 @@ SELECT ?, g.door_id, ?, ?,
 RETURNING door_id;`
 
 func (s *CredentialStore) GetCredential(ctx context.Context, uuid string) (*store.CredentialRecord, error) {
-	row := s.db.QueryRowContext(ctx, credentialSelectSQL+` WHERE credential_id = ?;`, uuid)
+	row := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, credentialSelectSQL+` WHERE credential_id = ?;`, uuid)
 	rec, err := scanCredentialRow(row)
 	if err == sql.ErrNoRows {
 		return nil, store.ErrNotFound
@@ -148,7 +148,7 @@ func (s *CredentialStore) GetCredential(ctx context.Context, uuid string) (*stor
 }
 
 func (s *CredentialStore) GetCredentialByHash(ctx context.Context, credentialHash []byte) (*store.CredentialRecord, error) {
-	row := s.db.QueryRowContext(ctx, credentialSelectSQL+` WHERE credential_hash = ?;`, credentialHash)
+	row := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, credentialSelectSQL+` WHERE credential_hash = ?;`, credentialHash)
 	rec, err := scanCredentialRow(row)
 	if err == sql.ErrNoRows {
 		return nil, store.ErrNotFound
@@ -157,7 +157,7 @@ func (s *CredentialStore) GetCredentialByHash(ctx context.Context, credentialHas
 }
 
 func (s *CredentialStore) ListCredentials(ctx context.Context) ([]store.CredentialRecord, error) {
-	rows, err := s.db.QueryContext(ctx, credentialSelectSQL+` ORDER BY created_at_ms DESC;`)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, credentialSelectSQL+` ORDER BY created_at_ms DESC;`)
 	if err != nil {
 		return nil, fmt.Errorf("ListCredentials: %w", err)
 	}
@@ -165,7 +165,7 @@ func (s *CredentialStore) ListCredentials(ctx context.Context) ([]store.Credenti
 }
 
 func (s *CredentialStore) ListCreated(ctx context.Context) ([]store.CredentialRecord, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx,
 		credentialSelectSQL+` WHERE lifecycle_state = 'created' ORDER BY created_at_ms ASC;`)
 	if err != nil {
 		return nil, fmt.Errorf("ListCreated: %w", err)

@@ -145,6 +145,14 @@ type failingAuditStore struct{ store.AuditStore }
 
 func (failingAuditStore) RecordAuditEntry(context.Context, store.AuditEntry) error { return errBoom }
 
+// Atomic runs the change, then fails as an entry that cannot be written does.
+func (failingAuditStore) Atomic(ctx context.Context, change func(context.Context) ([]store.AuditEntry, error)) error {
+	if _, err := change(ctx); err != nil {
+		return err
+	}
+	return errBoom
+}
+
 // One failing step must not stop the others: an inactivity sweep that never
 // runs leaves credentials active past their policy.
 func TestExpiryWorker_FailedStepDoesNotSkipTheRest(t *testing.T) {
@@ -152,7 +160,7 @@ func TestExpiryWorker_FailedStepDoesNotSkipTheRest(t *testing.T) {
 	logs := &syncBuffer{}
 	ew := service.NewExpiryWorker(stub, failingAuditStore{}, service.ExpiryWorkerConfig{IntervalMinutes: 60, PendingTTLDays: 7, ArchiveAfterDays: 7}, log.New(logs, "", 0))
 	ew.Start(context.Background())
-	eventually(t, "first sweep finished", func() bool { return strings.Contains(logs.String(), "audit write error") })
+	eventually(t, "first sweep finished", func() bool { return strings.Contains(logs.String(), "stale-created sweep error") })
 	ew.Stop()
 
 	if stub.inactivityCalls.Load() == 0 || stub.repairCalls.Load() == 0 || stub.archiveCalls.Load() == 0 || stub.staleCalls.Load() == 0 {
@@ -160,7 +168,9 @@ func TestExpiryWorker_FailedStepDoesNotSkipTheRest(t *testing.T) {
 			stub.inactivityCalls.Load(), stub.repairCalls.Load(), stub.archiveCalls.Load(), stub.staleCalls.Load())
 	}
 	out := logs.String()
-	for _, want := range []string{"hard-deadline sweep error: boom", "archived 2 credential(s) that never got a door", "audit write error: boom"} {
+	for _, want := range []string{"hard-deadline sweep error: boom",
+		// A change whose audit entry cannot be written is not kept (Q14).
+		"stale-created sweep error: " + service.ErrAuditWrite.Error() + ": boom"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log missing %q:\n%s", want, out)
 		}

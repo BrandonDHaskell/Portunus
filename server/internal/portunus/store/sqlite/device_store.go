@@ -32,7 +32,7 @@ func (s *DeviceStore) IsKnown(ctx context.Context, moduleID string) (bool, error
 	var commissioned sql.NullInt64
 	var revoked sql.NullInt64
 
-	err := s.db.QueryRowContext(ctx, `
+	err := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, `
 SELECT enabled, commissioned_at_ms, revoked_at_ms
 FROM modules
 WHERE module_id = ?;
@@ -52,7 +52,7 @@ WHERE module_id = ?;
 // GetModuleType returns the module_type for an existing module row.
 func (s *DeviceStore) GetModuleType(ctx context.Context, moduleID string) (store.ModuleType, error) {
 	var mt string
-	err := s.db.QueryRowContext(ctx,
+	err := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx,
 		`SELECT module_type FROM modules WHERE module_id = ?;`, moduleID).Scan(&mt)
 	if err == sql.ErrNoRows {
 		return "", store.ErrNotFound

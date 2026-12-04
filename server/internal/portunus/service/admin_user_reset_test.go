@@ -115,7 +115,7 @@ func TestResetPassword_Refusals(t *testing.T) {
 		want                                     error
 	}{
 		{"own account", "uuid-op", "operator", "uuid-op", "own_account", service.ErrResetOwnPassword},
-		{"target holds more", "uuid-op", "operator", "uuid-adm", "target_outranks_caller", service.ErrTargetOutranksCaller},
+		{"target holds more", "uuid-op", "operator", "uuid-adm", "outranks_caller", service.ErrTargetOutranksCaller},
 		{"unknown account", "uuid-adm", "admin", "uuid-nobody", "not_found", service.ErrAdminUserNotFound},
 	} {
 		pw, err := f.svc.ResetPassword(ctx, tt.caller, f.perms(t, tt.callerRole), tt.target)

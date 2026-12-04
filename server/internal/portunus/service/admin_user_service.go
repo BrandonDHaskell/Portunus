@@ -78,41 +78,33 @@ func (s *AdminUserService) CreateUser(ctx context.Context, callerUUID string, ca
 		return nil, fmt.Errorf("role_id is required")
 	}
 
-	// Verify the role exists and may be assigned.
-	if role, err := s.roles.GetRole(ctx, roleID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return nil, fmt.Errorf("role %q not found", roleID)
-		}
-		return nil, fmt.Errorf("create user: verify role: %w", err)
-	} else if role.Archived() {
-		return nil, fmt.Errorf("role %q: %w", roleID, store.ErrRoleArchived)
-	}
-	rolePerms, err := s.roles.GetRolePermissions(ctx, roleID)
-	if err != nil {
-		return nil, fmt.Errorf("create user: load role permissions: %w", err)
-	}
-	for _, p := range rolePerms {
-		if _, ok := callerPerms[p]; !ok {
-			s.recordAudit(ctx, callerUUID, ActionAdminUserCreated, "", "failure", username+":"+roleID)
-			return nil, ErrPermissionSubsetViolation
-		}
-	}
-
+	// Hash before the write: bcrypt is slow, and the write holds the only
+	// writer.
 	hash, err := bcrypt.GenerateFromPassword([]byte(password), bcryptCost)
 	if err != nil {
 		return nil, fmt.Errorf("create user: hash password: %w", err)
 	}
-
 	uuid, err := generateUUID()
 	if err != nil {
 		return nil, fmt.Errorf("create user: generate uuid: %w", err)
 	}
 
-	if err := s.users.CreateAdminUser(ctx, uuid, username, string(hash), roleID); err != nil {
+	err = audited(ctx, s.auditStore, func(ctx context.Context) error {
+		if err := s.assignableRole(ctx, roleID, callerPerms); err != nil {
+			return err
+		}
+		return s.users.CreateAdminUser(ctx, uuid, username, string(hash), roleID)
+	}, func(err error) []store.AuditEntry {
+		id := uuid
+		if err != nil {
+			id = "" // no account was created
+		}
+		return []store.AuditEntry{accountEntry(callerUUID, ActionAdminUserCreated, id, err,
+			map[string]any{"username": username, "role_id": roleID})}
+	})
+	if err != nil {
 		return nil, err
 	}
-
-	s.recordAudit(ctx, callerUUID, ActionAdminUserCreated, uuid, "success", username+":"+roleID)
 	return &AdminUserInfo{
 		UUID:         uuid,
 		Username:     username,
@@ -120,6 +112,32 @@ func (s *AdminUserService) CreateUser(ctx context.Context, callerUUID string, ca
 		MustChangePW: true,
 		CreatedAt:    time.Now().UTC().Format(time.RFC3339),
 	}, nil
+}
+
+// assignableRole refuses a role that does not exist, is archived, or holds a
+// permission the caller lacks (F-7: no account more privileged than its
+// maker).
+func (s *AdminUserService) assignableRole(ctx context.Context, roleID string, callerPerms map[string]struct{}) error {
+	role, err := s.roles.GetRole(ctx, roleID)
+	if errors.Is(err, store.ErrNotFound) {
+		return fmt.Errorf("role %q: %w", roleID, ErrRoleNotFound)
+	}
+	if err != nil {
+		return fmt.Errorf("verify role: %w", err)
+	}
+	if role.Archived() {
+		return fmt.Errorf("role %q: %w", roleID, store.ErrRoleArchived)
+	}
+	perms, err := s.roles.GetRolePermissions(ctx, roleID)
+	if err != nil {
+		return fmt.Errorf("load role permissions: %w", err)
+	}
+	for _, p := range perms {
+		if _, ok := callerPerms[p]; !ok {
+			return ErrPermissionSubsetViolation
+		}
+	}
+	return nil
 }
 
 // ListUsers returns all admin users.
@@ -149,42 +167,38 @@ func (s *AdminUserService) GetUser(ctx context.Context, uuid string) (*AdminUser
 }
 
 // Archive archives a console account: it can no longer sign in and its
-// sessions end. An account cannot archive itself, and the last active admin
+// sessions end. An account cannot archive itself, and the last lasting admin
 // cannot be archived (checked inside the write). Restore brings it back.
 func (s *AdminUserService) Archive(ctx context.Context, uuid, callerUUID string, callerPerms map[string]struct{}) error {
-	err := s.archive(ctx, uuid, callerUUID, callerPerms)
-	s.auditArchive(ctx, ActionAdminUserArchived, uuid, callerUUID, err)
-	return err
-}
-
-func (s *AdminUserService) archive(ctx context.Context, uuid, callerUUID string, callerPerms map[string]struct{}) error {
-	if uuid == callerUUID {
-		return ErrCannotSelfArchive
-	}
-	if _, err := s.loadTargetWithinCaller(ctx, uuid, callerPerms); err != nil {
-		return fmt.Errorf("archive account: %w", err)
-	}
-	if err := s.users.ArchiveAdminUser(ctx, uuid, callerUUID, adminRoleID); err != nil {
-		switch {
-		case errors.Is(err, store.ErrNotFound):
-			return ErrAdminUserNotFound
-		case errors.Is(err, store.ErrAdminUserAlreadyArchived):
-			return ErrAdminUserAlreadyArchived
-		case errors.Is(err, store.ErrLastActiveAdmin):
-			return ErrLastAdmin
+	return s.auditedAccount(ctx, callerUUID, ActionAdminUserArchived, uuid, func(ctx context.Context) error {
+		if uuid == callerUUID {
+			return ErrCannotSelfArchive
 		}
-		return fmt.Errorf("archive account: %w", err)
-	}
-	// An archived account cannot sign in; end what it already has open.
-	if err := s.sessions.DeleteSessionsForAdmin(ctx, uuid); err != nil {
-		return fmt.Errorf("archive account: end sessions: %w", err)
-	}
-	return nil
+		if _, err := s.loadTargetWithinCaller(ctx, uuid, callerPerms); err != nil {
+			return fmt.Errorf("archive account: %w", err)
+		}
+		if err := s.users.ArchiveAdminUser(ctx, uuid, callerUUID, adminRoleID); err != nil {
+			switch {
+			case errors.Is(err, store.ErrNotFound):
+				return ErrAdminUserNotFound
+			case errors.Is(err, store.ErrAdminUserAlreadyArchived):
+				return ErrAdminUserAlreadyArchived
+			case errors.Is(err, store.ErrLastActiveAdmin):
+				return ErrLastAdmin
+			}
+			return fmt.Errorf("archive account: %w", err)
+		}
+		// An archived account cannot sign in; end what it already has open.
+		if err := s.sessions.DeleteSessionsForAdmin(ctx, uuid); err != nil {
+			return fmt.Errorf("archive account: end sessions: %w", err)
+		}
+		return nil
+	}, nil)
 }
 
 // Restore brings an archived console account back.
 func (s *AdminUserService) Restore(ctx context.Context, uuid, callerUUID string, callerPerms map[string]struct{}) error {
-	err := func() error {
+	return s.auditedAccount(ctx, callerUUID, ActionAdminUserRestored, uuid, func(ctx context.Context) error {
 		if _, err := s.loadTargetWithinCaller(ctx, uuid, callerPerms); err != nil {
 			return fmt.Errorf("restore account: %w", err)
 		}
@@ -198,125 +212,106 @@ func (s *AdminUserService) Restore(ctx context.Context, uuid, callerUUID string,
 			return fmt.Errorf("restore account: %w", err)
 		}
 		return nil
-	}()
-	s.auditArchive(ctx, ActionAdminUserRestored, uuid, callerUUID, err)
-	return err
+	}, nil)
 }
 
-// auditArchive records an archive or restore, refused or not, with why.
-func (s *AdminUserService) auditArchive(ctx context.Context, action, uuid, callerUUID string, err error) {
-	if err == nil {
-		s.recordAudit(ctx, callerUUID, action, uuid, "success", "")
-		return
-	}
-	reason := "error"
-	for _, r := range []struct {
-		err  error
-		code string
-	}{
-		{ErrCannotSelfArchive, "self"}, {ErrLastAdmin, "last_admin"},
-		{ErrAdminUserNotFound, "not_found"}, {ErrAdminUserAlreadyArchived, "already_archived"},
-		{ErrAdminUserNotArchived, "not_archived"}, {ErrPermissionSubsetViolation, "outranks_caller"},
-	} {
-		if errors.Is(err, r.err) {
-			reason = r.code
-			break
-		}
-	}
-	s.recordAudit(ctx, callerUUID, action, uuid, "failure", auditDetails(map[string]any{"reason": reason}))
-}
-
-// AssignRole assigns a role to an admin user.
-// callerPerms is the resolved permission set of the caller; the target role's
-// permissions must be a subset of callerPerms (F-7: no privilege escalation).
+// AssignRole assigns a role to an admin user. The role's permissions must be a
+// subset of callerPerms (F-7: no privilege escalation), the target must not
+// outrank the caller, and an admin keeps the admin role while it is the last
+// lasting admin. All of it is checked inside the write, so two changes at
+// once cannot both pass the last-admin rule (DB-BL-03).
 func (s *AdminUserService) AssignRole(ctx context.Context, callerUUID string, callerPerms map[string]struct{}, uuid, roleID string) error {
 	roleID = strings.TrimSpace(roleID)
 	if roleID == "" {
 		return fmt.Errorf("role_id is required")
 	}
-	if role, err := s.roles.GetRole(ctx, roleID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return fmt.Errorf("role %q not found", roleID)
+	var previous string
+	return s.auditedAccount(ctx, callerUUID, ActionAdminUserRoleAssigned, uuid, func(ctx context.Context) error {
+		if err := s.assignableRole(ctx, roleID, callerPerms); err != nil {
+			return fmt.Errorf("assign role: %w", err)
 		}
-		return fmt.Errorf("assign role: verify role: %w", err)
-	} else if role.Archived() {
-		return fmt.Errorf("role %q: %w", roleID, store.ErrRoleArchived)
-	}
-
-	// Enforce that the caller can only assign roles whose permission set is a
-	// subset of their own — prevents privilege escalation via role assignment.
-	targetPerms, err := s.roles.GetRolePermissions(ctx, roleID)
-	if err != nil {
-		return fmt.Errorf("assign role: load target permissions: %w", err)
-	}
-	for _, p := range targetPerms {
-		if _, ok := callerPerms[p]; !ok {
-			return ErrPermissionSubsetViolation
+		target, err := s.loadTargetWithinCaller(ctx, uuid, callerPerms)
+		if err != nil {
+			return fmt.Errorf("assign role: %w", err)
 		}
-	}
-
-	target, err := s.loadTargetWithinCaller(ctx, uuid, callerPerms)
-	if err != nil {
-		return fmt.Errorf("assign role: %w", err)
-	}
-	if roleID != adminRoleID {
-		if target.RoleID == adminRoleID {
-			n, err := s.users.CountEnabledAdminsWithRole(ctx, adminRoleID)
-			if err != nil {
-				return fmt.Errorf("assign role: count admins: %w", err)
-			}
-			if n <= 1 {
-				return ErrLastAdmin
+		previous = target.RoleID
+		if roleID != adminRoleID && target.RoleID == adminRoleID {
+			if err := s.keepsAnAdmin(ctx, uuid); err != nil {
+				return err
 			}
 		}
-	}
-
-	if err := s.users.SetAdminUserRole(ctx, uuid, roleID); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrAdminUserNotFound
+		if err := s.users.SetAdminUserRole(ctx, uuid, roleID); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return ErrAdminUserNotFound
+			}
+			return fmt.Errorf("assign role: %w", err)
 		}
-		return fmt.Errorf("assign role: %w", err)
+		return nil
+	}, func(err error) map[string]any {
+		d := map[string]any{"role_id": roleID}
+		if err == nil {
+			d["previous_role_id"] = previous
+		}
+		return d
+	})
+}
+
+// SetExpiry sets or clears an account's expiry. An admin can be given one
+// only while another admin with no expiry remains: an admin that merely has a
+// later date does not count, or two admins could date each other and both
+// lapse (SRV-RBAC-01). Checked inside the write (DB-BL-03).
+func (s *AdminUserService) SetExpiry(ctx context.Context, callerUUID string, callerPerms map[string]struct{}, uuid string, expiresAt *time.Time) error {
+	var previous *time.Time
+	return s.auditedAccount(ctx, callerUUID, ActionAdminUserExpirySet, uuid, func(ctx context.Context) error {
+		target, err := s.loadTargetWithinCaller(ctx, uuid, callerPerms)
+		if err != nil {
+			return fmt.Errorf("set expiry: %w", err)
+		}
+		previous = target.ExpiresAt
+		if expiresAt != nil && target.RoleID == adminRoleID {
+			if err := s.keepsAnAdmin(ctx, uuid); err != nil {
+				return err
+			}
+		}
+		if err := s.users.SetAdminUserExpiry(ctx, uuid, expiresAt); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return ErrAdminUserNotFound
+			}
+			return fmt.Errorf("set expiry: %w", err)
+		}
+		return nil
+	}, func(err error) map[string]any {
+		d := map[string]any{"expires_at": timeOrNil(expiresAt)}
+		if err == nil {
+			d["previous_expires_at"] = timeOrNil(previous)
+		}
+		return d
+	})
+}
+
+// keepsAnAdmin refuses a change to uuid that would leave no admin account
+// that is active and has no expiry. Call it inside the change's write.
+func (s *AdminUserService) keepsAnAdmin(ctx context.Context, uuid string) error {
+	n, err := s.users.CountLastingAdmins(ctx, adminRoleID, uuid)
+	if err != nil {
+		return fmt.Errorf("count admins: %w", err)
 	}
-	s.recordAudit(ctx, callerUUID, ActionAdminUserRoleAssigned, uuid, "success", roleID)
+	if n == 0 {
+		return ErrLastAdmin
+	}
 	return nil
 }
 
-// SetExpiry sets or clears the account expiry for an admin user.
-// Setting any expiry on the last qualifying admin (enabled + not expired) fails
-// with ErrLastAdmin.
-func (s *AdminUserService) SetExpiry(ctx context.Context, callerUUID string, callerPerms map[string]struct{}, uuid string, expiresAt *time.Time) error {
-	target, err := s.loadTargetWithinCaller(ctx, uuid, callerPerms)
-	if err != nil {
-		return fmt.Errorf("set expiry: %w", err)
+func timeOrNil(t *time.Time) any {
+	if t == nil {
+		return nil
 	}
-	if expiresAt != nil {
-		if target.RoleID == adminRoleID {
-			n, err := s.users.CountEnabledAdminsWithRole(ctx, adminRoleID)
-			if err != nil {
-				return fmt.Errorf("set expiry: count admins: %w", err)
-			}
-			if n <= 1 {
-				return ErrLastAdmin
-			}
-		}
-	}
-	if err := s.users.SetAdminUserExpiry(ctx, uuid, expiresAt); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrAdminUserNotFound
-		}
-		return fmt.Errorf("set expiry: %w", err)
-	}
-	details := "cleared"
-	if expiresAt != nil {
-		details = expiresAt.Format(time.RFC3339)
-	}
-	s.recordAudit(ctx, callerUUID, ActionAdminUserExpirySet, uuid, "success", details)
-	return nil
+	return t.UTC().Format(time.RFC3339)
 }
 
 // loadTargetWithinCaller loads the target account and refuses it when its
 // current role holds a permission the caller lacks. F-7 already stops a caller
-// granting a role above their own; this stops them demoting, disabling or
+// granting a role above their own; this stops them demoting, archiving or
 // re-timing an account that outranks them.
 func (s *AdminUserService) loadTargetWithinCaller(ctx context.Context, uuid string, callerPerms map[string]struct{}) (*store.AdminUserRecord, error) {
 	target, err := s.users.GetAdminUserByUUID(ctx, uuid)
@@ -341,14 +336,52 @@ func (s *AdminUserService) loadTargetWithinCaller(ctx context.Context, uuid stri
 	return target, nil
 }
 
-func (s *AdminUserService) recordAudit(ctx context.Context, actorUUID, action, resourceID, result, details string) {
-	writeAudit(ctx, s.auditStore, store.AuditEntry{
+// accountAuditReasons name why an account change failed, in its audit entry.
+// Every refusal by these rules is recorded with its reason (SRV-ARCH-03).
+var accountAuditReasons = []auditReason{
+	{ErrCannotSelfArchive, "self"},
+	{ErrResetOwnPassword, "own_account"},
+	{ErrLastAdmin, "last_admin"},
+	{ErrAdminUserNotFound, "not_found"},
+	{ErrAdminUserAlreadyArchived, "already_archived"},
+	{ErrAdminUserNotArchived, "not_archived"},
+	{ErrTargetOutranksCaller, "outranks_caller"},
+	{ErrPermissionSubsetViolation, "permission_not_held"},
+	{ErrRoleNotFound, "role_not_found"},
+	{store.ErrRoleArchived, "role_archived"},
+	{store.ErrUsernameAlreadyExists, "username_taken"},
+}
+
+// accountEntry is the audit entry for an account change and its outcome.
+func accountEntry(actorUUID, action, uuid string, err error, details map[string]any) store.AuditEntry {
+	result, reason := resultOf(err, accountAuditReasons...)
+	if reason != "" {
+		if details == nil {
+			details = map[string]any{}
+		}
+		details["reason"] = reason
+	}
+	return store.AuditEntry{
 		ActorUUID:    actorUUID,
 		Action:       action,
 		ResourceType: "admin_user",
-		ResourceID:   resourceID,
+		ResourceID:   uuid,
 		Result:       result,
-		Details:      details,
+		Details:      auditDetails(details),
+	}
+}
+
+// auditedAccount runs an account change and records action with it (see the
+// package func audited). details builds the entry's details for the outcome.
+func (s *AdminUserService) auditedAccount(ctx context.Context, actorUUID, action, uuid string,
+	change func(ctx context.Context) error, details func(err error) map[string]any,
+) error {
+	return audited(ctx, s.auditStore, change, func(err error) []store.AuditEntry {
+		var d map[string]any
+		if details != nil {
+			d = details(err)
+		}
+		return []store.AuditEntry{accountEntry(actorUUID, action, uuid, err, d)}
 	})
 }
 

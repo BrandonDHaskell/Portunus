@@ -35,9 +35,17 @@ type AuditEntry struct {
 
 // AuditStore writes and reads the audit_log table.
 type AuditStore interface {
-	// RecordAuditEntry appends one audit row. Best-effort: callers must not
-	// fail the primary operation when this returns an error.
+	// RecordAuditEntry appends one audit row on its own. It is for events
+	// that change nothing else: a refusal, a sign-in, a failed change. A
+	// change and its record go through Atomic instead.
 	RecordAuditEntry(ctx context.Context, e AuditEntry) error
+
+	// Atomic runs change and appends the entries it returns in one write
+	// transaction, so a change is never kept without its record (audit Q14).
+	// Store writes change makes with the ctx it is given join that
+	// transaction. When change fails, or an entry cannot be written, nothing
+	// is kept and the error is returned.
+	Atomic(ctx context.Context, change func(ctx context.Context) ([]AuditEntry, error)) error
 
 	// ListAuditEntries returns recent entries, newest first, capped by limit.
 	ListAuditEntries(ctx context.Context, limit int) ([]AuditEntry, error)

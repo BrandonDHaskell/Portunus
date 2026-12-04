@@ -122,7 +122,7 @@ UPDATE door_grants
 func (s *DoorGrantStore) GetAuthorization(ctx context.Context,
 	credentialID, doorID string,
 ) (*store.DoorGrantRecord, error) {
-	row := s.db.QueryRowContext(ctx,
+	row := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx,
 		doorGrantSelectSQL+` WHERE credential_id = ? AND door_id = ? ORDER BY granted_at_ms DESC, grant_id DESC LIMIT 1;`,
 		credentialID, doorID)
 	rec, err := scanDoorGrantRow(row)
@@ -133,7 +133,7 @@ func (s *DoorGrantStore) GetAuthorization(ctx context.Context,
 }
 
 func (s *DoorGrantStore) ListByCredential(ctx context.Context, credentialID string) ([]store.DoorGrantRecord, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx,
 		doorGrantSelectSQL+` WHERE credential_id = ? ORDER BY granted_at_ms DESC, grant_id DESC;`, credentialID)
 	if err != nil {
 		return nil, fmt.Errorf("ListByCredential: %w", err)
@@ -142,7 +142,7 @@ func (s *DoorGrantStore) ListByCredential(ctx context.Context, credentialID stri
 }
 
 func (s *DoorGrantStore) ListByDoor(ctx context.Context, doorID string) ([]store.DoorGrantRecord, error) {
-	rows, err := s.db.QueryContext(ctx,
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx,
 		doorGrantSelectSQL+` WHERE door_id = ? ORDER BY granted_at_ms DESC, grant_id DESC;`, doorID)
 	if err != nil {
 		return nil, fmt.Errorf("ListByDoor: %w", err)
@@ -153,7 +153,7 @@ func (s *DoorGrantStore) ListByDoor(ctx context.Context, doorID string) ([]store
 func (s *DoorGrantStore) HasActiveAuthorization(ctx context.Context, credentialID, doorID string) (int64, bool, error) {
 	var id int64
 	now := time.Now().UTC().UnixMilli()
-	err := s.db.QueryRowContext(ctx, `
+	err := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, `
 SELECT grant_id FROM door_grants
  WHERE credential_id = ? AND door_id = ?
    AND revoked_at_ms IS NULL
@@ -175,7 +175,7 @@ func (s *DoorGrantStore) ResolveModuleDoor(ctx context.Context, moduleID string)
 		doorID     sql.NullString
 		retiredMs  sql.NullInt64
 	)
-	err := s.db.QueryRowContext(ctx, `
+	err := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, `
 SELECT m.module_type, m.door_id, d.retired_at_ms
 FROM modules m
 LEFT JOIN doors d ON d.door_id = m.door_id
@@ -196,7 +196,7 @@ WHERE m.module_id = ?;
 
 func (s *DoorGrantStore) DoorRetired(ctx context.Context, doorID string) (bool, error) {
 	var retiredMs sql.NullInt64
-	err := s.db.QueryRowContext(ctx, `SELECT retired_at_ms FROM doors WHERE door_id = ?;`, doorID).Scan(&retiredMs)
+	err := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, `SELECT retired_at_ms FROM doors WHERE door_id = ?;`, doorID).Scan(&retiredMs)
 	if err == sql.ErrNoRows {
 		return false, store.ErrNotFound
 	}

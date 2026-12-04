@@ -52,7 +52,7 @@ SELECT role_id, name, COALESCE(description,''), is_system, created_at_ms,
 FROM roles`
 
 func (s *RoleStore) GetRole(ctx context.Context, roleID string) (*store.RoleRecord, error) {
-	rec, err := scanRole(s.db.QueryRowContext(ctx, roleSelectSQL+` WHERE role_id = ?;`, roleID))
+	rec, err := scanRole(dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, roleSelectSQL+` WHERE role_id = ?;`, roleID))
 	if err == sql.ErrNoRows {
 		return nil, store.ErrNotFound
 	}
@@ -63,7 +63,7 @@ func (s *RoleStore) GetRole(ctx context.Context, roleID string) (*store.RoleReco
 }
 
 func (s *RoleStore) ListRoles(ctx context.Context) ([]store.RoleRecord, error) {
-	rows, err := s.db.QueryContext(ctx, roleSelectSQL+` ORDER BY name;`)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, roleSelectSQL+` ORDER BY name;`)
 	if err != nil {
 		return nil, fmt.Errorf("ListRoles: %w", err)
 	}
@@ -199,7 +199,7 @@ INSERT INTO role_permissions(role_id, permission, granted_at_ms) VALUES (?, ?, ?
 }
 
 func (s *RoleStore) GetRolePermissions(ctx context.Context, roleID string) ([]string, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, `
 SELECT permission FROM role_permissions WHERE role_id = ? ORDER BY permission;
 `, roleID)
 	if err != nil {
