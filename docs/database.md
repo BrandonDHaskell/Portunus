@@ -281,7 +281,7 @@ How a credential moves between states:
 - **Created to pending:** the first door grant, in the same write as the grant.
 - **Pending back to created:** revoking a pending credential's last door (by an account, or by retiring the door).
 - **Pending to active:** the credential's first successful scan, written after the decision; or an account with `credential.activate` activating it, which needs at least one active, unexpired door grant. Either way `activated_at_ms` keeps the first activation and the inactivity clock starts again. This is how a new database gets its first sponsor without a scan at a door.
-- **Active or pending to inactive:** the expiry worker, when the hard expiry or the inactivity limit passes. The inactivity limit counts from the later of the last scan and entering the state.
+- **Active or pending to inactive:** when the hard expiry or the inactivity limit passes. The limit takes effect at that moment: the first scan at a door, or by the credential as a sponsor at a PEU, after it passes is denied and makes the move itself; the expiry worker moves the credentials that are not scanned. Both use the same guarded update, so a credential is moved, and audited as `credential.expire`, once (`details.via` is `scan` when a scan moved it). The inactivity limit counts from the later of the last scan and entering the state.
 - **Inactive to archived:** the expiry worker, after the archive threshold.
 - **Created to archived:** the expiry worker, after the stale threshold.
 - **Any state to archived:** an account archiving the credential.
@@ -403,7 +403,7 @@ The audit log viewer pages newest first on `(occurred_at_ms, id)`. New entries g
 | `idx_audit_log_action_time` | `action, occurred_at_ms, id` |
 | `idx_audit_log_resource_time` | `resource_type, resource_id, occurred_at_ms, id` |
 
-Credentials appear under two resource types: `credential` (admin actions, PEU sponsor events, and the expiry worker's per-credential `credential.expire` entries) and `credentials` (the stale-capture sweep, and `credential.expire` entries written before expiries were recorded per credential, which hold a count and no credential). A door grant (`door_grant.*`) is recorded with `resource_type = 'door_grant'` and the door as `resource_id`; the credential is in `details.credential_id`.
+Credentials appear under two resource types: `credential` (admin actions, PEU sponsor events, and per-credential `credential.expire` entries from the expiry worker or a scan) and `credentials` (the stale-capture sweep, and `credential.expire` entries written before expiries were recorded per credential, which hold a count and no credential). A door grant (`door_grant.*`) is recorded with `resource_type = 'door_grant'` and the door as `resource_id`; the credential is in `details.credential_id`.
 
 ---
 

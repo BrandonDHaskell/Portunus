@@ -115,6 +115,10 @@ func (f provFixture) provision(t *testing.T, req types.ProvisionCredentialReques
 	if err != nil {
 		t.Fatalf("Provision: %v", err)
 	}
+	// Every reply must decode on the PEU (GRPC-CON-01).
+	if len(resp.Detail) > service.MaxProvisionDetailLen {
+		t.Errorf("detail %q is %d bytes; the PEU decodes at most %d", resp.Detail, len(resp.Detail), service.MaxProvisionDetailLen)
+	}
 	return resp
 }
 

@@ -466,11 +466,16 @@ void test_deinit_timeout_leaves_task(void) {
 
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT
 
+/* Every decision must name the read it answers, or the FSM ignores it
+ * (FW-LOG-01); a value no default could produce. */
+static constexpr uint32_t CARD_READ_SEQ = 0x5EC0A11u;
+
 static void publish_card(void) {
     portunus_event_t e;
     memset(&e, 0, sizeof e);
     e.id = EVENT_CREDENTIAL_READ;
     e.payload.credential_read.credential = CARD;
+    e.payload.credential_read.read_seq   = CARD_READ_SEQ;
     event_bus_publish(&e);
 }
 
@@ -486,6 +491,7 @@ static void assert_denied(const portunus_event_t &e, const char *reason) {
     TEST_ASSERT_EQUAL_STRING(reason, e.payload.access_decision.reason);
     TEST_ASSERT_EQUAL_STRING(card_log_id().c_str(), e.payload.access_decision.card_fingerprint);
     TEST_ASSERT_FALSE(e.payload.access_decision.granted);
+    TEST_ASSERT_EQUAL_UINT32(CARD_READ_SEQ, e.payload.access_decision.read_seq);
 }
 
 /* SC-15 (D-T5): with the comm task stuck in an RPC and its queue full, a
@@ -634,6 +640,7 @@ void test_signed_decisions(void) {
     TEST_ASSERT_TRUE(e.payload.access_decision.known);
     TEST_ASSERT_EQUAL_STRING("credential_allowed", e.payload.access_decision.reason);
     TEST_ASSERT_EQUAL_STRING(card_log_id().c_str(), e.payload.access_decision.card_fingerprint);
+    TEST_ASSERT_EQUAL_UINT32(CARD_READ_SEQ, e.payload.access_decision.read_seq);
 
     tearDown();
     setUp();
@@ -644,6 +651,7 @@ void test_signed_decisions(void) {
     const portunus_event_t d = wait_decision();
     TEST_ASSERT_EQUAL(EVENT_ACCESS_DENIED, d.id);
     TEST_ASSERT_EQUAL_STRING("credential_not_found", d.payload.access_decision.reason);
+    TEST_ASSERT_EQUAL_UINT32(CARD_READ_SEQ, d.payload.access_decision.read_seq);
 }
 
 /* SC-14: requested_at is empty while the clock has never synced (the forced

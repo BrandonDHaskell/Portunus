@@ -158,12 +158,16 @@ private:
     /* ── Reed switch tracking ─────────────────────────────────────────────── */
     bool m_last_door_open = false;
 
-    /* ── Pending access decisions ─────────────────────────────────────────── */
-    /* Card reads awaiting a server decision.  A decision with nothing pending
-     * (late, after the timeout already showed a deny) is ignored, so the door
-     * never unlocks for a request the user was told failed. */
-    uint8_t m_pending_decisions    = 0;
-    int64_t m_decision_deadline_ms = 0;  /**< Clock time when the oldest wait expires */
+    /* ── Pending access decision ──────────────────────────────────────────── */
+    /* The FSM waits for the decision on the most recent card read only, and
+     * acts on a decision only if it carries that read's read_seq. A decision
+     * for an earlier read (superseded, or late after the timeout showed a
+     * deny) is ignored, so a grant for one card can never open the door for
+     * the next (FW-LOG-01). */
+    bool     m_awaiting_decision    = false;
+    uint32_t m_awaited_read_seq     = 0;
+    int64_t  m_decision_deadline_ms = 0;  /**< Clock time when the wait expires */
+    uint32_t m_next_read_seq        = 0;  /**< Poll task only: numbers each card read */
     /* ── Lost events (D-T5) ───────────────────────────────────────────────── */
     /* Events lost because the FSM queue was full (bus dispatcher) or a card
      * read could not be published (poll task): atomic. The FSM task shows an

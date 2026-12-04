@@ -430,7 +430,7 @@ static void on_door_event(const portunus_event_t *event, void *ctx)
 #endif
 
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT
-static void publish_access_denied(const char *card_fingerprint, const char *reason);
+static void publish_access_denied(uint32_t read_seq, const char *card_fingerprint, const char *reason);
 
 static void on_credential_event(const portunus_event_t *event, void *ctx)
 {
@@ -445,7 +445,7 @@ static void on_credential_event(const portunus_event_t *event, void *ctx)
         ESP_LOGW(TAG, "Comm queue full: denying credential %s", log_id);
         s_dropped++;
         event_bus_note_subscriber_drop();
-        publish_access_denied(log_id, "comm_busy");
+        publish_access_denied(event->payload.credential_read.read_seq, log_id, "comm_busy");
     }
 }
 #endif /* CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT */
@@ -479,15 +479,17 @@ static void on_provision_event(const portunus_event_t *event, void *ctx)
  * response, decode failure) so the user always sees a deny indication
  * rather than the CARD_READ LED stuck on indefinitely.
  *
+ * @param read_seq         The card read this answers (the FSM ignores any other).
  * @param card_fingerprint  FNV-1a log fingerprint of the credential (never raw UID).
  * @param reason         Short reason string for logs / audit trail.
  */
-static void publish_access_denied(const char *card_fingerprint, const char *reason)
+static void publish_access_denied(uint32_t read_seq, const char *card_fingerprint, const char *reason)
 {
     portunus_event_t deny;
     memset(&deny, 0, sizeof(deny));
     deny.id = EVENT_ACCESS_DENIED;
     proto_fill_decision(&deny.payload.access_decision, card_fingerprint, false, false, reason);
+    deny.payload.access_decision.read_seq = read_seq;
     event_bus_publish(&deny);
 }
 #endif /* CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT */
@@ -647,7 +649,7 @@ static void handle_credential(const event_credential_read_t *cred)
     pb_ostream_t ostream = pb_ostream_from_buffer(req_buf, sizeof(req_buf));
     if (!pb_encode(&ostream, portunus_v1_AccessRequest_fields, &req)) {
         ESP_LOGE(TAG, "Access encode failed: %s", PB_GET_ERROR(&ostream));
-        publish_access_denied(req_log_id, "encode_error");
+        publish_access_denied(cred->read_seq, req_log_id, "encode_error");
         return;
     }
 
@@ -667,7 +669,7 @@ static void handle_credential(const event_credential_read_t *cred)
         !proto_access_projection(proj, sizeof(proj), req.module_id, req.card_uid,
                                  nonce_hex, req.requested_at)) {
         ESP_LOGE(TAG, "Access projection does not fit");
-        publish_access_denied(req_log_id, "encode_error");
+        publish_access_denied(cred->read_seq, req_log_id, "encode_error");
         return;
     }
     int grpc_status = 0;
@@ -679,12 +681,12 @@ static void handle_credential(const event_credential_read_t *cred)
         &resp_len, &grpc_status, p_resp_sig);
     if (err != PORTUNUS_OK) {
         ESP_LOGW(TAG, "Access gRPC failed: err=0x%04x", (unsigned)err);
-        publish_access_denied(req_log_id, "grpc_error");
+        publish_access_denied(cred->read_seq, req_log_id, "grpc_error");
         return;
     }
     if (grpc_status != GRPC_STATUS_OK) {
         ESP_LOGW(TAG, "Access gRPC status: %d", grpc_status);
-        publish_access_denied(req_log_id, "grpc_status_error");
+        publish_access_denied(cred->read_seq, req_log_id, "grpc_status_error");
         return;
     }
 
@@ -693,7 +695,7 @@ static void handle_credential(const event_credential_read_t *cred)
     pb_istream_t istream = pb_istream_from_buffer(resp_buf, (size_t)resp_len);
     if (!pb_decode(&istream, portunus_v1_AccessResponse_fields, &resp)) {
         ESP_LOGW(TAG, "Access decode failed: %s", PB_GET_ERROR(&istream));
-        publish_access_denied(req_log_id, "decode_error");
+        publish_access_denied(cred->read_seq, req_log_id, "decode_error");
         return;
     }
 
@@ -705,7 +707,7 @@ static void handle_credential(const event_credential_read_t *cred)
                                                         nonce_hex, resp.granted);
     if (sig_problem != nullptr) {
         ESP_LOGE(TAG, "Access response signature check failed (%s), denying", sig_problem);
-        publish_access_denied(req_log_id, sig_problem);
+        publish_access_denied(cred->read_seq, req_log_id, sig_problem);
         return;
     }
 #endif /* PORTUNUS_HMAC_ENABLED */
@@ -719,6 +721,7 @@ static void handle_credential(const event_credential_read_t *cred)
     decision.id = resp.granted ? EVENT_ACCESS_GRANTED : EVENT_ACCESS_DENIED;
     proto_fill_decision(&decision.payload.access_decision, req_log_id, resp.granted,
                         resp.known, resp.reason);
+    decision.payload.access_decision.read_seq = cred->read_seq;
     if (event_bus_publish(&decision) != PORTUNUS_OK) {
         /* The FSM's decision timeout still answers the user with a deny. */
         s_dropped++;
@@ -856,7 +859,7 @@ static void answer_for_shutdown(const portunus_event_t &event)
     if (event.id == EVENT_CREDENTIAL_READ) {
         char log_id[CREDENTIAL_LOG_ID_LEN];
         credential_uid_to_log_id(&event.payload.credential_read.credential, log_id, sizeof(log_id));
-        publish_access_denied(log_id, "shutdown");
+        publish_access_denied(event.payload.credential_read.read_seq, log_id, "shutdown");
     }
 #endif
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
@@ -924,7 +927,7 @@ static void comm_task(void *arg)
                 char log_id[CREDENTIAL_LOG_ID_LEN];
                 credential_uid_to_log_id(&event.payload.credential_read.credential,
                                          log_id, sizeof(log_id));
-                publish_access_denied(log_id, "no_network");
+                publish_access_denied(event.payload.credential_read.read_seq, log_id, "no_network");
             }
 #endif
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE

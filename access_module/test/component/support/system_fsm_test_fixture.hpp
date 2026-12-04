@@ -48,7 +48,7 @@ public:
 
     bool    strike_energized() const { return m_fsm.m_strike_energized; }
     int64_t unlock_deadline()  const { return m_fsm.m_unlock_deadline_ms; }
-    int     pending_decisions() const { return m_fsm.m_pending_decisions; }
+    int     pending_decisions() const { return m_fsm.m_awaiting_decision ? 1 : 0; }
     bool    last_door_open()   const { return m_fsm.m_last_door_open; }
     bool    relock_retry()     const { return m_fsm.m_relock_retry; }
     bool    lock_fault()       const { return m_fsm.m_lock_fault; }

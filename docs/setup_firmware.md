@@ -461,6 +461,8 @@ These are the default GPIO assignments from `main/Kconfig.projbuild`; change the
 
 Default polarities: the strike is active-high (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=n`), the reed switch is normally open (`PORTUNUS_REED_SWITCH_NC=n`), the LED is active-high, and the arm button is active-low with the internal pull-up (`PORTUNUS_ARM_BUTTON_ACTIVE_LOW=y`).
 
+**Strike wiring must hold the door locked on its own.** The firmware drives the strike pin to its locked level first thing at boot and holds the pad there across resets, but between power-on and that first instruction the pin is in its reset state, with no pull. Fit an external resistor that pulls the relay or MOSFET input to the locked level: a pull-down for an active-high strike, a pull-up for an active-low one (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=y`). Without it, an active-low strike can open while the module powers up.
+
 ---
 
 ## TLS certificate setup
@@ -691,7 +693,7 @@ What a module must implement:
 1. **Its ID.** Take a 48-bit identifier unique to the hardware (the factory MAC by default) as twelve lowercase hex digits, and report `{prefix}-` plus the first twelve hex digits of `SHA-256("{prefix}|{mac_hex}")`, where the prefix is `ac` or `pm`. Check your derivation against `proto/testdata/module_id_vectors.txt`.
 2. **The wire contract** in `proto/portunus/v1/portunus.proto`, over gRPC with TLS, pinning the server's CA (see [TLS certificate setup](#tls-certificate-setup)).
 3. **Request signing.** Sign each request's projection with HMAC-SHA256 under the shared secret (access and provision requests also carry a fresh 16-byte nonce and `requested_at`, which the server checks for replays), and verify the server's signature on access decisions before acting on them. `proto/testdata/hmac_vectors.txt` holds every projection with its expected signature.
-4. **Fail closed.** No verified grant means no unlock: a timeout, a bad signature or a lost connection is a deny.
+4. **Fail closed.** No verified grant means no unlock: a timeout, a bad signature or a lost connection is a deny. Act only on the answer to the card read you are waiting on: once a read times out, or a newer read replaces it, ignore any decision that arrives for it, or a late grant for one card opens the door for the next. The reference firmware numbers each read and carries the number from the read to its decision (`read_seq`).
 
 The firmware in `access_module/` is the reference implementation: hardware sits behind the `I*` interfaces in `components/portunus_interfaces`, so a different reader, lock or feedback device is a new driver, not a new FSM.
 

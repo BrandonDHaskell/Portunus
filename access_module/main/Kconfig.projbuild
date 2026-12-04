@@ -383,9 +383,11 @@ menu "Portunus Configuration"
             range 2000 60000
             help
                 After a card read, the FSM waits this long for the server's
-                decision. On expiry it shows a deny and stops waiting; a
-                grant that arrives later is ignored, so the door never
-                unlocks after the user was shown a deny. Must exceed the
+                decision. On expiry it shows a deny and stops waiting. The
+                FSM acts only on the decision for the most recent read
+                (matched by its read number), so a grant that arrives
+                later, or one for an earlier card, is ignored and the door
+                never unlocks after the user was shown a deny. Must exceed the
                 worst-case server round trip: connect + clock-sync
                 heartbeat + access request, each bounded by
                 PORTUNUS_SERVER_REQUEST_TIMEOUT_MS (default 5000).

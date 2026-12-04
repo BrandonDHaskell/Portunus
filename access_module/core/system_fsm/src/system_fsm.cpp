@@ -342,7 +342,7 @@ portunus_err_t SystemFSM::stop()
     /* Ready for start(): nothing pending, no hold running. */
     (void)xQueueReset(m_event_queue);
     cancel_unlock_timer();
-    m_pending_decisions    = 0;
+    m_awaiting_decision    = false;
     m_decision_deadline_ms = 0;
     m_state                = SYSTEM_STATE_INITIALIZING;
 
@@ -416,6 +416,7 @@ void SystemFSM::publish_credential_read(const credential_t &cred)
     event.id                                   = EVENT_CREDENTIAL_READ;
     event.payload.credential_read.credential   = cred;
     event.payload.credential_read.timestamp_ms = m_clock->now_ms();
+    event.payload.credential_read.read_seq     = ++m_next_read_seq;
     if (event_bus_publish(&event) != PORTUNUS_OK) {
         ESP_LOGE(TAG, "Card read not published (event bus full)");
         m_dropped++;
@@ -543,31 +544,34 @@ void SystemFSM::run()
 /**
  * @brief Update pending-decision bookkeeping for @p event.
  *
- * @return false if the event is an access decision with no card read waiting
- *         for it; the caller must then ignore the event entirely.
+ * @return false if the event is an access decision that does not answer the
+ *         card read being waited on; the caller must then ignore the event
+ *         entirely.
  */
 bool SystemFSM::track_decision(const portunus_event_t &event)
 {
     switch (event.id) {
     case EVENT_CREDENTIAL_READ:
-        if (m_pending_decisions < UINT8_MAX) {
-            m_pending_decisions++;
-        }
+        /* A new read supersedes any earlier one still waiting. */
+        m_awaiting_decision    = true;
+        m_awaited_read_seq     = event.payload.credential_read.read_seq;
         m_decision_deadline_ms = m_clock->now_ms() + ACCESS_DECISION_TIMEOUT_MS;
         return true;
 
     case EVENT_ACCESS_GRANTED:
-    case EVENT_ACCESS_DENIED:
-        if (m_pending_decisions == 0) {
-            ESP_LOGW(TAG, "Ignoring %s with no pending request (late or unsolicited): credential=%s",
-                     event.id == EVENT_ACCESS_GRANTED ? "GRANT" : "DENY",
-                     event.payload.access_decision.card_fingerprint);
+    case EVENT_ACCESS_DENIED: {
+        const event_access_decision_t &ad = event.payload.access_decision;
+        if (!m_awaiting_decision || ad.read_seq != m_awaited_read_seq) {
+            ESP_LOGW(TAG, "Ignoring %s for read #%" PRIu32 " (%s): credential=%s",
+                     event.id == EVENT_ACCESS_GRANTED ? "GRANT" : "DENY", ad.read_seq,
+                     m_awaiting_decision ? "superseded by a later read" : "late or unsolicited",
+                     ad.card_fingerprint);
             return false;
         }
-        if (--m_pending_decisions == 0) {
-            m_decision_deadline_ms = 0;
-        }
+        m_awaiting_decision    = false;
+        m_decision_deadline_ms = 0;
         return true;
+    }
 
     default:
         return true;
@@ -576,13 +580,13 @@ bool SystemFSM::track_decision(const portunus_event_t &event)
 
 void SystemFSM::check_decision_timeout()
 {
-    if (m_pending_decisions == 0 || m_clock->now_ms() < m_decision_deadline_ms) {
+    if (!m_awaiting_decision || m_clock->now_ms() < m_decision_deadline_ms) {
         return;
     }
 
-    ESP_LOGW(TAG, "No access decision within %d ms (%u pending); showing deny",
-             ACCESS_DECISION_TIMEOUT_MS, (unsigned)m_pending_decisions);
-    m_pending_decisions    = 0;
+    ESP_LOGW(TAG, "No access decision for read #%" PRIu32 " within %d ms; showing deny",
+             m_awaited_read_seq, ACCESS_DECISION_TIMEOUT_MS);
+    m_awaiting_decision    = false;
     m_decision_deadline_ms = 0;
 
     if (m_has_feedback) {

@@ -27,6 +27,15 @@
 
 static const char *TAG = "access_point_gpio";
 
+portunus_err_t AccessPointGpio::lockEarly()
+{
+#ifdef CONFIG_PORTUNUS_ENABLE_DOOR_STRIKE
+    return door_strike_init();
+#else
+    return PORTUNUS_OK;
+#endif
+}
+
 portunus_err_t AccessPointGpio::init()
 {
     ESP_LOGI(TAG, "Initialising GPIO access point");

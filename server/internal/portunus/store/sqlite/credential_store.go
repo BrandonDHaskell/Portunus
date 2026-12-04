@@ -268,32 +268,73 @@ RETURNING door_id;
 	return doors, nil
 }
 
-func (s *CredentialStore) InactivateByHardDeadline(ctx context.Context, cutoff time.Time) ([]string, error) {
-	ms := cutoff.UTC().UnixMilli()
-	return s.expire(ctx, "InactivateByHardDeadline", `
+// The sweep and the scan-time check (InactivateIfLapsed) share these
+// statements, so they agree on when a credential lapses. Each is guarded by
+// the state, so whichever runs first moves the credential and the other
+// changes nothing. Parameters: the time, then the time again.
+const (
+	inactivateByHardDeadlineSQL = `
 UPDATE credentials
    SET lifecycle_state = 'inactive', inactive_reason = 'hard_expiry', state_changed_at_ms = ?
  WHERE lifecycle_state IN ('active', 'pending_permission_assignment')
    AND expires_at_ms IS NOT NULL
-   AND expires_at_ms <= ?
-RETURNING credential_id;
-`, ms, ms)
-}
+   AND expires_at_ms <= ?`
 
-func (s *CredentialStore) InactivateByInactivity(ctx context.Context, now time.Time) ([]string, error) {
 	// The clock runs from the later of the last scan and entering the
-	// current state, so a credential who just got doors, or was just reactivated,
-	// gets the whole window.
-	ms := now.UTC().UnixMilli()
-	return s.expire(ctx, "InactivateByInactivity", `
+	// current state, so a credential that just got doors, or was just
+	// reactivated, gets the whole window.
+	inactivateByInactivitySQL = `
 UPDATE credentials
    SET lifecycle_state = 'inactive', inactive_reason = 'inactivity', state_changed_at_ms = ?
  WHERE lifecycle_state IN ('active', 'pending_permission_assignment')
    AND inactivity_limit_days IS NOT NULL
    AND MAX(COALESCE(last_access_at_ms, 0), state_changed_at_ms)
-       + (inactivity_limit_days * 86400000) <= ?
-RETURNING credential_id;
-`, ms, ms)
+       + (inactivity_limit_days * 86400000) <= ?`
+)
+
+func (s *CredentialStore) InactivateByHardDeadline(ctx context.Context, cutoff time.Time) ([]string, error) {
+	ms := cutoff.UTC().UnixMilli()
+	return s.expire(ctx, "InactivateByHardDeadline", inactivateByHardDeadlineSQL+"\nRETURNING credential_id;", ms, ms)
+}
+
+func (s *CredentialStore) InactivateByInactivity(ctx context.Context, now time.Time) ([]string, error) {
+	ms := now.UTC().UnixMilli()
+	return s.expire(ctx, "InactivateByInactivity", inactivateByInactivitySQL+"\nRETURNING credential_id;", ms, ms)
+}
+
+func (s *CredentialStore) InactivateIfLapsed(ctx context.Context, uuid string, now time.Time) (store.InactiveReason, error) {
+	ms := now.UTC().UnixMilli()
+	reason := store.InactiveReasonNone
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		reason = store.InactiveReasonNone
+		// Hard expiry first, as in the sweep: it is the reason an account
+		// must act on.
+		for _, step := range []struct {
+			query  string
+			reason store.InactiveReason
+		}{
+			{inactivateByHardDeadlineSQL, store.InactiveReasonHardExpiry},
+			{inactivateByInactivitySQL, store.InactiveReasonInactivity},
+		} {
+			res, err := tx.ExecContext(ctx, step.query+"\n   AND credential_id = ?;", ms, ms, uuid)
+			if err != nil {
+				return fmt.Errorf("InactivateIfLapsed: %w", err)
+			}
+			n, err := res.RowsAffected()
+			if err != nil {
+				return fmt.Errorf("InactivateIfLapsed: %w", err)
+			}
+			if n > 0 {
+				reason = step.reason
+				return nil
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		return store.InactiveReasonNone, err
+	}
+	return reason, nil
 }
 
 func (s *CredentialStore) ArchiveInactive(ctx context.Context, now time.Time, afterDays int) ([]string, error) {
