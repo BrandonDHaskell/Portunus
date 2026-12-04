@@ -179,7 +179,7 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | DB-REC-02 | open | 6 | |
 | DB-REC-03 | fixed | 3 | Migration 0006: new details must be a JSON object; changes record previous values. Older plain-text entries stay as written |
 | DB-SEC-01 | open | 5 | |
-| DB-SEC-02 | open | 4 | |
+| DB-SEC-02 | fixed | 4 | Non-chip module IDs are refused on every device path before anything is recorded |
 | DB-SEC-03 | open | 5 | |
 | DB-SEC-04 | info | | |
 | DB-OPS-01 | open | 5 | |
@@ -196,7 +196,7 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | SRV-TOOL-02 | info | | |
 | SRV-CFG-01 | open | 5 | |
 | SRV-CFG-02 | open | 5 | |
-| SRV-CFG-03 | open | 4 | |
+| SRV-CFG-03 | fixed | 4 | HTTP read 15 s, write 30 s, idle 120 s; gRPC limits as GRPC-SEC-01 |
 | SRV-CFG-04 | open | backlog | |
 | SRV-RBAC-01 | fixed | 3 | Only admins with no expiry count toward the last-admin rule |
 | SRV-RBAC-02 | fixed | 3 | `admin_user.reset_password` (migration 0006); archive replaced disable |
@@ -206,10 +206,10 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | SRV-AUTH-02 | fixed | 3 | Attempts count before the bcrypt compare |
 | SRV-AUTH-03 | open | 5 | |
 | SRV-DEV-01 | open | backlog | |
-| SRV-DEV-02 | open | 4 | |
-| SRV-DEV-03 | open | 4 | |
-| SRV-DEV-04 | open | 4 | |
-| SRV-DEV-05 | open | 4 | |
+| SRV-DEV-02 | fixed | 4 | Nonces kept until requested_at + window |
+| SRV-DEV-03 | fixed | 4 | Server challenge in each heartbeat reply, signed into the next heartbeat (user chose it over a sequence check) |
+| SRV-DEV-04 | fixed | 4 | Every request field is in its projection; new vectors |
+| SRV-DEV-05 | fixed | 4 | Non-chip IDs count as one "unknown" entry; log at powers of two |
 | SRV-ARCH-01 | fixed | 3 | `AuditStore.Atomic`: the entry is written in the change's transaction, busy writes retried |
 | SRV-ARCH-02 | open | 5 | The hash secret is now passed in four places |
 | SRV-ARCH-03 | fixed | 3 | Account and role refusals carry reasons; guard 403s on changes are `request.forbidden` |
@@ -240,12 +240,12 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | Finding | State | Phase | Note |
 |---|---|---|---|
 | GRPC-LOG-01 | fixed | 1 |  |
-| GRPC-SEC-01 | open | 4 | |
+| GRPC-SEC-01 | fixed | 4 | 4 KiB messages, 4 streams a connection, 256 connections, unsigned calls refused before the read |
 | GRPC-TEST-01 | open | 7 | Worse: the runner also calls removed `/members` and `/authorizations` routes |
-| GRPC-AUD-01 | open | 4 | |
-| GRPC-INT-01 | open | 4 | |
+| GRPC-AUD-01 | partial | 4 | Firmware sends grpc-timeout and the server skips a gone caller; reporting whether a decision was acted on is still open |
+| GRPC-INT-01 | fixed | 4 | As SRV-DEV-04 |
 | GRPC-CON-01 | fixed | 1 |  |
-| GRPC-OPS-01 | open | 4 | |
+| GRPC-OPS-01 | open | 8 | Needs a "not commissioned" provision status the PEU can show; moved to the PEU picker phase |
 | GRPC-POS-01 | info | | |
 
 ## Verification

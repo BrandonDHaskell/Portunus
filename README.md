@@ -106,7 +106,7 @@ cd server
 PORTUNUS_ENV=local PORTUNUS_ALLOW_ALL=true PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true go run ./cmd/portunus-server
 ```
 
-The server starts on `:8080` and seeds a default `door-001` module. Firmware cannot connect to this server (no gRPC listener); the [Getting Started guide](docs/getting_started.md) shows the variant with gRPC and TLS. Full setup guide: [docs/setup_server.md](docs/setup_server.md).
+The server starts on `:8080` and seeds a default `ac-000000000001` module. Firmware cannot connect to this server (no gRPC listener); the [Getting Started guide](docs/getting_started.md) shows the variant with gRPC and TLS. Full setup guide: [docs/setup_server.md](docs/setup_server.md).
 
 ### Firmware
 

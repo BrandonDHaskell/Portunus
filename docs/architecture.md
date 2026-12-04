@@ -438,7 +438,7 @@ For LAN deployments, `scripts/generate_certs.sh` creates a private CA and server
 
 ### Message authentication (HMAC-SHA256) and replay protection
 
-TLS protects the transport; HMAC authenticates each message with a pre-shared key. On gRPC, the module signs a canonical projection of the request fields (for example `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}`) and sends it as `x-portunus-sig` metadata; on HTTP the signature covers the raw body bytes. The server compares in constant time and rejects a missing or invalid signature with HTTP 401 or gRPC `UNAUTHENTICATED`.
+TLS protects the transport; HMAC authenticates each message with a pre-shared key. On gRPC, the module signs a canonical projection of the request fields (for example `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}`; every field the request carries is included) and sends it as `x-portunus-sig` metadata; on HTTP the signature covers the raw body bytes. The server compares in constant time and rejects a missing or invalid signature with HTTP 401 or gRPC `UNAUTHENTICATED`.
 
 Access requests carry a 16-byte nonce and a timestamp; the server rejects a reused nonce or a timestamp more than 60 seconds off. The server signs each decision over `access_resp|{module_id}|{card_uid}|{nonce_hex}|{1 or 0}`, and the module treats a missing or wrong signature as a deny, so a captured grant cannot be replayed. Golden vectors in `proto/testdata/hmac_vectors.txt` pin every projection on both sides.
 

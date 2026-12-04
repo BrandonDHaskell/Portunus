@@ -182,13 +182,13 @@ The server’s gRPC interceptor:
 3. computes the expected `HMAC-SHA256(secret, projection)`
 4. rejects invalid or missing signatures with gRPC `UNAUTHENTICATED`
 
-The projection format is `"{type}|{module_id}|{key_fields}"`:
+The projection is `"{type}|{module_id}|..."` and covers every field the request carries, so nothing a module reports can be changed under a valid signature. An optional bool is `1`, `0` or `-` when absent; an optional number is `-` when absent. A string field containing `|` is refused.
 
 | RPC | Projection |
 |---|---|
-| `SendHeartbeat` | `heartbeat\|{module_id}\|{sequence}` |
-| `RequestAccess` | `access\|{module_id}\|{card_uid}\|{nonce_hex}\|{requested_at}` |
-| `ProvisionCredential` | `provision\|{module_id}\|{hex(credential_uid)}` |
+| `SendHeartbeat` | `heartbeat\|{module_id}\|{sequence}\|{uptime_s}\|{firmware_version}\|{ip}\|{door_closed}\|{rssi_dbm}\|{free_heap_bytes}\|{reader_ok}\|{strike_ok}\|{dropped_events}\|{hex(challenge)}` |
+| `RequestAccess` | `access\|{module_id}\|{card_uid}\|{nonce_hex}\|{requested_at}\|{door_closed}` |
+| `ProvisionCredential` | `provision\|{module_id}\|{hex(sponsor_credential_uid)}\|{hex(credential_uid)}\|{nonce_hex}\|{requested_at}` |
 
 This differs from the HTTP path, which signs the raw body bytes. The projection approach is used on the gRPC path to avoid spurious HMAC mismatches caused by wire-format differences between Nanopb (on the ESP32) and the Go protobuf library (on the server). Both use the same pre-shared secret.
 
@@ -440,13 +440,14 @@ Access requests are protected against replay at the application layer whenever H
 - Each `AccessRequest` carries a random 16-byte `nonce` and an RFC 3339 `requested_at`, both covered by the request signature.
 - The server rejects a request whose nonce was already seen from that module, or whose `requested_at` is missing or more than 60 seconds from the server clock (`server/internal/replay`). One store instance is shared by the HTTP and gRPC transports, so a nonce cannot be replayed across them.
 - The server's signed decision is bound to that nonce (see "Access response authentication"), so a captured grant cannot be replayed to the module.
+- A nonce is remembered until its `requested_at` plus 60 seconds, so a module whose clock runs ahead leaves no gap between the nonce being forgotten and the request leaving the window.
 - Modules set their clock from the server's heartbeat response and re-sync hourly, keeping drift well inside the window.
+
+Heartbeats cannot carry a timestamp: the module sets its clock from the reply. With HMAC on, each heartbeat reply carries a random 16-byte `challenge` instead, which the module signs into its next heartbeat. A heartbeat without the current challenge (the first after a boot or a server restart, or a replay, whose challenge is spent) gets a fresh challenge and the time back but is not recorded, so a captured heartbeat cannot keep a module looking alive. A module therefore shows up one heartbeat interval after it boots or the server restarts.
 
 Known limits:
 
 - The replay store is in memory. After a server restart, a request captured in the preceding 60 seconds could be accepted once.
-- A nonce is forgotten 60 seconds after the server first sees it, but a timestamp is accepted up to 60 seconds either side of the server clock. A request from a module whose clock runs ahead can therefore be replayed once its nonce is forgotten and before its timestamp leaves the window (SRV-DEV-02 in the [server audit](audit/02_server.md)).
-- Heartbeat `sequence` is signed and stored but not checked for monotonicity.
 - The heartbeat response that sets the module clock is protected by TLS only, not by an application-layer signature.
 
 ---

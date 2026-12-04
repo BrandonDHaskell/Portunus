@@ -39,7 +39,7 @@ Periodic health check from an access module.
 
 ```json
 {
-  "module_id": "door-001",
+  "module_id": "ac-000000000001",
   "firmware_version": "0.1.0",
   "uptime_s": 3600,
   "free_heap_bytes": 180000,
@@ -49,11 +49,12 @@ Periodic health check from an access module.
   "door_closed": true,
   "reader_ok": true,
   "strike_ok": true,
-  "dropped_events": 0
+  "dropped_events": 0,
+  "challenge": "3q2+7wABAgMEBQYHCAkKCw=="
 }
 ```
 
-`door_closed`, `reader_ok` and `strike_ok` are optional (omitted when the module lacks that hardware); `dropped_events` counts events lost to a full queue since boot.
+`module_id` must be a chip-derived ID (`ac-` or `pm-` and 12 hex digits); anything else is refused with 400 `invalid_module_id` before anything is recorded. `door_closed`, `reader_ok` and `strike_ok` are optional (omitted when the module lacks that hardware); `dropped_events` counts events lost to a full queue since boot. `challenge` (base64) echoes the one the previous reply carried; with HMAC on, a heartbeat without the current challenge only gets a new one and the time back, and is not recorded.
 
 **Response (200):**
 
@@ -61,12 +62,13 @@ Periodic health check from an access module.
 {
   "ok": true,
   "known": true,
-  "module_id": "door-001",
-  "server_time": "2026-03-23T12:00:00Z"
+  "module_id": "ac-000000000001",
+  "server_time": "2026-03-23T12:00:00Z",
+  "challenge": "q83vAQIDBAUGBwgJCgsMDQ=="
 }
 ```
 
-`known` is `true` when the module is commissioned, enabled, and not revoked.
+`challenge` is present only when HMAC is on. `known` is `true` when the module is commissioned, enabled, and not revoked.
 
 ### POST /v1/access_request
 
@@ -76,7 +78,7 @@ Credential tap event: the module sends the credential UID and receives a grant/d
 
 ```json
 {
-  "module_id": "door-001",
+  "module_id": "ac-000000000001",
   "card_uid": "04:A3:2B:1C",
   "door_closed": true,
   "requested_at": "2026-03-23T12:00:00Z",
@@ -94,7 +96,7 @@ Credential tap event: the module sends the credential UID and receives a grant/d
   "known": true,
   "granted": true,
   "reason": "credential_allowed",
-  "module_id": "door-001",
+  "module_id": "ac-000000000001",
   "server_time": "2026-03-23T12:00:00Z"
 }
 ```
@@ -107,7 +109,7 @@ Credential tap event: the module sends the credential UID and receives a grant/d
   "known": true,
   "granted": false,
   "reason": "credential_not_authorized",
-  "module_id": "door-001",
+  "module_id": "ac-000000000001",
   "server_time": "2026-03-23T12:00:00Z"
 }
 ```
@@ -178,7 +180,7 @@ Current firmware uses this API, not the HTTP device endpoints. Enable it with `P
 
 The messages carry the same fields as the HTTP bodies above; both transports call the same service layer, so decisions and reasons are identical.
 
-- **Request signing:** when HMAC is enabled, each call carries `x-portunus-sig` metadata: hex `HMAC-SHA256(secret, projection)`, where the projection is `heartbeat|{module_id}|{sequence}`, `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}` or `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`. The golden vectors in `proto/testdata/hmac_vectors.txt` pin these formats on both sides.
+- **Request signing:** when HMAC is enabled, each call carries `x-portunus-sig` metadata: hex `HMAC-SHA256(secret, projection)`, where the projection is `heartbeat|{module_id}|{sequence}|{uptime_s}|{firmware_version}|{ip}|{door_closed}|{rssi_dbm}|{free_heap_bytes}|{reader_ok}|{strike_ok}|{dropped_events}|{hex(challenge)}`, `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}` or `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`. Every field is signed; an optional bool is `1`, `0` or `-`, an optional number `-` when absent. The golden vectors in `proto/testdata/hmac_vectors.txt` pin these formats on both sides. Calls are limited to 4 KiB messages and 4 concurrent streams per connection, and with HMAC on a call with no `x-portunus-sig` is refused before its message is read. The firmware sends `grpc-timeout`; the server does not decide an access request whose caller has stopped waiting.
 - **Response signing:** `RequestAccess` returns the decision signature in the `x-portunus-sig` trailer, over the same `access_resp|...` projection as HTTP.
 - **Errors:** a missing or bad signature, a missing nonce or a replayed request returns `Unauthenticated`; a malformed `module_id`, `card_uid` or `credential_uid` returns `InvalidArgument`; `ProvisionCredential` from an unregistered module returns `NotFound`; store failures return `Internal`.
 - **Reflection** is enabled only outside the `prod` profile.
@@ -825,7 +827,7 @@ the `ALLOW_*` switches accept only `true`, `false`, `1` or `0` (case-insensitive
 PORTUNUS_ENV=local PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true go run ./cmd/portunus-server
 ```
 
-The server seeds a default `door_main` door with a `door-001` module on it (a stand-in for curl testing; real firmware reports an `ac-…` or `pm-…` chip ID), and creates an `admin` account with a random password written to `initial-admin-password.txt` next to the database (`./data/` by default). The password must be changed before any other admin call works.
+The server seeds a default `door_main` door with a `ac-000000000001` module on it (a stand-in for curl testing; real firmware reports an `ac-…` or `pm-…` chip ID), and creates an `admin` account with a random password written to `initial-admin-password.txt` next to the database (`./data/` by default). The password must be changed before any other admin call works.
 
 ```bash
 # Log in, change the bootstrap password, log in again
@@ -848,7 +850,7 @@ curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/doors/door_main/gr
 # Simulate the door's access request (no HMAC in local mode): granted, credential_allowed
 curl -s -X POST http://localhost:8080/v1/access_request \
   -H "Content-Type: application/json" \
-  -d '{"module_id": "door-001", "card_uid": "04:A3:2B:1C"}' | jq .
+  -d '{"module_id": "ac-000000000001", "card_uid": "04:A3:2B:1C"}' | jq .
 ```
 
 For browser-based management, navigate to `http://localhost:8080/admin/ui/`.
