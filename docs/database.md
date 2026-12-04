@@ -481,88 +481,30 @@ Current foreign key behavior in the schema:
 
 ## Indexes
 
-### Migration `0002` — base indexes
-
-| Index | Table | Columns | Current purpose |
-|---|---|---|---|
-| `idx_modules_last_seen` | `modules` | `last_seen_at_ms` | Find recently active or stale modules |
-| `idx_heartbeats_module_time` | `module_heartbeats` | `module_id, received_at_ms` | Per-module heartbeat history |
-| `idx_heartbeats_time` | `module_heartbeats` | `received_at_ms` | Heartbeat retention pruning |
-| `idx_access_module_time` | `access_events` | `module_id, received_at_ms` | **Historical**: dropped by the `0016` rebuild of `access_events` and not recreated |
-| `idx_access_time` | `access_events` | `received_at_ms` | **Historical**: dropped by the `0016` rebuild; replaced by `idx_access_events_received` (migration `0031`) |
-
-### Migration `0004` — credential rename
-
-Replaced the `cards` indexes dropped with that table. Migration `0016` later dropped the `credentials` table, removing `idx_credentials_last_seen` with it; `idx_access_credential_time` was recreated on the rebuilt `access_events` table in that same migration.
-
-| Index | Table | Columns | Notes |
-|---|---|---|---|
-| `idx_credentials_last_seen` | `credentials` | `last_seen_at_ms` | **Historical** — dropped when migration `0016` removed the `credentials` table |
-| `idx_access_credential_time` | `access_events` | `credential_hash, received_at_ms` | Per-credential audit history — active; recreated in migration `0016` |
-
-### Migration `0031` — access event time index
-
-| Index | Table | Columns | Current purpose |
-|---|---|---|---|
-| `idx_access_events_received` | `access_events` | `received_at_ms` | Time-range queries: the dashboard's denials in the last 24 hours and the access log |
-
-### Migration `0034` — access log filters
+| Index | Table | Filter | Columns | Purpose |
+|---|---|---|---|---|
+| `idx_modules_last_seen` | `modules` | none | `last_seen_at_ms` | Find recently active or stale modules |
+| `idx_heartbeats_module_time` | `module_heartbeats` | none | `module_id, received_at_ms` | Per-module heartbeat history |
+| `idx_heartbeats_time` | `module_heartbeats` | none | `received_at_ms` | Heartbeat retention pruning |
+| `idx_access_credential_time` | `access_events` | none | `credential_hash, received_at_ms` | Per-credential access history |
+| `idx_access_events_received` | `access_events` | none | `received_at_ms` | Time-range queries: the dashboard's denials in the last 24 hours and the access log |
+| `idx_access_events_door` | `access_events` | none | `door_id` | Access log filtered by door; a door's recent activity |
+| `idx_access_events_member` | `access_events` | none | `member_uuid` | Access log filtered by member; a member's recent activity |
+| `idx_access_events_module` | `access_events` | none | `module_id` | Access log filtered by module; a module's recent activity |
+| `idx_role_permissions_role` | `role_permissions` | none | `role_id` | Role permission lookups |
+| `idx_member_access_state` | `member_access` | none | `lifecycle_state, state_changed_at_ms` | The expiry worker's sweeps, the list of members waiting for a door, and the state filter on the members list |
+| `idx_member_access_state_expires` | `member_access` | `lifecycle_state IN ('active', 'pending_permission_assignment') AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Hard-expiry sweep |
+| `uidx_door_auth_active_grant` | `door_authorizations` | `revoked_at_ms IS NULL` | `member_uuid, door_id` | One active grant per member per door (UNIQUE) |
+| `idx_door_auth_active` | `door_authorizations` | `revoked_at_ms IS NULL` | `door_id, member_uuid` | Fast access-check path: door + member, non-revoked only |
+| `idx_door_auth_expires` | `door_authorizations` | `revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Authorization expiry sweep |
+| `idx_sessions_admin_uuid` | `sessions` | none | `admin_uuid` | Sessions for a given account |
+| `idx_sessions_expires` | `sessions` | none | `expires_at_ms` | Session expiry cleanup |
+| `uidx_admin_users_member_uuid` | `admin_users` | `member_uuid IS NOT NULL` | `member_uuid` | One account per linked member (UNIQUE) |
+| `idx_audit_log_*` | `audit_log` | none | `(column, occurred_at_ms, id)` | The audit log viewer's filtered pages, read in order without sorting |
 
 The access log pages newest first by `access_event_id`, the rowid, which SQLite stores as the last column of every index. A single-column index on a filter therefore returns its rows already in page order, without sorting the matches.
 
-| Index | Table | Columns | Current purpose |
-|---|---|---|---|
-| `idx_access_events_door` | `access_events` | `door_id` | Access log filtered by door; a door's recent activity |
-| `idx_access_events_member` | `access_events` | `member_uuid` | Access log filtered by member; a member's recent activity |
-| `idx_access_events_module` | `access_events` | `module_id` | Access log filtered by module; a module's recent activity |
-
-### Migration `0005` — RBAC
-
-| Index | Table | Columns | Current purpose |
-|---|---|---|---|
-| `idx_role_permissions_role` | `role_permissions` | `role_id` | Role permission lookups |
-
-### Migration `0006` — member access (partial indexes)
-
-Migration `0006` created four partial indexes on `member_access.status` and `provisioning_status`. Migration `0038` retired those columns and dropped the indexes; the credential lookup uses the `UNIQUE` index on `credential_hash`.
-
-### Migration `0038` — member lifecycle
-
-| Index | Table | Filter | Columns | Current purpose |
-|---|---|---|---|---|
-| `idx_member_access_state` | `member_access` | none | `lifecycle_state`, `state_changed_at_ms` | The expiry worker's sweeps, the list of members waiting for a door, and the state filter on the members list |
-| `idx_member_access_state_expires` | `member_access` | `lifecycle_state IN ('active', 'pending_permission_assignment') AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Hard-expiry sweep |
-
-### Migration `0007` — module authorizations (partial indexes)
-
-| Index | Table | Filter | Columns | Current purpose |
-|---|---|---|---|---|
-| `uidx_module_auth_active_grant` | `module_authorizations` | `revoked_at_ms IS NULL` | `member_uuid, module_id` | Enforces one active grant per member per module (UNIQUE) |
-| `idx_module_auth_active` | `module_authorizations` | `revoked_at_ms IS NULL` | `module_id, member_uuid` | Fast access-check path: module + member, non-revoked only |
-| `idx_module_auth_expires` | `module_authorizations` | `revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Authorization expiry sweep |
-
-### Migration `0030` — door authorizations (partial indexes)
-
-| Index | Table | Partial condition | Columns | Purpose |
-|---|---|---|---|---|
-| `uidx_door_auth_active_grant` | `door_authorizations` | `revoked_at_ms IS NULL` | `member_uuid, door_id` | Enforces one active grant per member per door (UNIQUE) |
-| `idx_door_auth_active` | `door_authorizations` | `revoked_at_ms IS NULL` | `door_id, member_uuid` | Fast access-check path: door + member, non-revoked only |
-| `idx_door_auth_expires` | `door_authorizations` | `revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Authorization expiry sweep |
-
-The `0007` indexes above were dropped with `module_authorizations` in `0030`.
-
-### Migration `0009` — sessions
-
-| Index | Table | Columns | Current purpose |
-|---|---|---|---|
-| `idx_sessions_admin_uuid` | `sessions` | `admin_uuid` | Sessions for a given account |
-| `idx_sessions_expires` | `sessions` | `expires_at_ms` | Session expiry cleanup |
-
-### Migration `0025` — account superuser fields
-
-| Index | Table | Filter | Columns | Current purpose |
-|---|---|---|---|---|
-| `uidx_admin_users_member_uuid` | `admin_users` | `member_uuid IS NOT NULL` | `member_uuid` | Enforces one account per linked member identity (UNIQUE) |
+The credential lookup uses the `UNIQUE` index on `member_access.credential_hash`.
 
 ---
 
@@ -594,46 +536,7 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 
 | Version | File | Purpose |
 |---|---|---|
-| `0001` | `0001_init.sql` | Base schema: `doors`, `modules`, `module_heartbeats`, `cards`, `access_events`, `schema_migrations` |
-| `0002` | `0002_indexes.sql` | Query and pruning indexes |
-| `0003` | `0003_add_free_heap.sql` | Adds `free_heap_bytes` to `module_heartbeats` |
-| `0004` | `0004_rename_cards_to_credentials.sql` | Renames `cards` → `credentials` (columns and FK references); renames `card_id_hash` → `credential_hash` in `access_events` |
-| `0005` | `0005_roles_rbac.sql` | Adds `roles` and `role_permissions` tables |
-| `0006` | `0006_member_access.sql` | Adds `member_access` table with partial indexes for the access-check and expiry-sweep hot paths |
-| `0007` | `0007_module_authorizations.sql` | Adds `module_authorizations` table with a partial UNIQUE index over unrevoked rows |
-| `0008` | `0008_seed_default_roles.sql` | Seeds five built-in roles: `admin`, `operator`, `viewer`, `member`, `guest` |
-| `0009` | `0009_admin_users_sessions.sql` | Adds `admin_users` and `sessions` tables for session-cookie-based admin auth |
-| `0010` | `0010_seed_admin_role_permissions.sql` | Seeds 30 named permissions into the `admin` role (some renamed or removed by later migrations) |
-| `0011` | `0011_admin_users_add_role.sql` | Adds `role_id` FK and `enabled` column to `admin_users`; backfills existing users to `admin` role |
-| `0012` | `0012_seed_operator_viewer_permissions.sql` | Seeds permissions for the `operator` and `viewer` system roles |
-| `0013` | `0013_audit_log.sql` | Adds `audit_log` table with four indexes for time, actor, action, and resource queries |
-| `0014` | `0014_seed_audit_log_permissions.sql` | Seeds `audit_log.list` permission for `admin`, `operator`, and `viewer` roles |
-| `0015` | `0015_clear_credential_hashes.sql` | Clears pre-existing `credential_hash` values in `member_access` that were computed under broken schemes; affected members must re-enroll |
-| `0016` | `0016_drop_credentials_table.sql` | Drops the `credentials` table, removes its `credential.*` role permissions rows, and rebuilds `access_events` without the FK to `credentials` |
-| `0017` | `0017_admin_user_credentials.sql` | Added `admin_user_credentials` for two-scan operator identification (superseded — dropped in `0018`) |
-| `0018` | `0018_drop_admin_user_credentials.sql` | Drops `admin_user_credentials`; operator identification via that table was replaced by the single capture path |
-| `0019` | `0019_remove_stale_credential_permissions.sql` | Removes lingering `credential.*` permission rows from `role_permissions` left by migrations `0015`–`0016` |
-| `0020` | `0020_module_type.sql` | Adds `module_type` column to `modules` (`access_control_unit` or `provisioning_enrollment_unit`); existing rows default to ACU |
-| `0021` | `0021_audit_log_actor.sql` | Rebuilds `audit_log` to add `actor_type` column and remove the FK constraint on `actor_uuid`, supporting admin, member, and system actors |
-| `0022` | `0022_retire_member_provision.sql` | Renames `member.provision` → `member.enroll` in `role_permissions`; removes the two-scan operator-enrollment meaning of that permission |
-| `0023` | `0023_member_access_roleless.sql` | Removes `role_id` from `member_access`, adds `activated_at_ms`; removes `member.assign_role` from `role_permissions` |
-| `0024` | `0024_roles_console_only.sql` | Removes `member` and `guest` seed roles; drops `default_expiry_days` and `default_inactivity_days` from `roles` |
-| `0025` | `0025_admin_users_superuser.sql` | Adds `expires_at_ms` and `member_uuid` to `admin_users` with a partial UNIQUE index on `member_uuid` |
-| `0026` | `0026_scoped_module_auth_permissions.sql` | Splits `module_auth.grant` → `grant_any` (admin) + `grant_held` (operator); splits `module_auth.revoke` symmetrically |
-| `0027` | `0027_reseed_role_permissions.sql` | Compensating migration: re-seeds all `role_permissions` rows wiped by migration `0024`. Root cause: `PRAGMA foreign_keys = OFF` is silently ignored inside a transaction (SQLite constraint), so `DROP TABLE roles` in `0024` executed with FK enforcement on and cascade-deleted all `role_permissions` rows. Seeds admin (28), operator (11), and viewer (8) permissions using `INSERT OR IGNORE` for idempotency. |
-| `0028` | `0028_seed_member_edit_permission.sql` | Seeds `member.edit` for `admin` and `operator` (bringing them to 29 and 12), so member policy fields can be edited after activation. |
-| `0029` | `0029_heartbeat_health.sql` | Adds `door_closed`, `reader_ok`, `strike_ok` and `dropped_events` to `module_heartbeats` for the heartbeat health fields (proto fields 4 and 9 to 11). |
-| `0030` | `0030_door_access_model.sql` | Access is per door: replaces `module_authorizations` with `door_authorizations` (moving grants to each module's door), adds `doors.retired_at_ms`/`retired_by_uuid` and `modules.location`, moves PEUs off doors, renames `module_auth.*` to `door_auth.*` and `door.delete` to `door.retire`, seeds `module.edit`, drops `module.delete`, and adds triggers that make modules and doors permanent. |
-| `0031` | `0031_access_events_time_index.sql` | Adds `idx_access_events_received` on `access_events(received_at_ms)`; the `0016` rebuild had left only the per-credential index, so time-range queries scanned the table |
-| `0032` | `0032_seed_access_log_permission.sql` | Seeds `access_log.list` for `admin` and `operator` (bringing them to 30 and 13); `viewer` does not get it, since the access log records where people went |
-| `0033` | `0033_member_label.sql` | Adds the optional `member_access.label` (1 to 100 characters, checked), so members can be named in lists and logs |
-| `0034` | `0034_access_events_member.sql` | Adds `access_events.member_uuid` and indexes on `door_id`, `member_uuid` and `module_id`. Backfills `member_uuid` best effort through members' current credentials, only for events newer than the member's creation: events from a reissued card's old card stay NULL, and a card reassigned to a member who already existed can be misattributed, since there is no credential history. Rows recorded after `0034` are exact |
-| `0035` | `0035_audit_log_filter_indexes.sql` | Replaces the single-column `audit_log` indexes from `0021` with `(column, occurred_at_ms, id)` indexes, so the audit log viewer's filtered pages are read in order without sorting |
-| `0036` | `0036_audit_log_cli_actor.sql` | Rebuilds `audit_log` to allow `actor_type = 'cli'` for host commands. Nothing references `audit_log`, so the rebuild cannot cascade; every row is copied and the `0035` indexes are recreated |
-| `0037` | `0037_role_archive.sql` | Roles are archived, never deleted: adds `roles.archived_at_ms`, `archived_by_uuid`, `restored_at_ms` and `restored_by_uuid`, the role triggers, and renames `role.delete` to `role.archive` in `role_permissions` in place (no row removed, counts unchanged) |
-| `0038` | `0038_member_lifecycle.sql` | Member lifecycle states: adds `member_access.lifecycle_state`, `inactive_reason`, `state_changed_at_ms`, `sponsored_by_uuid`, `enrolled_at_module_id` and `door_authorizations.revoked_reason`, maps every member to a state (see [Member lifecycle states](#member-lifecycle-states)), retires `status` and `provisioning_status` with triggers that refuse writes, and replaces their partial indexes. Adds columns rather than rebuilding `member_access`, which other tables reference (see `0024`/`0027`); no row is removed |
-| `0039` | `0039_member_restore.sql` | Adds `member_access.restored_at_ms` and `restored_by_uuid`, and seeds `member.reactivate` (admin and operator) and `member.restore` (admin only), bringing admin to 32 permissions and operator to 14 |
-| `0040` | `0040_member_activate.sql` | Seeds `member.activate` (admin and operator), bringing admin to 33 permissions and operator to 15. No schema change |
+| `0001` | `0001_baseline.sql` | The whole schema, the default console roles (`admin`, `operator`, `viewer`) and their permissions. Replaces migrations `0001` to `0040`, which built the same schema step by step; the database starts fresh (see [Credential model plan](credential_model_plan.md)). A database migrated by the old chain records versions this binary does not know, so the server refuses it: recreate it |
 
 ### Current compatibility note
 
