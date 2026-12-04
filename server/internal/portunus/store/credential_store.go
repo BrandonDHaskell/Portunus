@@ -158,6 +158,14 @@ type CredentialStore interface {
 	// (inactivity), and returns them, sorted.
 	InactivateByInactivity(ctx context.Context, now time.Time) ([]string, error)
 
+	// InactivateIfLapsed applies the two rules above to one credential at
+	// now, in one write: hard expiry first, then inactivity. It returns the
+	// reason it moved the credential to inactive, or InactiveReasonNone when
+	// the credential had not lapsed or another writer (the sweep) already
+	// moved it. A scan calls it so a lapse takes effect at once, not at the
+	// next sweep.
+	InactivateIfLapsed(ctx context.Context, uuid string, now time.Time) (InactiveReason, error)
+
 	// ArchiveInactive archives credentials inactive for longer than afterDays,
 	// revoking their grants as ArchiveCredential does (actor: system), and
 	// returns them, sorted.

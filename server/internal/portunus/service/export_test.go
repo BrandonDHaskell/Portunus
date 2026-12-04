@@ -11,3 +11,7 @@ func SwapCompareHash(f func(hash, password []byte) error) (restore func()) {
 
 // DummyHash exposes the decoy hash compared on the unknown-username path.
 func DummyHash() []byte { return getDummyHash() }
+
+// CredentialLapse exposes the scan-time lapse rule so tests can check it
+// against the sweep's SQL.
+var CredentialLapse = credentialLapse

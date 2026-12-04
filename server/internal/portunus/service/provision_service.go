@@ -5,6 +5,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"time"
 
@@ -151,6 +152,12 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 		return types.ProvisionCredentialResponse{}, fmt.Errorf("sponsor lookup: %w", err)
 	}
 	ev.sponsorUUID = sponsor.CredentialID
+	// A sponsor past its expiry or inactivity limit is inactive now, as at a
+	// door (see AccessService.decideCredential).
+	if now := time.Now(); credentialLapse(sponsor, now) != store.InactiveReasonNone {
+		inactivateLapsed(ctx, s.credentialStore, s.auditStore, log.Default(), sponsor.CredentialID, now)
+		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
+	}
 	if sponsor.State != store.CredentialStateActive || !sponsor.Enabled {
 		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
 	}

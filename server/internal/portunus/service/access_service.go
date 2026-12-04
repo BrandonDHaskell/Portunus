@@ -356,6 +356,12 @@ func (s *AccessService) decideCredential(
 	default:
 		return false, ReasonDenied, credential.CredentialID, nil
 	}
+	// A credential past its hard expiry or inactivity limit is inactive from
+	// that moment, not from the next sweep: deny, and make the move now.
+	if credentialLapse(credential, now) != store.InactiveReasonNone {
+		inactivateLapsed(ctx, s.credentialStore, s.auditStore, s.logger, credential.CredentialID, now)
+		return false, CredentialStateReason(store.CredentialStateInactive), credential.CredentialID, nil
+	}
 	if !credential.Enabled {
 		return false, ReasonCredentialDisabled, credential.CredentialID, nil
 	}
