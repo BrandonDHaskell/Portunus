@@ -615,7 +615,7 @@ States: `SLEEP`, `IDLE`, `ARMED` (waiting for the sponsor), `AWAIT_CREDENTIAL`, 
 - the arm button wakes the console from `SLEEP` to `IDLE`, and a press in `IDLE` starts the flow (`ARMED`); a press in any waiting step cancels it
 - the sponsor scans (`AWAIT_CREDENTIAL`), the credential scans (`AWAIT_CONFIRM`; the sponsor's own card is ignored here), and the sponsor scans again to confirm, which publishes `EVENT_PROVISION_REQUEST` with both raw UIDs and moves to `CAPTURE_SEND`. Any other card at the confirm step cancels, with the cancelled pattern
 - each waiting step times out after `PORTUNUS_ARM_TIMEOUT_MS` and forgets the cards it read
-- `server_comm` syncs the clock if needed (the request must carry `requested_at`), sends a `ProvisionCredential` gRPC call and publishes `EVENT_PROVISION_SUCCESS` (enrolled or reactivated) or `EVENT_PROVISION_FAILED`
+- `server_comm` syncs the clock if needed (the request must carry `requested_at`), sends a `ProvisionCredential` gRPC call and publishes `EVENT_PROVISION_SUCCESS` (enrolled; reactivated only from an older server) or `EVENT_PROVISION_FAILED`
 - the FSM shows the result (`RESULT`), then returns to `IDLE`; with no answer within `PORTUNUS_PROVISION_TIMEOUT_MS` it shows the error pattern instead
 - without an arm button (`PORTUNUS_ENABLE_ARM_BUTTON=n`) the console boots straight into `ARMED`, returns there after every result or timeout, and only timeouts cancel
 
@@ -627,7 +627,7 @@ Feedback, by `feedback_type_t` (the LED driver's patterns; a builder's own `IFee
 | Waiting for the credential | `PEU_AWAIT_CREDENTIAL` |
 | Waiting for the sponsor to confirm | `PEU_AWAIT_CONFIRM` |
 | Sending | `CARD_READ` |
-| Enrolled or reactivated | `PEU_RESULT_SUCCESS` |
+| Enrolled (or reactivated, from an older server) | `PEU_RESULT_SUCCESS` |
 | Card already in use | `PEU_RESULT_DUPLICATE` |
 | Sponsor not active, credential needs an account, or refused | `PEU_RESULT_UNAUTHORIZED` |
 | Cancelled at the confirm step | `PEU_RESULT_CANCELLED` |

@@ -154,13 +154,13 @@ The firmware sends `module_id`, **`sponsor_credential_uid`** (field 8) and **`cr
 | `status` | When |
 |---|---|
 | `ENROLLED` | The credential card is unknown: a new credential is created, recording the sponsor and the PEU, with a copy of each of the sponsor's active, unexpired grants on a door in service (same schedule and expiry, `granted_by_credential_id` = the sponsor). A sponsor never hands out more than it holds; only an account grants beyond that. With a door the credential starts `pending_permission_assignment`, otherwise `created`, and one never given a door is archived after `PORTUNUS_PENDING_TTL_DAYS`. Each copied grant is audited as `door_grant.granted` against its door, and the `credential.sponsor_enroll` entry lists the doors. After enrollment the credential is managed on its own: later changes to the sponsor's access do not affect it |
-| `REACTIVATED` | The credential is `inactive` from no recent scans, enabled, and its expiry (if any) has not passed: it returns to `pending_permission_assignment` with its doors |
-| `SPONSOR_NOT_ACTIVE` | The sponsor card is unknown, disabled, or not an `active` credential |
-| `NOT_REACTIVATABLE` | The credential is inactive after a hard expiry or with its expiry passed, or disabled: an account must reactivate it |
+| `REACTIVATED` | Retired: a PEU no longer brings back a lapsed credential. Older servers sent it |
+| `SPONSOR_NOT_ACTIVE` | The sponsor card is unknown, not an `active` credential, or past its own expiry or inactivity limit |
+| `NOT_REACTIVATABLE` | The credential is `inactive`: only an account with `credential.reactivate` brings it back, never a sponsor at a PEU |
 | `DUPLICATE_PENDING`, `DUPLICATE_ACTIVE`, `DUPLICATE_INACTIVE` | The credential card already belongs to a credential that has not scanned yet, an active one, or an archived one |
 | `UNAUTHORIZED` | No sponsor was sent (firmware older than the sponsor flow), the sponsor and credential cards are the same, or the module is not a PEU |
 
-Every outcome, refusals included, is audited (`credential.sponsor_enroll` or `credential.sponsor_reactivate`) with the sponsor as the actor. `PENDING_CREATED` (7) is retired: the unsponsored capture path that returned it is gone.
+Every outcome, refusals included, is audited as `credential.sponsor_enroll` with the sponsor as the actor (`credential.sponsor_reactivate` appears only in older entries). `PENDING_CREATED` (7) is retired: the unsponsored capture path that returned it is gone.
 
 Fields 1, 3, 4, 6 and 7 (`operator_uuid`, `credential_hash`, `role_id`, `operator_credential_uid`, `provision_mode`) are reserved; they belonged to the retired two-scan flow.
 

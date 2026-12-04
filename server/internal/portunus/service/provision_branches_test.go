@@ -190,23 +190,23 @@ func TestProvision_SponsorEnrollsNewCard(t *testing.T) {
 
 // A sponsor brings back a credential that went inactive from no recent scans,
 // with its doors; it is let in again until its next scan makes it active.
-func TestProvision_SponsorReactivatesLapsedCredential(t *testing.T) {
+// Only an account brings back a lapsed credential (audit Q11): at a PEU an
+// inactive card is refused, whatever the sponsor, and nothing changes.
+func TestProvision_InactiveCredentialNeedsAnAccount(t *testing.T) {
 	f := newProvFixture(t)
 	const lapsed = "5a5a5a5a-0000-4000-8000-0000000000a1"
 	f.credential(t, lapsed, provUID, store.CredentialStateInactive)
 
 	resp := f.provision(t, sponsorReq(sponsorUID, provUID))
-	if resp.Status != types.ProvisionStatusReactivated || resp.CredentialID != lapsed {
-		t.Fatalf("reactivate = %+v", resp)
+	if resp.Status != types.ProvisionStatusNotReactivatable || resp.CredentialID != "" {
+		t.Fatalf("inactive card at a PEU = %+v, want not_reactivatable", resp)
 	}
-	if rec, _ := f.ms.GetCredential(context.Background(), lapsed); rec.State != store.CredentialStatePendingPermission || rec.InactiveReason != "" {
-		t.Fatalf("after reactivation = %+v", rec)
+	if rec, _ := f.ms.GetCredential(context.Background(), lapsed); rec.State != store.CredentialStateInactive {
+		t.Fatalf("credential changed state at a PEU: %+v", rec)
 	}
-	if _, ok, _ := f.doors.HasActiveAuthorization(context.Background(), lapsed, "front"); !ok {
-		t.Error("the credential's door did not come back with it")
-	}
-	if e, _ := f.lastAudit(t); e.Action != service.ActionCredentialSponsorReactivate || e.ActorUUID != sponsorCredential || e.Result != "success" {
-		t.Fatalf("audit entry = %+v", e)
+	e, d := f.lastAudit(t)
+	if e.Action != service.ActionCredentialSponsorEnroll || e.ActorUUID != sponsorCredential || e.Result != "failure" || d["reason"] != "credential_inactive" {
+		t.Fatalf("audit entry = %+v %v", e, d)
 	}
 }
 
@@ -240,7 +240,7 @@ func TestProvision_SponsorRefusals(t *testing.T) {
 			if _, err := f.ms.InactivateByHardDeadline(ctx, time.Now()); err != nil {
 				t.Fatal(err)
 			}
-		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "hard_expiry"},
+		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "credential_inactive"},
 		{"lapsed credential whose expiry then passed", func(t *testing.T, f provFixture) {
 			f.credential(t, "m-exp", provUID, store.CredentialStateInactive)
 			past := time.Now().Add(-time.Hour)
@@ -248,7 +248,7 @@ func TestProvision_SponsorRefusals(t *testing.T) {
 			if err := f.ms.UpdateCredentialPolicy(ctx, "m-exp", &past, &days); err != nil {
 				t.Fatal(err)
 			}
-		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "expiry_passed"},
+		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusNotReactivatable, "credential_inactive"},
 		{"archived credential", func(t *testing.T, f provFixture) {
 			f.credential(t, "m-gone", provUID, store.CredentialStateArchived)
 		}, sponsorReq(sponsorUID, provUID), types.ProvisionStatusDuplicateInactive, "duplicate_inactive"},

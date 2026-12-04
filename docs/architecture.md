@@ -246,7 +246,7 @@ The server follows a conventional Go layered architecture: transport → service
         │                     │
         │ HeartbeatService    │    records telemetry, checks device registry
         │ AccessService       │    evaluates credential against policy, records audit event
-        │ ProvisionService    │    PEU sponsor flow: enroll or reactivate
+        │ ProvisionService    │    PEU sponsor flow: enroll a new card
         │ AdminService        │    module and door lifecycle (nothing is deleted)
         │ AuthService         │    session-based admin authentication
         │ AdminUserService    │    accounts and role assignment

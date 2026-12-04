@@ -18,7 +18,7 @@ const (
 	ActionCredentialRestore           = "credential.restore"            //nolint:gosec // G101: an audit action name, not a secret; an archived credential back, by an account
 	ActionCredentialActivate          = "credential.activate"           //nolint:gosec // G101: an audit action name, not a secret; a pending credential made active by an account
 	ActionCredentialSponsorEnroll     = "credential.sponsor_enroll"     //nolint:gosec // G101: an audit action name, not a secret; a credential enrolled a new card at a PEU
-	ActionCredentialSponsorReactivate = "credential.sponsor_reactivate" //nolint:gosec // G101: an audit action name, not a secret; a credential brought back an inactive one at a PEU
+	ActionCredentialSponsorReactivate = "credential.sponsor_reactivate" //nolint:gosec // G101: an audit action name, not a secret; older entries only: a PEU no longer reactivates (audit Q11)
 	ActionArchiveStalePending         = "archive_stale_pending"         // system: unapproved captures past their TTL
 
 	// Modules and doors
