@@ -446,9 +446,7 @@ List all credentials.
   "ok": true,
   "credentials": [
     {
-      "uuid": "550e8400-e29b-41d4-a716-446655440000",
-      "label": "Ada Lovelace",
-      "credential_hash": "a1b2c3d4e5f6ab78…",
+      "credential_id": "550e8400-e29b-41d4-a716-446655440000",
       "state": "active",
       "state_changed_at": "2026-03-02T09:00:00Z",
       "enabled": true,
@@ -463,7 +461,7 @@ List all credentials.
 }
 ```
 
-`credential_hash` is an 8-byte (16 hex character) prefix followed by `…`: enough to cross-reference without exposing the full hash. `state` is one of `created`, `pending_permission_assignment`, `active`, `inactive` and `archived` (see [Credential lifecycle states](database.md#credential-lifecycle-states)); an inactive credential also carries `inactive_reason` (`hard_expiry` or `inactivity`), and an archived one `archived_at` and `archived_by_uuid`. `activated_at` is the credential's first successful scan.
+`credential_id` is the opaque key an external system joins on; no part of the card's hash is ever returned. `state` is one of `created`, `pending_permission_assignment`, `active`, `inactive` and `archived` (see [Credential lifecycle states](database.md#credential-lifecycle-states)); an inactive credential also carries `inactive_reason` (`hard_expiry` or `inactivity`), and an archived one `archived_at` and `archived_by_uuid`. `activated_at` is the credential's first successful scan.
 
 #### GET /admin/v1/credentials/pending
 
@@ -508,8 +506,7 @@ Enroll a card. The request carries the card's raw RFID UID; the server hashes it
 {
   "ok": true,
   "credential": {
-    "uuid": "550e8400-e29b-41d4-a716-446655440000",
-    "credential_hash": "a1b2c3d4e5f6a7b8",
+    "credential_id": "550e8400-e29b-41d4-a716-446655440000",
     "state": "created",
     "state_changed_at": "2026-04-22T10:00:00Z",
     "enabled": true,
@@ -568,7 +565,7 @@ If the credential's expiry has passed (always so after a hard expiry), the reque
 
 #### POST /admin/v1/credentials/{credential_id}/restore
 
-Bring an `archived` credential back. The doors its most recent archiving revoked are granted again as new rows (the revoked rows are kept); doors since retired, grants past their own expiry and doors it already holds are skipped. The credential returns to `pending_permission_assignment`, or to `created` if no door came back. A label cleared at archiving is not recovered. Requires `credential.restore` (admin only).
+Bring an `archived` credential back. The doors its most recent archiving revoked are granted again as new rows (the revoked rows are kept); each comes back with the schedule archiving revoked with it; doors since retired, grants past their own expiry and doors it already holds are skipped. The credential returns to `pending_permission_assignment`, or to `created` if no door came back. Requires `credential.restore` (admin only).
 
 **Response (200):**
 
@@ -713,7 +710,6 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
       "door_name": "Front Door",
       "module_id": "ac-a1b2c3d4e5f6",
       "credential_id": "550e8400-e29b-41d4-a716-446655440000",
-      "credential_label": "Ada Lovelace",
       "granted": false,
       "reason": "credential_not_authorized"
     }
@@ -722,7 +718,7 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
 }
 ```
 
-`credential_id` and `credential_label` are omitted when no enrolled credential matched the card (or the credential has no label); `door_id` and `door_name` when the module had no door. `next_before` is omitted on the last page. The credential hash is never returned. Events recorded before migration `0034` were attributed to credentials best effort (see `docs/database.md`).
+`credential_id` is omitted when no enrolled credential matched the card; `door_id` and `door_name` when the module had no door. `next_before` is omitted on the last page. The credential hash is never returned.
 
 ---
 
@@ -764,7 +760,6 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
       "resource_id": "front",
       "resource_name": "Front Door",
       "credential_id": "550e8400-e29b-41d4-a716-446655440000",
-      "credential_label": "Ada Lovelace",
       "result": "success",
       "details": "{\"credential_id\":\"550e8400-...\",\"door_id\":\"front\"}",
       "ip_address": "10.0.0.12:51544"
@@ -774,7 +769,7 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
 }
 ```
 
-`details` is the recorded text: JSON for most actions, plain text for some older console-account entries. `credential_id` and `credential_label` are set on door grant entries, whose resource is the door. `actor_type` is `system` for automatic actions (expiry, stale capture cleanup), with no actor UUID.
+`details` is the recorded text: JSON for most actions, plain text for some older console-account entries. `credential_id` is set on door grant entries, whose resource is the door. `actor_type` is `system` for automatic actions (expiry, stale capture cleanup), with no actor UUID.
 
 ---
 
@@ -798,9 +793,9 @@ Requires a session. Reports whether access-event audit writes are failing and wh
 
 ---
 
-### Account Credential Link
+### Accounts hold no credential
 
-An account may be linked to a credential identity via `credential_id` in `admin_users`. This link is used to resolve grant scope for `door_grant.grant_held`; it does not involve RFID badge registration on the account itself.
+A console account is a person with a username and password. It is never linked to a credential and opens no door; credentials are cards, and who holds one is known only to the external system that maps credential IDs to people.
 
 ---
 
@@ -853,13 +848,11 @@ curl -s -c cookies.txt -X POST http://localhost:8080/admin/v1/login \
   -H "Content-Type: application/json" \
   -d '{"username": "admin", "password": "<new>"}' | jq .
 
-# Enroll a card: create a credential, attach the UID, grant door_main
-UUID=$(curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/credentials \
-  -H "Content-Type: application/json" -d '{}' | jq -r .credential.uuid)
-curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/credentials/$UUID/credential \
-  -H "Content-Type: application/json" -d '{"card_uid": "04:A3:2B:1C"}' | jq .
+# Enroll a card, then grant it door_main
+CRED=$(curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/credentials \
+  -H "Content-Type: application/json" -d '{"card_uid": "04:A3:2B:1C"}' | jq -r .credential.credential_id)
 curl -s -b cookies.txt -X POST http://localhost:8080/admin/v1/doors/door_main/grants \
-  -H "Content-Type: application/json" -d "{\"credential_id\": \"$UUID\"}" | jq .
+  -H "Content-Type: application/json" -d "{\"credential_id\": \"$CRED\"}" | jq .
 
 # Simulate the door's access request (no HMAC in local mode): granted, credential_allowed
 curl -s -X POST http://localhost:8080/v1/access_request \

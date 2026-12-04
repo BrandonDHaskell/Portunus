@@ -1,6 +1,6 @@
 # Portunus: Credential Model Plan
 
-> **Status: approved 2026-12-03, in progress.** Replaces the "member" model described in [Member lifecycle and PEU sponsor plan](member_lifecycle_plan.md). Nothing here is built yet.
+> **Status: implemented 2026-12-03** on branch `feat/credential-model`. See §7 for where the build differs from this plan. Replaces the "member" model described in [Member lifecycle and PEU sponsor plan](member_lifecycle_plan.md). Nothing here is built yet.
 
 ## 1. Why
 
@@ -167,3 +167,19 @@ Every sponsor event, refusals included, is audited with the sponsor as the actor
 
 1. **Sponsored grants are independent** of the sponsor once made (§4.6).
 2. **Schedules are per day:** one Boolean per day with its own start and duration, at most 1440 minutes (§4.1, §4.3).
+
+## 7. As built
+
+Where the implementation differs from the sections above:
+
+- **The card UID is `card_uid`.** "Credential ID" means only the opaque record ID, so the raw UID input is `card_uid` everywhere: `AccessRequest` field 2 (renamed in place, same number), the HMAC projection placeholder, the enroll request and firmware. The hashing helpers are `HashCardUID` and `ParseCardUID`.
+- **Column names** keep the repo's existing style: `created_by_uuid`, `granted_by_uuid`, `archived_by_uuid`, `restored_by_uuid` and `revoked_by_uuid` name accounts; a sponsor-copied grant sets `granted_by_credential_id` instead.
+- **`activated_at_ms` stays** on `credentials`: the first scan (or an account's activation) is still useful and is not about a person.
+- **Routes** keep the door-scoped shape: `POST /admin/v1/doors/{door_id}/grants`, `DELETE .../grants/{credential_id}`, and `PUT .../grants/{credential_id}/schedule` for schedules. The console edits a schedule on its own page per grant.
+- **No part of the card hash** is shown by the API or console; only the credential ID.
+- **Accounts:** `admin_users` keeps its name; its `member_uuid` link, the link's console form and audit action, and the `door_auth.*_held`/`*_any` pairs are gone. `operator` keeps grant and revoke, now unscoped (`door_grant.grant`, `door_grant.revoke`).
+- **Enrolling** takes the card UID and creates the credential with its hash in one write; the separate attach step and the retired approve route are gone.
+- **Restore** brings each grant back with the schedule archiving revoked with it.
+- **Firmware:** the PEU step is `AWAIT_NEW_CARD`, the decision event's log fingerprint field is `card_fingerprint`, and an unused default-role Kconfig option is removed.
+- **Lint:** gosec's G101 ("hardcoded credentials") matches the word "credential", so credential permission, action and reason constants carry `//nolint:gosec // G101` comments, as the reason codes already did.
+

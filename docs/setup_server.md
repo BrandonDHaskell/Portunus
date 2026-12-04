@@ -534,35 +534,29 @@ curl -s -c /tmp/portunus-cookies.txt \
   -d '{"username": "admin", "password": "<password from server output>"}' | jq .
 ```
 
-Enroll a card (using the saved cookie). Credentials belong to credentials: create a credential, attach the card's UID, then grant it a door. The server hashes the UID; you never send a hash.
+Enroll a card (using the saved cookie), then grant it a door. The server hashes the UID; you never send a hash, and it never returns one. Portunus stores no personal data: give the returned `credential_id` to the system that knows who holds the card.
 
 ```bash
-# 1. Create a credential; note the "uuid" in the response. Both limits are
-#    optional: inactivity_limit_days (no default) and expires_at (RFC 3339).
+# 1. Enroll the card by its UID (colon-separated hex, as the reader reports
+#    it); note the "credential_id" in the response. Both limits are optional:
+#    inactivity_limit_days (no default) and expires_at (RFC 3339).
 curl -s -b /tmp/portunus-cookies.txt \
   -X POST https://localhost:8443/admin/v1/credentials \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{"inactivity_limit_days": 90}' | jq .
+  -d '{"card_uid": "04:A3:2B:1C", "inactivity_limit_days": 90}' | jq .
 
-# 2. Attach the card's UID (colon-separated hex, as the reader reports it)
-curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/credentials/<credential-uuid>/credential \
-  --cacert certs/ca.pem \
-  -H "Content-Type: application/json" \
-  -d '{"card_uid": "04:A3:2B:1C"}' | jq .
-
-# 3. Allow that credential through a door (every module on it). Its first
+# 2. Allow that credential through a door (every module on it). Its first
 #    door moves it from created to pending_permission_assignment; its first
 #    successful scan makes it active.
 curl -s -b /tmp/portunus-cookies.txt \
   -X POST https://localhost:8443/admin/v1/doors/door_main/grants \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{"credential_id": "<credential-uuid>"}' | jq .
+  -d '{"credential_id": "<credential-id>"}' | jq .
 ```
 
-The admin UI does the same under **Credentials** or on the door's page under **Doors**. A card captured by a PEU instead arrives as a credential waiting for a door (**Credentials → Waiting for a door**); grant it one.
+Add `"schedule"` to the grant to limit it to days and times (see [API: grants](api.md#post-adminv1doorsdoor_idgrants)); the console edits it with **Schedule** on the grant. The admin UI enrolls under **Credentials → + Enroll Card** and grants on the credential's or the door's page. A card enrolled at a PEU arrives with a copy of its sponsor's doors, or waits for a door (**Credentials → Waiting for a door**) if the sponsor holds none.
 
 List modules:
 

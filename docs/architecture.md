@@ -30,7 +30,7 @@ Portunus is a LAN-first door access control system with two primary components: 
     └──────────┘         └────────────┘
 ```
 
-The access module reads RFID cards, sends access requests to the server, and actuates the door strike based on the server's grant/deny decision. The server manages device registration, credentials and their per-door authorizations, and maintains an audit trail. Module traffic is gRPC over TLS, authenticated with HMAC-SHA256 and protected against replay; the server signs every access decision.
+The access module reads RFID cards, sends access requests to the server, and actuates the door strike based on the server's grant/deny decision. The server manages device registration, credentials (cards, never people) and their per-door grants, and maintains an audit trail. Module traffic is gRPC over TLS, authenticated with HMAC-SHA256 and protected against replay; the server signs every access decision.
 
 ---
 
@@ -251,7 +251,7 @@ The server follows a conventional Go layered architecture: transport → service
         │ AuthService         │    session-based admin authentication
         │ AdminUserService    │    accounts and role assignment
         │ RoleService         │    role and permission management
-        │ CredentialService │    credential lifecycle (provision, label, disable, archive)
+        │ CredentialService │    credential lifecycle (enroll, disable, archive)
         │ DoorGrantService │ per-credential per-door authorization grants
         │ DashboardService    │    read-only: what needs attention now
         │ AccessLogService    │    read-only: door decisions, filtered and paged
@@ -299,7 +299,7 @@ The server exposes two concurrent transport interfaces, both delegating to the s
 
 - **Dashboard** (`/admin/ui/`): what needs attention now: module health (stale after `PORTUNUS_MODULE_STALE_AFTER_SECONDS` without contact, or failing request signatures), pending enrollments, denials in the last 24 hours with the latest listed, and a warning when door decisions are not being recorded.
 - **Access log** (`/admin/ui/access-events`) and **audit log** (`/admin/ui/audit`): filtered, keyset-paged lists of door decisions and of console and system actions. Each credential, door and module page has an Activity panel from the access log; each credential, door, module, console account and role page has a History panel from the audit log.
-- **Credentials, doors, modules, accounts and roles**: list pages with filters, plus the lifecycle flows: grant a waiting credential its first door, label, disable and archive a credential; register and retire a door; commission, replace and revoke a module; create, disable, expire and reset the password of a console account, and link it to a credential; create, edit, archive and restore a role.
+- **Credentials, doors, modules, accounts and roles**: list pages with filters, plus the lifecycle flows: enroll a card, grant a credential doors and set each grant's schedule, disable and archive a credential; register and retire a door; commission, replace and revoke a module; create, disable, expire and reset the password of a console account; create, edit, archive and restore a role.
 
 A locked-out console can be recovered on the host with `portunus-server admin reset-password` (see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account)).
 
@@ -311,7 +311,7 @@ Both transports convert protobuf/JSON requests into domain types (`types.Heartbe
 
 **HeartbeatService**: Validates the module ID, checks the device registry, upserts the heartbeat record, and returns a response indicating whether the module is known. Every heartbeat updates `last_seen_at` on the module record regardless of known status (so the server can track unknown devices trying to connect).
 
-**AccessService**: The access decision engine. Validates module ID and credential ID, checks module registration via `DeviceRegistry.IsKnown()`, then evaluates the credential against the active policy. The policy is: (1) the `AllowAll` flag (dev/testing bypass, forbidden in `prod`), otherwise (2) the credential path: hash the raw UID with `HashCardUID`, look up the credential, require a state that can open doors (`pending_permission_assignment` or `active`) and enabled, resolve the module to its door (only an access control unit on a door in service qualifies), then require a non-revoked, non-expired authorization for that door. There is no other path: `main.go` wires the credential and authorization stores and `AccessService.Validate()` refuses to start without them, so a mis-wired server fails loudly instead of falling back to a weaker check. Every decision is recorded in the access event audit log (best-effort: a failed audit write never blocks a decision, and is reported on `GET /admin/v1/health`).
+**AccessService**: The access decision engine. Validates module ID and credential ID, checks module registration via `DeviceRegistry.IsKnown()`, then evaluates the credential against the active policy. The policy is: (1) the `AllowAll` flag (dev/testing bypass, forbidden in `prod`), otherwise (2) the credential path: hash the raw UID with `HashCardUID`, look up the credential, require a state that can open doors (`pending_permission_assignment` or `active`) and enabled, resolve the module to its door (only an access control unit on a door in service qualifies), then require a non-revoked, non-expired grant for that door, and last, that the grant's schedule (if it applies) covers now in the site time zone. There is no other path: `main.go` wires the credential and grant stores and the time zone, and `AccessService.Validate()` refuses to start without them, so a mis-wired server fails loudly instead of falling back to a weaker check. Every decision is recorded in the access event audit log (best-effort: a failed audit write never blocks a decision, and is reported on `GET /admin/v1/health`).
 
 **ProvisionService**: Handles `ProvisionCredential` from PEUs: checks the module is a commissioned PEU, hashes the raw UID with `HashCardUID`, and creates a credential in the `created` state, which waits for an account to grant it a door.
 
@@ -319,9 +319,9 @@ Both transports convert protobuf/JSON requests into domain types (`types.Heartbe
 
 **AuthService / AdminUserService / RoleService**: Session-based admin authentication. `AuthService` handles login, logout, and session validation via a session cookie. `AdminUserService` manages accounts and their role assignments. `RoleService` manages roles and the permission sets attached to them.
 
-**CredentialService**: Credential lifecycle management. Handles creating credentials (optional expiry and inactivity limit; credentials have no role), attaching a credential (the raw UID is hashed with `HashCardUID`; it is never stored), labelling, disabling, and archiving. The `ExpiryWorker` moves credentials to `inactive` when a hard expiry or inactivity limit passes, archives credentials inactive past `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS`, and archives credentials never given a door; a credential's first door and first scan move it forward (see [Credential lifecycle states](database.md#credential-lifecycle-states)).
+**CredentialService**: Credential lifecycle management. Handles enrolling a card (its raw UID is hashed with `HashCardUID` and never stored; optional expiry and inactivity limit; credentials have no role and no name), disabling, and archiving. The `ExpiryWorker` moves credentials to `inactive` when a hard expiry or inactivity limit passes, archives credentials inactive past `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS`, and archives credentials never given a door; a credential's first door and first scan move it forward (see [Credential lifecycle states](database.md#credential-lifecycle-states)).
 
-**DoorGrantService**: Manages per-credential per-door authorization grants. An authorization records which credential may open which physical door, who granted it, and an optional expiry. Revocation records `revoked_at` and the revoking admin's UUID. Because grants name doors, replacing the module on a door changes nobody's access.
+**DoorGrantService**: Manages per-credential per-door authorization grants. A grant records which credential may open which physical door, who granted it (an account, or a sponsor whose grant it copied at a PEU), an optional expiry and an optional weekly schedule (`internal/portunus/schedule`). Revocation records `revoked_at` and the revoking admin's UUID. Because grants name doors, replacing the module on a door changes nobody's access.
 
 **DashboardService / AccessLogService / AuditLogService**: Read-only services behind the dashboard, the two log pages and the Activity and History panels. They never write; who may read is checked by the caller (`access_log.list`, `audit_log.list`).
 
@@ -400,13 +400,13 @@ Records in these tables are kept rather than deleted; heartbeats, console sessio
 
 **doors**: Physical door locations, the thing credentials are granted. A door can have zero or more modules installed. Doors are retired, never deleted, and their IDs are never reused.
 
-**modules**: Access module devices, with a `module_type` (`access_control_unit`, an ACU, or `provisioning_enrollment_unit`, a PEU: provisioning/enrollment unit). An ACU opens exactly one door; a PEU has no door and carries a human-readable `location`. A module's lifecycle is: auto-created on first contact (discovered, `enabled=0`) → commissioned once (via the admin API or UI, `enabled=1`, `commissioned_at_ms` set, type and door fixed) → optionally revoked (`revoked_at_ms` set, permanent). A module is "known" only when commissioned, enabled, and not revoked. Rows are never deleted, so a module ID is never reused; SQLite triggers (migration `0030`) enforce this as well.
+**modules**: Access module devices, with a `module_type` (`access_control_unit`, an ACU, or `provisioning_enrollment_unit`, a PEU: provisioning/enrollment unit). An ACU opens exactly one door; a PEU has no door and carries a human-readable `location`. A module's lifecycle is: auto-created on first contact (discovered, `enabled=0`) → commissioned once (via the admin API or UI, `enabled=1`, `commissioned_at_ms` set, type and door fixed) → optionally revoked (`revoked_at_ms` set, permanent). A module is "known" only when commissioned, enabled, and not revoked. Rows are never deleted, so a module ID is never reused; SQLite triggers enforce this as well.
 
 **module_heartbeats**: Telemetry log. Each row records one heartbeat with the module's reported health data (including door state, reader and strike health, dropped events). Subject to retention-based pruning.
 
 **credentials**: Credentials (people) and their credential. The credential is stored only as a keyed HMAC-SHA256 hash (32 bytes) of the raw UID bytes; the raw UID is never persisted. A credential has a lifecycle state (`created`, `pending_permission_assignment`, `active`, `inactive` or `archived`), an enabled flag, optional expiry and inactivity limit, and no role.
 
-**door_grants**: Which credential may open which door, who granted it, optional expiry, and revocation.
+**door_grants**: Which credential may open which door, who granted it, optional expiry and weekly schedule, and revocation.
 
 **access_events**: Every access decision, granted or denied, with the module ID, credential hash, decision reason, and timestamps. Writes are best-effort (a failed write never blocks a decision) and the table is not tamper-evident; see the [gap analysis](iec62443_gap_analysis.md) roadmap item R1.3.
 

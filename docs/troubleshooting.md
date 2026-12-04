@@ -271,12 +271,13 @@ See [Change the bootstrap password](setup_server.md#change-the-bootstrap-passwor
 Work through these in order:
 
 1. The module is not commissioned — check `"known"` in the heartbeat response (see [Heartbeat shows `"known": false`](#heartbeat-shows-known-false)).
-2. The card is not attached to any credential (`credential_not_found`): attach it with `POST /admin/v1/credentials/{credential_id}/credential` or in the admin UI under **Credentials**.
+2. The card is not enrolled (`credential_not_found`): enroll it with `POST /admin/v1/credentials` or in the admin UI under **Credentials → + Enroll Card**.
 3. The credential has no door at all yet (`credential_created`): grant it one with `POST /admin/v1/doors/{door_id}/grants` or in the admin UI (**Credentials → Waiting for a door**). There is no approval step.
-4. The credential has no authorization for this module's door (`credential_not_authorized`): add one the same way. A PEU (`module_not_access_point`), a module with no door (`module_unassigned`) or a retired door (`door_retired`) never grants.
-5. The credential is disabled, inactive (its hard expiry or inactivity limit passed: `credential_inactive`) or archived, or the authorization was revoked or has expired: the `reason` in the access response names which. An inactive credential is brought back with **Reactivate** on its page (or `POST /admin/v1/credentials/{credential_id}/reactivate`); after a hard expiry choose a new expiry or no expiry. An archived credential is brought back with **Restore** (`POST /admin/v1/credentials/{credential_id}/restore`, admin only), which gives back the doors its archiving revoked. Neither can be given new doors until then.
-6. The credential-hash secret changed after the card was enrolled: every stored hash then stops matching, and the card must be enrolled again.
-7. While debugging setup only, `PORTUNUS_ALLOW_ALL=true` grants everything; it bypasses credential matching, so a pass with it proves nothing about real access control.
+4. The credential has no grant for this module's door (`credential_not_authorized`): add one the same way. A PEU (`module_not_access_point`), a module with no door (`module_unassigned`) or a retired door (`door_retired`) never grants.
+5. The grant's schedule does not cover now (`outside_schedule`), or applies with no day on (`schedule_empty`): check **Schedule** on the grant, and that `PORTUNUS_TIMEZONE` is the site's zone (the server logs it at startup).
+6. The credential is disabled, inactive (its hard expiry or inactivity limit passed: `credential_inactive`) or archived, or the authorization was revoked or has expired: the `reason` in the access response names which. An inactive credential is brought back with **Reactivate** on its page (or `POST /admin/v1/credentials/{credential_id}/reactivate`); after a hard expiry choose a new expiry or no expiry. An archived credential is brought back with **Restore** (`POST /admin/v1/credentials/{credential_id}/restore`, admin only), which gives back the doors its archiving revoked. Neither can be given new doors until then.
+7. The credential-hash secret changed after the card was enrolled: every stored hash then stops matching, and the card must be enrolled again.
+8. While debugging setup only, `PORTUNUS_ALLOW_ALL=true` grants everything; it bypasses credential matching, so a pass with it proves nothing about real access control.
 
 ---
 
@@ -284,7 +285,7 @@ Work through these in order:
 
 Only an `active` credential can sponsor at a PEU, and a credential becomes active at its first successful scan at a door. On a new database no credential is active yet, so the first sponsor has to come from the console:
 
-1. Create the credential in the web UI (**Credentials**, then **+ Provision Credential**) and attach its card's UID.
+1. Enroll the card in the web UI (**Credentials**, then **+ Enroll Card**).
 2. Grant it a door on its page. It is now `pending_permission_assignment`.
 3. Press **Activate** on its page (or `POST /admin/v1/credentials/{credential_id}/activate`; needs `credential.activate`, held by admin and operator).
 

@@ -358,7 +358,7 @@ When `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` is selected, a **PEU Settings**
 |---|---|---|---|
 | `PORTUNUS_PROVISION_TIMEOUT_MS` | int | `30000` | How long (ms) the console waits for the server's answer to a capture before showing the error pattern and returning to Idle (or Armed without an arm button). Range: 5000 to 120000. |
 
-The arm button (`PORTUNUS_ENABLE_ARM_BUTTON` and its pin and idle/arm timeouts) is configured in the same menu tree. The console needs no operator identity or role: who may approve a capture is decided on the server.
+The arm button (`PORTUNUS_ENABLE_ARM_BUTTON` and its pin and idle/arm timeouts) is configured in the same menu tree. The console needs no operator identity or role: the server checks the sponsor and copies the sponsor's doors to the new card.
 
 ### Feature Toggles
 

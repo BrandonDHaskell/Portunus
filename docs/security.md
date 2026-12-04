@@ -44,7 +44,7 @@ A key detail in the current implementation: several controls are **configuration
 | Admin session-cookie auth | Implemented | Login/logout/change-password endpoints; `portunus_session` cookie |
 | Module commissioning / enabled / revoked checks | Implemented | SQLite-backed `DeviceStore.IsKnown()` |
 | Keyed HMAC-SHA256 hashing of credential IDs | Implemented | Credential registration, access checks, audit events |
-| Credential + door authorization access path | Implemented | Production access decision path; per door since migration `0030` |
+| Credential + door grant access path | Implemented | Production access decision path: per door, with an optional weekly schedule per grant |
 | Permanent module and door identity | Implemented | Commissioned modules keep their door and type, revoke and retire are permanent, IDs are never reused; enforced in the service and by SQLite triggers (`0030`) |
 | Records are kept | Implemented; two delete paths remain | Credentials and roles are archived, grants revoked, accounts disabled; heartbeats are pruned by design, and console sessions and replaced role permission rows are still deleted. See [Records are kept](database.md#records-are-kept) |
 | Request body size limits | Implemented | HTTP API handlers |
@@ -235,23 +235,13 @@ Unknown modules are denied access, but the server still updates its last-seen ti
 
 ---
 
-## Grant-scoping model
+## Who can grant door access
 
-Door access grants are controlled by two permission variants that differ in scope:
+Portunus stores no data about people (see [Credential model plan](credential_model_plan.md)). Console accounts are people, with a username and password; they hold no card and open no door. Credentials are cards; an external system maps a credential ID to a person.
 
-### `door_grant.grant_any` / `door_grant.revoke_any`
-
-Unscoped. An admin holding these permissions may grant or revoke any door authorization for any credential, regardless of what the admin's own badge can open. The system `admin` role holds these permissions by genesis: granting into an empty database requires at least one unscoped actor.
-
-### `door_grant.grant_held` / `door_grant.revoke_held`
-
-Scoped to the doors the acting admin's linked credential currently holds. An admin can only grant a door to a credential if their own `credential_id` link resolves to an `active`, `enabled` credential who holds a non-revoked, non-expired `door_grants` row for that door. The `operator` role holds these permissions.
-
-### Fail-closed properties
-
-- **Unlinked admin:** an admin without a `credential_id` link who holds only `grant_held` cannot grant anything: scope resolves to the empty set.
-- **Lapsed link:** scope is checked against the linked credential on every grant and revoke (`checkHeldScope`). If that credential is archived, suspended, expired or disabled, or no longer holds an active grant on the door, the request is refused with `grant_out_of_scope` and a `failure` audit entry (`actor_credential_inactive` or `actor_lacks_door_access`). The link itself is not cleared: credentials are never deleted, so the `ON DELETE SET NULL` on `admin_users.credential_id` never fires (see [Records are kept](database.md#records-are-kept)).
-- **Scope is evaluated at grant time only.** Existing grants are not cascaded when a grantor later loses access.
+- **Accounts** with `door_grant.grant` (held by `admin` and `operator`) may grant any door in service to any credential, with any expiry and schedule. `door_grant.revoke` revokes. Because an account holds no card, there is no "doors I hold" scope.
+- **Sponsors** at a PEU hand a new card a copy of their own active, unexpired grants, with the same schedule and expiry, and nothing more (see [PEU sponsor flow](#peu-sponsor-flow)). Widening access is always an account's decision.
+- **A sponsored credential is managed on its own** once enrolled: later changes to the sponsor's grants do not follow it.
 
 ### Last-admin protection
 
@@ -297,16 +287,16 @@ This fallback exists only for local development and integration testing. It must
 
 ### Admin credential enrollment
 
-**Credential credential attachment** (`POST /admin/v1/credentials/{credential_id}/credential`): the caller supplies the raw credential UID as `card_uid` in colon-separated hex (e.g. `"04:A3:2B:1C"`). The admin web UI form takes the same input. Both paths parse it to raw bytes and hash it server-side with `HMAC-SHA256(secret, rawUID)` through one shared helper, so an admin-enrolled card matches the door lookup byte for byte. Callers never supply a hash: the credential-hash secret stays on the server.
+**Enrolling a card** (`POST /admin/v1/credentials`): the caller supplies the card's raw UID as `card_uid` in colon-separated hex (e.g. `"04:A3:2B:1C"`), and the credential is created with its hash in one write; a credential never exists without its card. The console's Enroll Card form takes the same input. Both paths parse it to raw bytes and hash it server-side with `HMAC-SHA256(secret, rawUID)` through one shared helper, so an admin-enrolled card matches the door lookup byte for byte. Callers never supply a hash: the credential-hash secret stays on the server.
 
 ### PEU sponsor flow
 
-The PEU enrolls a credential only when an existing credential vouches for them:
+The PEU enrolls a card only when an existing credential vouches for it:
 
-1. A sponsor scans their card, the credential scans theirs, and the sponsor scans again to confirm. The arm button, or any other card at the confirm step, cancels.
-2. The firmware sends both **raw UIDs** in one `ProvisionCredentialRequest` over gRPC, with a 16-byte nonce and `requested_at` (TLS, HMAC-signed with projection `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`). The server checks the nonce and timestamp against the same replay store as access requests, so a captured request cannot enroll a card again or bring back a credential who has lapsed again.
+1. A sponsor scans their card, the new card is scanned, and the sponsor scans again to confirm. The arm button, or any other card at the confirm step, cancels.
+2. The firmware sends both **raw UIDs** in one `ProvisionCredentialRequest` over gRPC, with a 16-byte nonce and `requested_at` (TLS, HMAC-signed with projection `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`). The server checks the nonce and timestamp against the same replay store as access requests, so a captured request cannot enroll a card again or bring back a credential that has lapsed again.
 3. The server computes `HashCardUID(rawUID, secret)` for both cards, the same function the door lookup uses. The sponsor must be an enabled `active` credential.
-4. An unknown credential card becomes a credential in the `created` state, which opens nothing until an account grants it a door. A credential inactive from no recent scans comes back with its doors. A credential after a hard expiry, or with its expiry passed, or a disabled one, needs an account.
+4. An unknown card becomes a credential with a copy of each of the sponsor's active, unexpired grants on doors in service, with the same schedule and expiry: a sponsor never hands out more than it holds. With no door to copy it starts `created` and opens nothing until an account grants it one. A credential inactive from no recent scans comes back with its own doors. A credential after a hard expiry, or with its expiry passed, or a disabled one, needs an account.
 5. Every outcome, refusals included, is audited with the sponsor as the actor (`actor_type = 'credential'`).
 
 The raw UIDs cross the network only inside TLS and are never stored. `TestProvision_SponsorEnrolledCard_IsGrantedAtTheDoor` covers this path end to end, from the PEU's raw bytes to the door lookup's colon-formatted UID.
@@ -318,9 +308,10 @@ When an access request arrives:
 1. the server extracts the `card_uid` from the request
 2. parses the colon-separated UID and computes `HMAC-SHA256(secret, rawUID)`
 3. looks up the hash in `credentials`; verifies the credential is in a state that can open doors (`pending_permission_assignment` or `active`, see [Credential lifecycle states](database.md#credential-lifecycle-states)) and enabled
-4. resolves the requesting module to its door (only an access control unit on a door in service qualifies) and checks that the credential holds a non-expired, non-revoked authorization for that door in `door_grants`
+4. resolves the requesting module to its door (only an access control unit on a door in service qualifies) and checks that the credential holds a non-expired, non-revoked grant for that door in `door_grants`
+5. checks the grant's schedule, if it applies, in the site time zone (`PORTUNUS_TIMEZONE`). This step runs last, so a card refused for another reason learns nothing about the schedule
 
-Access is default-deny at every step: a missing credential, a credential that is `created`, `inactive`, `archived`, disabled or in any state the code does not know, or a missing, revoked or expired door authorization all produce a denied result. A pending credential's first grant makes it `active`; that write follows the decision and cannot change it. If either store (`CredentialStore` or `DoorGrantStore`) is not wired at startup, `Validate()` returns a fatal error and the service never falls through to a less strict path.
+Access is default-deny at every step: a missing credential, a credential that is `created`, `inactive`, `archived`, disabled or in any state the code does not know, a missing, revoked or expired door grant, or a scan outside the grant's schedule all produce a denied result. A pending credential's first grant makes it `active`; that write follows the decision and cannot change it. If either store (`CredentialStore` or `DoorGrantStore`) or the site time zone is not wired at startup, `Validate()` returns a fatal error and the service never falls through to a less strict path.
 
 ### Audit trail
 
@@ -330,13 +321,13 @@ Administrative changes are recorded in `audit_log` by the service layer, so the 
 
 | Area | Actions |
 |------|---------|
-| Credentials | `credential.create`, `credential.credential_attach`, `credential.policy_update`, `credential.label` (whether a label was set, never its text), `credential.disable`, `credential.enable`, `credential.archive` (with whether the label was cleared and how many door grants it revoked, each also recorded as `door_grant.revoked` against its door), `credential.expire` (system, one entry per credential made inactive: hard deadline or inactivity), `credential.archive` by the system (inactive past `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS`), `credential.state` (a state change with no action of its own: a first door, the last door revoked, the first scan, with `from`, `to` and `why`), `credential.activate` (an account made a pending credential active; a refusal names `credential_not_pending` or `credential_no_active_door`), `credential.reactivate` (with the inactive reason and the new expiry decision), `credential.restore` (with the doors given back and those skipped, each door given back also recorded as `door_grant.granted` with `via: restore`), `credential.sponsor_enroll` and `credential.sponsor_reactivate` (actor: the sponsoring credential; with the PEU, the outcome and, for a refusal, why: `sponsor_required`, `same_card`, `sponsor_unknown`, `sponsor_not_active`, `hard_expiry`, `expiry_passed`, `credential_disabled` or a duplicate), `credential.capture` (written before the sponsor flow), `archive_stale_pending` (system: credentials never given a door). `credential.approve` appears only in entries written before migration `0038` |
+| Credentials | `credential.create` (enrolling a card; a refused duplicate is recorded without a credential ID), `credential.policy_update`, `credential.disable`, `credential.enable`, `credential.archive` (with how many door grants it revoked, each also recorded as `door_grant.revoked` against its door), `credential.expire` (system, one entry per credential made inactive: hard deadline or inactivity), `credential.archive` by the system (inactive past `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS`), `credential.state` (a state change with no action of its own: a first door, the last door revoked, the first scan, with `from`, `to` and `why`), `credential.activate` (an account made a pending credential active; a refusal names `credential_not_pending` or `credential_no_active_door`), `credential.reactivate` (with the inactive reason and the new expiry decision), `credential.restore` (with the doors given back and those skipped, each door given back also recorded as `door_grant.granted` with `via: restore`), `credential.sponsor_enroll` (with the doors copied from the sponsor, each also recorded as `door_grant.granted` against its door with `via: sponsor`) and `credential.sponsor_reactivate` (actor: the sponsoring credential; with the PEU, the outcome and, for a refusal, why: `sponsor_required`, `same_card`, `sponsor_unknown`, `sponsor_not_active`, `hard_expiry`, `expiry_passed`, `credential_disabled` or a duplicate), `credential.capture` (written before the sponsor flow), `archive_stale_pending` (system: credentials never given a door) |
 | Modules and doors | `module.commission`, `module.update_details` (with the previous name and location), `module.revoke`, `module.replace` (hardware swap, naming both modules; recorded with the new module's `module.commission` and the old one's `module.revoke`), `door.register`, `door.retire` |
-| Door access | `door_grant.granted`, `door_grant.revoked` |
-| Roles | `role.create`, `role.update` (with the previous name and description), `role.permissions_set` (with the permissions added and removed), `role.archive` and `role.restore` (with the role's name; a refusal because accounts hold the role records how many). Roles are archived, never deleted; `role.delete` appears only in entries written before migration `0037`. Refusals record `role_exists`, `role_in_use`, `role_archived`, `role_not_archived`, `name_required`, `invalid_name`, `system_role`, `role_not_found`, `admin_role_immutable` or `permission_not_held` |
-| Accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.enabled`, `admin_user.disabled`, `admin_user.expiry_set`, `admin_user.credential_linked`, `admin_user.password_change` (revokes all sessions), `admin_user.password_reset` (by another admin, or the host command as a `cli` actor with the OS user and host; ends the account's sessions; never records the password), `admin_user.logout` |
+| Door access | `door_grant.granted` (with the schedule), `door_grant.revoked`, `door_grant.schedule_set` (with the old and new schedule) |
+| Roles | `role.create`, `role.update` (with the previous name and description), `role.permissions_set` (with the permissions added and removed), `role.archive` and `role.restore` (with the role's name; a refusal because accounts hold the role records how many). Roles are archived, never deleted. Refusals record `role_exists`, `role_in_use`, `role_archived`, `role_not_archived`, `name_required`, `invalid_name`, `system_role`, `role_not_found`, `admin_role_immutable` or `permission_not_held` |
+| Accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.enabled`, `admin_user.disabled`, `admin_user.expiry_set`, `admin_user.password_change` (revokes all sessions), `admin_user.password_reset` (by another admin, or the host command as a `cli` actor with the OS user and host; ends the account's sessions; never records the password), `admin_user.logout` |
 
-Audit writes are best-effort: a failed write never blocks the action, matching the availability-first policy for access events. Credential hashes are never written to `audit_log`, and neither are credential labels: a label is personal data and the audit log is never pruned, so a name written there could not be removed by archiving the credential with `clear_label`.
+Audit writes are best-effort: a failed write never blocks the action, matching the availability-first policy for access events. Credential hashes are never written to `audit_log`, and Portunus holds no personal data that could be: credentials have no names or labels.
 
 ### Device signature failures
 
@@ -372,7 +363,7 @@ The `admin_users.must_change_pw` flag is set to `1` on new accounts. An account 
 
 Accounts are linked to RBAC roles via `admin_users.role_id`. The role controls which named permissions the account holds. An archived role (permission `role.archive`, which also restores) cannot be given to an account, and a role an account holds cannot be archived, so no account ever holds an archived role. An account with `enabled = 0` cannot log in regardless of credentials or session state.
 
-The admin role holds every permission defined in the `permissions` package, across module, door, admin-user, role, credential, door-auth, and audit-log groups. The `permissions.All()` function is the single authoritative list. The grant/revoke permissions for door authorizations are scoped: `door_grant.grant_any` / `door_grant.revoke_any` are unscoped (held by `admin`); `door_grant.grant_held` / `door_grant.revoke_held` are scoped to doors the actor's linked credential currently holds (held by `operator`).
+The admin role holds every permission defined in the `permissions` package, across module, door, admin-user, role, credential, door-grant, and audit-log groups. The `permissions.All()` function is the single authoritative list. See [Who can grant door access](#who-can-grant-door-access).
 
 ### Admin web UI
 
