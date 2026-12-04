@@ -59,7 +59,7 @@ func listLimit(n int) int {
 func (s *MemberAccessStore) ListMembersPage(ctx context.Context, f store.MemberListFilter) ([]store.MemberAccessRecord, error) {
 	var c conds
 	if f.Search != "" {
-		c.add(`(label LIKE ? ESCAPE '\' OR uuid LIKE ? ESCAPE '\')`, likeContains(f.Search), likePrefix(strings.ToLower(f.Search)))
+		c.add(`uuid LIKE ? ESCAPE '\'`, likePrefix(strings.ToLower(f.Search)))
 	}
 	if f.State != "" {
 		c.add("lifecycle_state = ?", string(f.State))

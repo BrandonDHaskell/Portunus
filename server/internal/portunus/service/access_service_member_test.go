@@ -509,7 +509,7 @@ func TestMemberAccessService_AttachCredential_DuplicateInactive(t *testing.T) {
 		t.Fatalf("AttachCredential: %v", err)
 	}
 	// Archive the first member.
-	if _, err := maStore.ArchiveMember(ctx, m1.UUID, "", false); err != nil {
+	if _, err := maStore.ArchiveMember(ctx, m1.UUID, ""); err != nil {
 		t.Fatalf("ArchiveMember: %v", err)
 	}
 

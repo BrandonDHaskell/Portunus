@@ -295,7 +295,7 @@ func TestLifecycle_RestoreMember(t *testing.T) {
 		time.Now().Add(-time.Second).UnixMilli()); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.ms.ArchiveMember(ctx, "m1", "adm", false); err != nil {
+	if _, err := f.ms.ArchiveMember(ctx, "m1", "adm"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.conn.Exec(`UPDATE doors SET retired_at_ms = 1 WHERE door_id = 'old'`); err != nil {
@@ -339,7 +339,7 @@ func TestLifecycle_RestoreTwiceGivesBackOnlyTheLastArchiving(t *testing.T) {
 	f := newLifecycleFixture(t)
 	ctx := context.Background()
 	f.member(t, "m1", "front", "lab")
-	if _, err := f.ms.ArchiveMember(ctx, "m1", "", false); err != nil {
+	if _, err := f.ms.ArchiveMember(ctx, "m1", ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.ms.RestoreMember(ctx, "m1", ""); err != nil {
@@ -349,7 +349,7 @@ func TestLifecycle_RestoreTwiceGivesBackOnlyTheLastArchiving(t *testing.T) {
 		t.Fatal(err)
 	}
 	time.Sleep(2 * time.Millisecond) // a distinct archive time
-	if _, err := f.ms.ArchiveMember(ctx, "m1", "", false); err != nil {
+	if _, err := f.ms.ArchiveMember(ctx, "m1", ""); err != nil {
 		t.Fatal(err)
 	}
 	res, err := f.ms.RestoreMember(ctx, "m1", "")
@@ -367,7 +367,7 @@ func TestLifecycle_RestoreWithNoDoorsIsCreated(t *testing.T) {
 	f := newLifecycleFixture(t)
 	ctx := context.Background()
 	f.member(t, "m1")
-	if _, err := f.ms.ArchiveMember(ctx, "m1", "", false); err != nil {
+	if _, err := f.ms.ArchiveMember(ctx, "m1", ""); err != nil {
 		t.Fatal(err)
 	}
 	res, err := f.ms.RestoreMember(ctx, "m1", "")

@@ -153,7 +153,7 @@ func TestDoorAuthService_Grant_InactiveOrArchivedMemberRefused(t *testing.T) {
 	if err := ms.CreateMember(ctx, "gone-1", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := ms.ArchiveMember(ctx, "gone-1", "", false); err != nil {
+	if _, err := ms.ArchiveMember(ctx, "gone-1", ""); err != nil {
 		t.Fatal(err)
 	}
 

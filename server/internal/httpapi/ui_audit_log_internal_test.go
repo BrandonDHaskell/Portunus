@@ -39,9 +39,9 @@ func TestAuditDetailFields(t *testing.T) {
 
 	// A failure reason reads as words; a member UUID is marked for linking.
 	fields, _ = auditDetailFields(types.AuditLogEntry{
-		Details: `{"reason":"member_not_approved","member_uuid":"m-1"}`, MemberLabel: "Ada",
+		Details: `{"reason":"member_not_approved","member_uuid":"m-1"}`,
 	})
-	if fields[0].Key != "Member" || fields[0].MemberUUID != "m-1" || fields[0].MemberLabel != "Ada" || fields[1].Value != "Member not approved" {
+	if fields[0].Key != "Member" || fields[0].MemberUUID != "m-1" || fields[1].Value != "Member not approved" {
 		t.Errorf("fields = %+v", fields)
 	}
 

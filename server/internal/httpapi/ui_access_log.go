@@ -38,14 +38,13 @@ type UIActivity struct {
 type UIAccessLog struct {
 	Table UIAccessLogTable
 	// Filter echoes the submitted filters back into the form.
-	Filter      url.Values
-	MemberLabel string // label of the filtered member, if any
-	Doors       []types.DoorInfo
-	Modules     []types.ModuleInfo
-	Reasons     []UIReasonOption
-	OlderURL    string // next (older) page; "" on the last page
-	NewestURL   string // back to the first page; "" on the first page
-	Error       string // a malformed filter
+	Filter    url.Values
+	Doors     []types.DoorInfo
+	Modules   []types.ModuleInfo
+	Reasons   []UIReasonOption
+	OlderURL  string // next (older) page; "" on the last page
+	NewestURL string // back to the first page; "" on the first page
+	Error     string // a malformed filter
 }
 
 // UIReasonOption is one choice in the reason filter.
@@ -129,11 +128,6 @@ func (s *Server) handleUIAccessLog(w http.ResponseWriter, r *http.Request) {
 		w.WriteHeader(http.StatusBadRequest)
 		render.render(w, "access_log", d)
 		return
-	}
-	if q.MemberUUID != "" && s.memberAccessService != nil {
-		if rec, err := s.memberAccessService.GetMember(ctx, q.MemberUUID); err == nil {
-			view.MemberLabel = rec.Label
-		}
 	}
 
 	page, err := s.accessLogService.List(ctx, q)

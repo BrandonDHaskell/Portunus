@@ -33,7 +33,7 @@ const (
 
 // MemberListFilter selects a page of members, newest first.
 type MemberListFilter struct {
-	Search string // in the label, or a UUID prefix; case-insensitive
+	Search string // a UUID prefix; case-insensitive
 	State  MemberState
 	Before *ListCursor
 	Limit  int // 0 or less means 50

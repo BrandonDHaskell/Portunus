@@ -11,7 +11,7 @@
       hx-get="/admin/ui/members" hx-target="#list-results" hx-select="#list-results" hx-swap="outerHTML" hx-push-url="true">
   <div class="form-group m-0 grow">
     <label for="f-q">Search</label>
-    <input id="f-q" name="q" type="search" value="{{.List.Filter.Get "q"}}" placeholder="Label or UUID">
+    <input id="f-q" name="q" type="search" value="{{.List.Filter.Get "q"}}" placeholder="UUID prefix">
   </div>
   <div class="form-group m-0">
     <label for="f-state">State</label>
@@ -42,7 +42,7 @@
   <tbody>
   {{range .Members}}
     <tr>
-      <td>{{if .Label}}<div>{{.Label}}</div>{{end}}<div class="font-mono text-xs{{if .Label}} text-muted{{end}}">{{.UUID}}</div></td>
+      <td><div class="font-mono text-xs">{{.UUID}}</div></td>
       <td>{{template "member_state_badge" .}}</td>
       <td class="font-mono text-muted text-xs">
         {{if .CredentialHash}}{{.CredentialHash}}{{else}}<em>none</em>{{end}}

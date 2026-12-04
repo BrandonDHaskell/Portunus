@@ -15,7 +15,6 @@ type logEvent struct {
 	DoorName    string `json:"door_name"`
 	ModuleID    string `json:"module_id"`
 	MemberUUID  string `json:"member_uuid"`
-	MemberLabel string `json:"member_label"`
 	Granted     bool   `json:"granted"`
 	Reason      string `json:"reason"`
 }
@@ -67,8 +66,8 @@ func TestAccessLog_AttributesAcrossReissue(t *testing.T) {
 		t.Errorf("member's events = %v, want %v", reasons(got.Events), want)
 	}
 	for _, e := range got.Events {
-		if e.MemberUUID != f.member || e.MemberLabel != "Alice Example" {
-			t.Errorf("event %d attributed to %q (%q)", e.ID, e.MemberUUID, e.MemberLabel)
+		if e.MemberUUID != f.member {
+			t.Errorf("event %d attributed to %q", e.ID, e.MemberUUID)
 		}
 	}
 
@@ -110,7 +109,7 @@ func TestAccessLog_Filters(t *testing.T) {
 	}
 
 	e := f.accessLog(t, url.Values{"door": {"front"}, "result": {"granted"}}).Events
-	if len(e) != 1 || e[0].DoorName != "Front Door" || e[0].MemberLabel != "Alice Example" {
+	if len(e) != 1 || e[0].DoorName != "Front Door" || e[0].MemberUUID != f.member {
 		t.Errorf("resolved names: %+v", e)
 	}
 }
@@ -207,7 +206,7 @@ func TestAccessLog_Panels(t *testing.T) {
 	for _, tt := range []struct{ page, logLink, want string }{
 		{"/admin/ui/members/" + f.member, "member=" + f.member, "Card not authorized for this door"},
 		{"/admin/ui/doors/front", "door=front", "Card is not enrolled"},
-		{"/admin/ui/modules/ac-0000000000e1", "module=ac-0000000000e1", "Alice Example"},
+		{"/admin/ui/modules/ac-0000000000e1", "module=ac-0000000000e1", f.member},
 	} {
 		_, body := f.getPage(tt.page, f.Admin)
 		panel := section(t, body, "recent-activity")
@@ -215,9 +214,9 @@ func TestAccessLog_Panels(t *testing.T) {
 			t.Errorf("%s panel lacks %q or %q", tt.page, tt.logLink, tt.want)
 		}
 	}
-	// The dashboard's denials name the member.
-	if d := section(t, dashboard(t, f, f.Admin), "recent-denials"); !strings.Contains(d, "Alice Example") {
-		t.Error("dashboard denials do not name the member")
+	// The dashboard's denials identify the member.
+	if d := section(t, dashboard(t, f, f.Admin), "recent-denials"); !strings.Contains(d, f.member) {
+		t.Error("dashboard denials do not identify the member")
 	}
 }
 

@@ -26,7 +26,6 @@ var auditActionTexts = map[string]string{
 	service.ActionMemberCredentialAttach:  "Attached card",
 	service.ActionMemberApprove:           "Approved member",
 	service.ActionMemberPolicyUpdate:      "Changed access policy",
-	service.ActionMemberLabel:             "Changed label",
 	service.ActionMemberDisable:           "Disabled member",
 	service.ActionMemberEnable:            "Enabled member",
 	service.ActionMemberArchive:           "Archived member",
@@ -82,12 +81,11 @@ type UIOption struct{ Value, Text string }
 
 // UIAuditDetail is one field of an entry's details, laid out to read.
 type UIAuditDetail struct {
-	Key         string
-	Value       string
-	Old         string // set, with Changed, when the entry recorded a previous value
-	Changed     bool
-	MemberUUID  string // the value is a member UUID worth linking
-	MemberLabel string
+	Key        string
+	Value      string
+	Old        string // set, with Changed, when the entry recorded a previous value
+	Changed    bool
+	MemberUUID string // the value is a member UUID worth linking
 }
 
 // UIAuditRow is one entry as the viewer shows it.
@@ -197,7 +195,7 @@ func auditDetailFields(e types.AuditLogEntry) ([]UIAuditDetail, string) {
 			}
 		}
 		if k == "member_uuid" {
-			f.MemberUUID, f.MemberLabel = f.Value, e.MemberLabel
+			f.MemberUUID = f.Value
 		}
 		if k == "reason" {
 			f.Value = humanizeKey(f.Value)

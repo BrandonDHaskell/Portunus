@@ -200,7 +200,7 @@ func (f branchFixture) moveTo(t *testing.T, state store.MemberState) {
 			t.Fatalf("inactivate: %v, %v", got, err)
 		}
 	case store.MemberStateArchived:
-		if _, err := f.ma.ArchiveMember(ctx, f.member, "", false); err != nil {
+		if _, err := f.ma.ArchiveMember(ctx, f.member, ""); err != nil {
 			t.Fatal(err)
 		}
 	default:

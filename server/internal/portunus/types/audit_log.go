@@ -15,12 +15,11 @@ type AuditLogEntry struct {
 	Action       string `json:"action"`
 	ResourceType string `json:"resource_type,omitempty"`
 	ResourceID   string `json:"resource_id,omitempty"`
-	ResourceName string `json:"resource_name,omitempty"` // door or role name, module display name, member label, username
+	ResourceName string `json:"resource_name,omitempty"` // door or role name, module display name, username
 
-	// MemberUUID and MemberLabel name the member a door grant entry is
-	// about (its resource is the door; the member is in Details).
-	MemberUUID  string `json:"member_uuid,omitempty"`
-	MemberLabel string `json:"member_label,omitempty"`
+	// MemberUUID names the member a door grant entry is about (its
+	// resource is the door; the member is in Details).
+	MemberUUID string `json:"member_uuid,omitempty"`
 
 	Result  string `json:"result"`
 	Details string `json:"details,omitempty"` // as recorded: JSON for most actions, plain text for some older ones

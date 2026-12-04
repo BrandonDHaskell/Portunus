@@ -6,8 +6,6 @@ import (
 	"fmt"
 	"strings"
 	"time"
-	"unicode"
-	"unicode/utf8"
 
 	"github.com/google/uuid"
 
@@ -21,7 +19,6 @@ var (
 	ErrDuplicateCredentialActive   = errors.New("credential already assigned to an active member")
 	ErrDuplicateCredentialPending  = errors.New("credential already assigned to a member that has not scanned yet")
 	ErrDuplicateCredentialInactive = errors.New("credential already assigned to an inactive or archived member: reactivate or restore that member instead")
-	ErrInvalidLabel                = fmt.Errorf("label must be at most %d characters with no control characters", MaxMemberLabelLen)
 	ErrMemberNotInactive           = errors.New("only an inactive member can be reactivated")
 	ErrMemberNotArchived           = errors.New("only an archived member can be restored")
 	ErrNewExpiryRequired           = errors.New("this member's expiry has passed: give a new expiry date, or no expiry")
@@ -30,10 +27,6 @@ var (
 	ErrMemberNotPending            = errors.New("only a member waiting for its first scan (pending_permission_assignment) can be activated")
 	ErrMemberNoActiveDoor          = errors.New("grant the member a door before activating it")
 )
-
-// MaxMemberLabelLen is the longest member label, in characters. Migration
-// 0033 enforces the same limit.
-const MaxMemberLabelLen = 100
 
 // memberAuditReasons maps member errors to the reason recorded on a failed
 // audit entry.
@@ -44,7 +37,6 @@ var memberAuditReasons = []auditReason{
 	{ErrDuplicateCredentialActive, "duplicate_credential_active"},
 	{ErrDuplicateCredentialPending, "duplicate_credential_pending"},
 	{ErrDuplicateCredentialInactive, "duplicate_credential_inactive"},
-	{ErrInvalidLabel, "invalid_label"},
 	{ErrMemberNotInactive, "member_not_inactive"},
 	{ErrMemberNotArchived, "member_not_archived"},
 	{ErrNewExpiryRequired, "new_expiry_required"},
@@ -204,16 +196,15 @@ func (s *MemberAccessService) setEnabled(ctx context.Context, memberUUID string,
 
 // Archive transitions a member to archived status and, in the same
 // transaction, revokes their active door grants, so no door lists an
-// archived member as having access. With clearLabel it also clears the
-// member's label: members are never deleted, so this is how their personal
-// data leaves the system. It returns the doors whose grants were revoked.
+// archived member as having access. It returns the doors whose grants were
+// revoked.
 //
 // Archiving needs no door access permission of its own: an archived member
 // is already denied at every door, so revoking the grants adds no power.
-func (s *MemberAccessService) Archive(ctx context.Context, memberUUID, archivedByUUID string, clearLabel bool) ([]string, error) {
-	doors, err := s.archive(ctx, memberUUID, archivedByUUID, clearLabel)
+func (s *MemberAccessService) Archive(ctx context.Context, memberUUID, archivedByUUID string) ([]string, error) {
+	doors, err := s.archive(ctx, memberUUID, archivedByUUID)
 	s.audit(ctx, archivedByUUID, ActionMemberArchive, memberUUID, err,
-		map[string]any{"label_cleared": clearLabel, "revoked_grants": len(doors)})
+		map[string]any{"revoked_grants": len(doors)})
 	// One entry per grant, against its door, so each door's History shows it.
 	for _, door := range doors {
 		writeAudit(ctx, s.auditStore, store.AuditEntry{
@@ -227,50 +218,11 @@ func (s *MemberAccessService) Archive(ctx context.Context, memberUUID, archivedB
 	return doors, err
 }
 
-// SetLabel sets or, with "", clears a member's label. Surrounding space is
-// trimmed. The audit entry records whether a label was set, never its text:
-// the audit log is never pruned, so a name written there could not be
-// cleared later.
-func (s *MemberAccessService) SetLabel(ctx context.Context, actorUUID, memberUUID, label string) error {
-	label = strings.TrimSpace(label)
-	err := s.setLabel(ctx, memberUUID, label)
-	s.audit(ctx, actorUUID, ActionMemberLabel, memberUUID, err, map[string]any{"label_set": label != ""})
-	return err
-}
-
-func (s *MemberAccessService) setLabel(ctx context.Context, memberUUID, label string) error {
-	if strings.TrimSpace(memberUUID) == "" {
-		return ErrMemberUUIDRequired
-	}
-	if err := validateLabel(label); err != nil {
-		return err
-	}
-	if err := s.memberStore.SetMemberLabel(ctx, memberUUID, label); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
-			return ErrMemberNotFound
-		}
-		return fmt.Errorf("set member label: %w", err)
-	}
-	return nil
-}
-
-func validateLabel(label string) error {
-	if utf8.RuneCountInString(label) > MaxMemberLabelLen || !utf8.ValidString(label) {
-		return ErrInvalidLabel
-	}
-	for _, r := range label {
-		if unicode.IsControl(r) {
-			return ErrInvalidLabel
-		}
-	}
-	return nil
-}
-
-func (s *MemberAccessService) archive(ctx context.Context, memberUUID, archivedByUUID string, clearLabel bool) ([]string, error) {
+func (s *MemberAccessService) archive(ctx context.Context, memberUUID, archivedByUUID string) ([]string, error) {
 	if strings.TrimSpace(memberUUID) == "" {
 		return nil, ErrMemberUUIDRequired
 	}
-	doors, err := s.memberStore.ArchiveMember(ctx, memberUUID, archivedByUUID, clearLabel)
+	doors, err := s.memberStore.ArchiveMember(ctx, memberUUID, archivedByUUID)
 	if err != nil {
 		if errors.Is(err, store.ErrNotFound) {
 			return nil, ErrMemberNotFound

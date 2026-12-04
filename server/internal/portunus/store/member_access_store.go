@@ -84,9 +84,6 @@ type MemberAccessRecord struct {
 	RestoredByUUID      string
 	SponsoredByUUID     string // the member who sponsored this one at a PEU; "" if none
 	EnrolledAtModuleID  string // the PEU where it was sponsored; "" if none
-	// Label is the operator's optional free-text name for the member ("" =
-	// none). Personal data: archiving can clear it.
-	Label string
 }
 
 // RestoreResult is what restoring an archived member did.
@@ -101,13 +98,6 @@ type RestoreResult struct {
 type SkippedGrant struct {
 	DoorID string
 	Why    string
-}
-
-// MemberLabelReader resolves members' labels for display.
-type MemberLabelReader interface {
-	// MemberLabels returns the label of each given member that has one;
-	// members without a label, and unknown UUIDs, are absent.
-	MemberLabels(ctx context.Context, uuids []string) (map[string]string, error)
 }
 
 // MemberAccessStore manages the member_access lifecycle.
@@ -152,16 +142,11 @@ type MemberAccessStore interface {
 	// whether it did.
 	RecordGrantedAccess(ctx context.Context, uuid string, t time.Time) (activated bool, err error)
 
-	// SetMemberLabel sets the member's label; "" clears it. The caller
-	// validates the text. Returns ErrNotFound if the member does not exist.
-	SetMemberLabel(ctx context.Context, uuid, label string) error
-
 	// ArchiveMember moves a member to archived and records who did it and
 	// when. In the same transaction it revokes the member's active door
 	// grants with revoked_reason member_archived (returning their door IDs,
-	// sorted), so no door lists an archived member as having access; with
-	// clearLabel it also clears the label.
-	ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) (revokedDoors []string, err error)
+	// sorted), so no door lists an archived member as having access.
+	ArchiveMember(ctx context.Context, uuid, archivedByUUID string) (revokedDoors []string, err error)
 
 	// InactivateByHardDeadline moves active and pending members whose
 	// expires_at_ms is at or before cutoff to inactive (hard_expiry), and

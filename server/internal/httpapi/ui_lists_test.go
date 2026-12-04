@@ -85,7 +85,7 @@ func TestUILists_Filters(t *testing.T) {
 		path      string
 		want, not []string
 	}{
-		{"/admin/ui/members?q=alice", []string{f.member}, []string{f.pending}},
+		{"/admin/ui/members?q=" + strings.ToUpper(f.member), []string{f.member}, []string{f.pending}},
 		{"/admin/ui/members?state=created", []string{f.pending}, []string{f.member}},
 		{"/admin/ui/members?state=active", []string{f.member}, []string{f.pending}},
 		{"/admin/ui/members?state=archived", nil, []string{f.member, f.pending}},
@@ -147,7 +147,7 @@ func TestUINav_PendingBadge(t *testing.T) {
 	if _, body := f.getPage("/admin/ui/doors", noMembers); strings.Contains(body, `id="nav-pending"`) {
 		t.Error("a session without member.list sees the pending badge")
 	}
-	if _, err := f.Members.ArchiveMember(context.Background(), f.pending, "", false); err != nil {
+	if _, err := f.Members.ArchiveMember(context.Background(), f.pending, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, body := f.getPage("/admin/ui/doors", f.Admin); strings.Contains(body, `id="nav-pending"`) {

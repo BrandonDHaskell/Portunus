@@ -197,7 +197,7 @@ func TestDashboard_DenialsAndPending(t *testing.T) {
 	if err := f.mem.CreateMember(ctx, "eeeeeeee-0000-4000-8000-000000000003", "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.mem.ArchiveMember(ctx, "eeeeeeee-0000-4000-8000-000000000003", "", false); err != nil {
+	if _, err := f.mem.ArchiveMember(ctx, "eeeeeeee-0000-4000-8000-000000000003", ""); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.svc.PendingCount(ctx); err != nil || n != 2 {

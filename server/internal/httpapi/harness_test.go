@@ -108,11 +108,11 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	if err != nil {
 		t.Fatal(err)
 	}
-	accessLogSvc, err := service.NewAccessLogService(accessEventStore, moduleAdminStore, memberStore)
+	accessLogSvc, err := service.NewAccessLogService(accessEventStore, moduleAdminStore)
 	if err != nil {
 		t.Fatal(err)
 	}
-	auditLogSvc, err := service.NewAuditLogService(auditStore, adminUserStore, moduleAdminStore, memberStore)
+	auditLogSvc, err := service.NewAuditLogService(auditStore, adminUserStore, moduleAdminStore)
 	if err != nil {
 		t.Fatal(err)
 	}

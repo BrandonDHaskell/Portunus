@@ -52,7 +52,7 @@ func TestMemberLifecycle_ArchiveIsPermanentAtTheDoor(t *testing.T) {
 	ms := service.NewMemberAccessService(f.ma, nil)
 	ctx := context.Background()
 
-	if _, err := ms.Archive(ctx, f.member, "admin-1", false); err != nil {
+	if _, err := ms.Archive(ctx, f.member, "admin-1"); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
 	rec, err := ms.GetMember(ctx, f.member)
@@ -109,7 +109,7 @@ func TestMemberLifecycle_ErrorMapping(t *testing.T) {
 	calls := map[string]func(uuid string) error{
 		"Disable": func(u string) error { return ms.Disable(ctx, u, "test-admin") },
 		"Enable":  func(u string) error { return ms.Enable(ctx, u, "test-admin") },
-		"Archive": func(u string) error { _, err := ms.Archive(ctx, u, "", false); return err },
+		"Archive": func(u string) error { _, err := ms.Archive(ctx, u, ""); return err },
 		"UpdateMemberPolicy": func(u string) error {
 			return ms.UpdateMemberPolicy(ctx, u, nil, nil, "test-admin")
 		},
@@ -165,7 +165,7 @@ func TestMemberLifecycle_GrantRefusesArchived(t *testing.T) {
 	auth := service.NewDoorAuthorizationService(f.mo, f.ma, nil)
 	ctx := context.Background()
 
-	if _, err := ms.Archive(ctx, f.member, "admin-1", false); err != nil {
+	if _, err := ms.Archive(ctx, f.member, "admin-1"); err != nil {
 		t.Fatal(err)
 	}
 	if err := auth.GrantAuthorization(ctx, grantActor(), f.member, "door-1", nil); !errors.Is(err, service.ErrMemberArchived) {

@@ -178,11 +178,11 @@ func main() {
 	if err != nil {
 		logger.Fatalf("dashboard service: %v", err)
 	}
-	accessLogSvc, err := service.NewAccessLogService(accessEventStore, moduleAdminStore, memberAccessStore)
+	accessLogSvc, err := service.NewAccessLogService(accessEventStore, moduleAdminStore)
 	if err != nil {
 		logger.Fatalf("access log service: %v", err)
 	}
-	auditLogSvc, err := service.NewAuditLogService(auditStore, adminUserStore, moduleAdminStore, memberAccessStore)
+	auditLogSvc, err := service.NewAuditLogService(auditStore, adminUserStore, moduleAdminStore)
 	if err != nil {
 		logger.Fatalf("audit log service: %v", err)
 	}

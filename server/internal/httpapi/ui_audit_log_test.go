@@ -18,7 +18,6 @@ type auditEntryJSON struct {
 	ResourceID    string `json:"resource_id"`
 	ResourceName  string `json:"resource_name"`
 	MemberUUID    string `json:"member_uuid"`
-	MemberLabel   string `json:"member_label"`
 	Result        string `json:"result"`
 }
 
@@ -50,7 +49,7 @@ func auditedFixture(t *testing.T) uiFixture {
 	if err := f.Members.CreateMember(context.Background(), archived, "", nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Members.ArchiveMember(context.Background(), archived, "", false); err != nil {
+	if _, err := f.Members.ArchiveMember(context.Background(), archived, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []struct {
@@ -87,8 +86,8 @@ func TestAuditLog_HistoryPanels(t *testing.T) {
 	if strings.Count(h, `title="door_auth.granted"`) != 2 || !strings.Contains(h, "Refused") || !strings.Contains(h, "Member archived") {
 		t.Errorf("rear door History: %s", h)
 	}
-	if !strings.Contains(h, ">Alice Example</a>") {
-		t.Error("rear door History does not name the granted member by label")
+	if !strings.Contains(h, ">"+f.member+"</span></a>") {
+		t.Error("rear door History does not link the granted member by ID")
 	}
 
 	// The module's History shows the rename as old → new.
@@ -116,7 +115,7 @@ func TestAuditLog_Filters(t *testing.T) {
 	q := func(v url.Values) []auditEntryJSON { return f.auditLog(t, v).Entries }
 
 	grants := q(url.Values{"action": {"door_auth.granted"}})
-	if len(grants) != 2 || grants[0].Result != "failure" || grants[1].MemberLabel != "Alice Example" || grants[1].ResourceName != "rear" {
+	if len(grants) != 2 || grants[0].Result != "failure" || grants[1].MemberUUID != f.member || grants[1].ResourceName != "rear" {
 		t.Errorf("grants = %+v", grants)
 	}
 	if got := q(url.Values{"result": {"failure"}}); len(got) != 1 || got[0].Action != "door_auth.granted" {

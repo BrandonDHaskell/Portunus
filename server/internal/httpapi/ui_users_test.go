@@ -25,4 +25,3 @@ func TestUIUsersCreate_CannotMintAdmin(t *testing.T) {
 		t.Fatal("limited caller created an admin account")
 	}
 }
-

@@ -10,7 +10,6 @@ const (
 	ActionMemberCredentialAttach  = "member.credential_attach"
 	ActionMemberApprove           = "member.approve"
 	ActionMemberPolicyUpdate      = "member.policy_update"
-	ActionMemberLabel             = "member.label"
 	ActionMemberDisable           = "member.disable"
 	ActionMemberEnable            = "member.enable"
 	ActionMemberArchive           = "member.archive"
@@ -59,7 +58,7 @@ const (
 func AuditActions() []string {
 	return []string{
 		ActionMemberCreate, ActionMemberCredentialAttach, ActionMemberApprove,
-		ActionMemberPolicyUpdate, ActionMemberLabel, ActionMemberDisable,
+		ActionMemberPolicyUpdate, ActionMemberDisable,
 		ActionMemberEnable, ActionMemberArchive, ActionMemberCapture,
 		ActionMemberExpire, ActionMemberState, ActionMemberReactivate, ActionMemberRestore, ActionMemberActivate,
 		ActionMemberSponsorEnroll, ActionMemberSponsorReactivate, ActionArchiveStalePending,

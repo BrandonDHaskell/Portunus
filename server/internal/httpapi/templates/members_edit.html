@@ -17,13 +17,7 @@
   </div>
 
   <form class="mt-3" method="POST" action="/admin/ui/members/{{.UUID}}/edit">
-    <h2 class="mt-0">Label</h2>
-    <div class="form-group">
-      <label for="label">Label (optional)</label>
-      <input id="label" name="label" type="text" maxlength="100" value="{{.Label}}" autocomplete="off">
-      <div class="hint">How this member appears in lists and logs: a name, a badge number, or anything else that helps. Personal data, so archiving offers to clear it.</div>
-    </div>
-    <h2>Access Policy</h2>
+    <h2 class="mt-0">Access Policy</h2>
     <div class="form-group">
       <label for="expires_at">Hard Expiry (leave blank for no deadline)</label>
       <input id="expires_at" name="expires_at" type="date"

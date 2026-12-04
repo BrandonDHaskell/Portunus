@@ -18,17 +18,16 @@ const (
 // recent-activity panels and the dashboard. It only reads; who may read is
 // the caller's check (access_log.list).
 type AccessLogService struct {
-	events  store.AccessEventReader
-	doors   store.ModuleAdminStore
-	members store.MemberLabelReader
+	events store.AccessEventReader
+	doors  store.ModuleAdminStore
 }
 
 // NewAccessLogService returns an AccessLogService; every store is required.
-func NewAccessLogService(events store.AccessEventReader, doors store.ModuleAdminStore, members store.MemberLabelReader) (*AccessLogService, error) {
-	if events == nil || doors == nil || members == nil {
-		return nil, errors.New("access log service: events, doors and members stores are required")
+func NewAccessLogService(events store.AccessEventReader, doors store.ModuleAdminStore) (*AccessLogService, error) {
+	if events == nil || doors == nil {
+		return nil, errors.New("access log service: events and doors stores are required")
 	}
-	return &AccessLogService{events: events, doors: doors, members: members}, nil
+	return &AccessLogService{events: events, doors: doors}, nil
 }
 
 // List returns one page of entries matching q, newest first.
@@ -62,27 +61,14 @@ func (s *AccessLogService) List(ctx context.Context, q types.AccessLogQuery) (ty
 	if err != nil {
 		return types.AccessLogPage{}, err
 	}
-	var uuids []string
-	seen := map[string]bool{}
-	for _, r := range recs {
-		if r.MemberUUID != "" && !seen[r.MemberUUID] {
-			seen[r.MemberUUID] = true
-			uuids = append(uuids, r.MemberUUID)
-		}
-	}
-	labels, err := s.members.MemberLabels(ctx, uuids)
-	if err != nil {
-		return types.AccessLogPage{}, fmt.Errorf("member labels: %w", err)
-	}
-
 	page.Entries = make([]types.AccessLogEntry, 0, len(recs))
 	for _, r := range recs {
 		page.Entries = append(page.Entries, types.AccessLogEntry{
 			ID: r.ID, ReceivedAt: r.ReceivedAt,
 			DoorID: r.DoorID, DoorName: doorNames[r.DoorID],
 			ModuleID:   r.ModuleID,
-			MemberUUID: r.MemberUUID, MemberLabel: labels[r.MemberUUID],
-			Granted: r.Granted, Reason: r.Reason,
+			MemberUUID: r.MemberUUID,
+			Granted:    r.Granted, Reason: r.Reason,
 		})
 	}
 	return page, nil

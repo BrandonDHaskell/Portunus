@@ -204,17 +204,13 @@ func (s *Server) handleUIDoorsDetail(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 
-	// Members: labels for the grants table, and the grant form's choices
-	// while the door is in service.
-	if s.memberAccessService != nil && (len(d.Authorizations) > 0 || !door.Retired) {
+	// Members: the grant form's choices while the door is in service.
+	if s.memberAccessService != nil && !door.Retired {
 		members, err := s.memberAccessService.ListMembers(r.Context())
 		if err != nil {
 			s.logger.Printf("ui list members for door %s: %v", doorID, err)
 		} else {
-			d.MemberLabels = memberLabels(members)
-			if !door.Retired {
-				d.Members = memberRecsToInfos(members)
-			}
+			d.Members = memberRecsToInfos(members)
 		}
 	}
 

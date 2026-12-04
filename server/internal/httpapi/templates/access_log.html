@@ -56,7 +56,6 @@
 <div id="log-results">
   {{if .Error}}<div class="flash error" role="alert">Invalid filter: {{.Error}}</div>
   {{else}}
-  {{if .MemberLabel}}<p class="text-muted">Showing decisions for <strong>{{.MemberLabel}}</strong>.</p>{{end}}
   <div class="card">
     {{template "accessLogTable" .Table}}
     {{if or .NewestURL .OlderURL}}

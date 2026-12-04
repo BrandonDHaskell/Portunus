@@ -3,7 +3,6 @@ package sqlite
 import (
 	"context"
 	"database/sql"
-	"encoding/json"
 	"fmt"
 	"slices"
 	"time"
@@ -99,34 +98,6 @@ func (s *MemberAccessStore) ListMembers(ctx context.Context) ([]store.MemberAcce
 	return scanMemberAccessRows(rows)
 }
 
-// MemberLabels looks the UUIDs up in one query: they are bound as a single
-// JSON array and expanded by json_each, so no SQL is built from them.
-func (s *MemberAccessStore) MemberLabels(ctx context.Context, uuids []string) (map[string]string, error) {
-	out := map[string]string{}
-	if len(uuids) == 0 {
-		return out, nil
-	}
-	list, err := json.Marshal(uuids)
-	if err != nil {
-		return nil, fmt.Errorf("MemberLabels: %w", err)
-	}
-	rows, err := s.db.QueryContext(ctx, `
-SELECT uuid, label FROM member_access
-WHERE label IS NOT NULL AND uuid IN (SELECT value FROM json_each(?));`, string(list))
-	if err != nil {
-		return nil, fmt.Errorf("MemberLabels: %w", err)
-	}
-	defer rows.Close()
-	for rows.Next() {
-		var id, label string
-		if err := rows.Scan(&id, &label); err != nil {
-			return nil, fmt.Errorf("MemberLabels scan: %w", err)
-		}
-		out[id] = label
-	}
-	return out, rows.Err()
-}
-
 func (s *MemberAccessStore) ListCreated(ctx context.Context) ([]store.MemberAccessRecord, error) {
 	rows, err := s.db.QueryContext(ctx,
 		memberAccessSelectSQL+` WHERE lifecycle_state = 'created' ORDER BY created_at_ms ASC;`)
@@ -210,17 +181,16 @@ UPDATE member_access
 	return activated && err == nil, err
 }
 
-func (s *MemberAccessStore) ArchiveMember(ctx context.Context, uuid, archivedByUUID string, clearLabel bool) ([]string, error) {
+func (s *MemberAccessStore) ArchiveMember(ctx context.Context, uuid, archivedByUUID string) ([]string, error) {
 	now := time.Now().UTC().UnixMilli()
 	var revoked []string
 	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
 		res, err := tx.ExecContext(ctx, `
 UPDATE member_access
    SET lifecycle_state = 'archived', inactive_reason = NULL, state_changed_at_ms = ?,
-       archived_at_ms = ?, archived_by_uuid = ?,
-       label = CASE WHEN ? THEN NULL ELSE label END
+       archived_at_ms = ?, archived_by_uuid = ?
  WHERE uuid = ?;
-`, now, now, nullIfEmpty(archivedByUUID), clearLabel, uuid)
+`, now, now, nullIfEmpty(archivedByUUID), uuid)
 		if err != nil {
 			return fmt.Errorf("ArchiveMember: %w", err)
 		}
@@ -263,20 +233,6 @@ RETURNING door_id;
 	}
 	slices.Sort(doors)
 	return doors, nil
-}
-
-func (s *MemberAccessStore) SetMemberLabel(ctx context.Context, uuid, label string) error {
-	var v any // "" is stored as NULL: no label
-	if label != "" {
-		v = label
-	}
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		res, err := tx.ExecContext(ctx, `UPDATE member_access SET label = ? WHERE uuid = ?;`, v, uuid)
-		if err != nil {
-			return fmt.Errorf("SetMemberLabel: %w", err)
-		}
-		return requireOneRow(res, "SetMemberLabel")
-	})
 }
 
 func (s *MemberAccessStore) InactivateByHardDeadline(ctx context.Context, cutoff time.Time) ([]string, error) {
@@ -597,7 +553,7 @@ SELECT uuid, credential_hash, lifecycle_state, COALESCE(inactive_reason,''),
        expires_at_ms, inactivity_limit_days, activated_at_ms, last_access_at_ms,
        created_at_ms, COALESCE(created_by_uuid,''),
        COALESCE(promoted_from_uuid,''),
-       archived_at_ms, COALESCE(archived_by_uuid,''), COALESCE(label,''),
+       archived_at_ms, COALESCE(archived_by_uuid,''),
        restored_at_ms, COALESCE(restored_by_uuid,''),
        COALESCE(sponsored_by_uuid,''), COALESCE(enrolled_at_module_id,'')
 FROM member_access`
@@ -618,7 +574,7 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		createdMs                   int64
 		createdBy, promotedFrom     string
 		archivedMs, restoredMs      sql.NullInt64
-		archivedBy, label           string
+		archivedBy                  string
 		restoredBy                  string
 		sponsoredBy, enrolledAt     string
 	)
@@ -626,7 +582,7 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		&uuid, &credHash, &state, &inactiveReason, &stateChangedMs, &enabled,
 		&expiresMs, &inactivityDays, &activatedMs, &lastAccessMs,
 		&createdMs, &createdBy, &promotedFrom,
-		&archivedMs, &archivedBy, &label,
+		&archivedMs, &archivedBy,
 		&restoredMs, &restoredBy,
 		&sponsoredBy, &enrolledAt,
 	)
@@ -644,7 +600,6 @@ func scanMemberAccessRow(row rowScanner) (*store.MemberAccessRecord, error) {
 		CreatedAt:          time.UnixMilli(createdMs).UTC(),
 		CreatedByUUID:      createdBy,
 		PromotedFromUUID:   promotedFrom,
-		Label:              label,
 		ArchivedByUUID:     archivedBy,
 		RestoredByUUID:     restoredBy,
 		SponsoredByUUID:    sponsoredBy,

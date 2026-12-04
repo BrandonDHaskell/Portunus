@@ -21,15 +21,14 @@ type AuditLogService struct {
 	audit   store.AuditReader
 	admins  store.AdminUserStore
 	modules store.ModuleAdminStore
-	members store.MemberLabelReader
 }
 
 // NewAuditLogService returns an AuditLogService; every store is required.
-func NewAuditLogService(audit store.AuditReader, admins store.AdminUserStore, modules store.ModuleAdminStore, members store.MemberLabelReader) (*AuditLogService, error) {
-	if audit == nil || admins == nil || modules == nil || members == nil {
-		return nil, errors.New("audit log service: audit, admin user, module and member stores are required")
+func NewAuditLogService(audit store.AuditReader, admins store.AdminUserStore, modules store.ModuleAdminStore) (*AuditLogService, error) {
+	if audit == nil || admins == nil || modules == nil {
+		return nil, errors.New("audit log service: audit, admin user and module stores are required")
 	}
-	return &AuditLogService{audit: audit, admins: admins, modules: modules, members: members}, nil
+	return &AuditLogService{audit: audit, admins: admins, modules: modules}, nil
 }
 
 // List returns one page of entries matching q, newest first.
@@ -73,7 +72,7 @@ func (s *AuditLogService) List(ctx context.Context, q types.AuditLogQuery) (type
 		return page, nil
 	}
 
-	names, err := s.names(ctx, recs)
+	names, err := s.names(ctx)
 	if err != nil {
 		return types.AuditLogPage{}, err
 	}
@@ -90,7 +89,7 @@ func (s *AuditLogService) List(ctx context.Context, q types.AuditLogQuery) (type
 		}
 		e.ResourceName = names.resource(r.ResourceType, r.ResourceID)
 		if m := detailsMember(r); m != "" {
-			e.MemberUUID, e.MemberLabel = m, names.labels[m]
+			e.MemberUUID = m
 		}
 		page.Entries = append(page.Entries, e)
 	}
@@ -112,7 +111,7 @@ func detailsMember(r store.AuditEntry) string {
 }
 
 type auditNames struct {
-	admins, doors, modules, labels map[string]string
+	admins, doors, modules map[string]string
 }
 
 func (n auditNames) resource(typ, id string) string {
@@ -123,15 +122,13 @@ func (n auditNames) resource(typ, id string) string {
 		return n.doors[id]
 	case "module":
 		return n.modules[id]
-	case "member", "member_access":
-		return n.labels[id]
 	}
 	return ""
 }
 
-// names resolves every name a page needs: a handful of small lists, and the
-// labels of the members it mentions in one query.
-func (s *AuditLogService) names(ctx context.Context, recs []store.AuditEntry) (auditNames, error) {
+// names resolves every name a page needs from a handful of small lists.
+// Credentials have no names: they are shown by ID.
+func (s *AuditLogService) names(ctx context.Context) (auditNames, error) {
 	n := auditNames{admins: map[string]string{}, doors: map[string]string{}, modules: map[string]string{}}
 	users, err := s.admins.ListAdminUsers(ctx)
 	if err != nil {
@@ -153,18 +150,6 @@ func (s *AuditLogService) names(ctx context.Context, recs []store.AuditEntry) (a
 	}
 	for _, m := range mods {
 		n.modules[m.ModuleID] = m.DisplayName
-	}
-	var members []string
-	for _, r := range recs {
-		if r.ResourceType == "member" || r.ResourceType == "member_access" {
-			members = append(members, r.ResourceID)
-		}
-		if m := detailsMember(r); m != "" {
-			members = append(members, m)
-		}
-	}
-	if n.labels, err = s.members.MemberLabels(ctx, members); err != nil {
-		return n, fmt.Errorf("member labels: %w", err)
 	}
 	return n, nil
 }

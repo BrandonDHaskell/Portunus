@@ -94,7 +94,7 @@ func (f provFixture) member(t *testing.T, id string, uid []byte, state store.Mem
 			t.Fatalf("inactivate %s: %v, %v", id, got, err)
 		}
 	case store.MemberStateArchived:
-		if _, err := f.ms.ArchiveMember(ctx, id, "", false); err != nil {
+		if _, err := f.ms.ArchiveMember(ctx, id, ""); err != nil {
 			t.Fatal(err)
 		}
 	default:

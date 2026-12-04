@@ -16,7 +16,6 @@ type AttachCredentialRequest struct {
 // MemberInfo is the JSON representation of a member_access row.
 type MemberInfo struct {
 	UUID                string `json:"uuid"`
-	Label               string `json:"label,omitempty"`           // operator's optional name for the member
 	CredentialHash      string `json:"credential_hash,omitempty"` // hex prefix — full hash not exposed
 	State               string `json:"state"`                     // lifecycle state (store.MemberState)
 	InactiveReason      string `json:"inactive_reason,omitempty"` // hard_expiry or inactivity, while inactive

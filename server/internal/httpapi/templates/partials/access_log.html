@@ -16,7 +16,7 @@
     <td class="text-sm nowrap">{{relTime .ReceivedAt}}</td>
     {{if not $.HideDoor}}<td class="text-sm">{{if .DoorID}}<a href="/admin/ui/doors/{{.DoorID}}">{{if .DoorName}}{{.DoorName}}{{else}}{{.DoorID}}{{end}}</a>{{else}}<span class="text-muted">—</span>{{end}}</td>{{end}}
     {{if not $.HideModule}}<td class="text-sm nowrap"><a class="font-mono" href="/admin/ui/modules/{{.ModuleID}}">{{.ModuleID}}</a></td>{{end}}
-    {{if not $.HideMember}}<td class="text-sm">{{if .MemberUUID}}<a href="/admin/ui/members/{{.MemberUUID}}"{{if .MemberLabel}} title="{{.MemberUUID}}"{{end}}>{{if .MemberLabel}}{{.MemberLabel}}{{else}}<span class="font-mono text-xs">{{.MemberUUID}}</span>{{end}}</a>{{else}}<span class="text-muted" title="No enrolled member matched this card">—</span>{{end}}</td>{{end}}
+    {{if not $.HideMember}}<td class="text-sm">{{if .MemberUUID}}<a href="/admin/ui/members/{{.MemberUUID}}"><span class="font-mono text-xs">{{.MemberUUID}}</span></a>{{else}}<span class="text-muted" title="No enrolled member matched this card">—</span>{{end}}</td>{{end}}
     <td>{{if .Granted}}<span class="badge badge-green">Granted</span>{{else}}<span class="badge badge-red">Denied</span>{{end}}</td>
     <td class="text-sm" title="{{.Reason}}">{{reasonText .Reason}}</td>
   </tr>

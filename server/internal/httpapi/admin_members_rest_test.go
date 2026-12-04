@@ -166,7 +166,7 @@ func TestAdminREST_AttachCredentialConflicts(t *testing.T) {
 	h.enroll("dddddddd-0000-4000-8000-0000000000d2", "04:00:00:02")
 	archived := h.seedActiveMember("dddddddd-0000-4000-8000-0000000000d3")
 	h.enroll(archived, "04:00:00:03")
-	if _, err := h.Members.ArchiveMember(ctx, archived, "", false); err != nil {
+	if _, err := h.Members.ArchiveMember(ctx, archived, ""); err != nil {
 		t.Fatal(err)
 	}
 

@@ -228,33 +228,6 @@ func (s *Server) handleUIMembersUpdate(w http.ResponseWriter, r *http.Request) {
 		inactivityDays = &n
 	}
 
-	// The label first: an invalid one rejects the whole form before the
-	// policy is saved. Only a changed label is written (and audited).
-	if _, sent := r.PostForm["label"]; sent {
-		rec, err := s.memberAccessService.GetMember(r.Context(), memberUUID)
-		if err != nil {
-			if errors.Is(err, service.ErrMemberNotFound) {
-				http.NotFound(w, r)
-				return
-			}
-			s.logger.Printf("ui get member %s for label: %v", memberUUID, err)
-			flashRedirect(w, r, "/admin/ui/members/"+memberUUID+"/edit", "Failed to update member.", "error")
-			return
-		}
-		if label := strings.TrimSpace(r.PostForm.Get("label")); label != rec.Label {
-			if err := s.memberAccessService.SetLabel(r.Context(), actorOf(r), memberUUID, label); err != nil {
-				if errors.Is(err, service.ErrInvalidLabel) {
-					flashRedirect(w, r, "/admin/ui/members/"+memberUUID+"/edit",
-						fmt.Sprintf("Label must be at most %d characters, with no control characters.", service.MaxMemberLabelLen), "error")
-					return
-				}
-				s.logger.Printf("ui set member label %s: %v", memberUUID, err)
-				flashRedirect(w, r, "/admin/ui/members/"+memberUUID+"/edit", "Failed to update member.", "error")
-				return
-			}
-		}
-	}
-
 	if err := s.memberAccessService.UpdateMemberPolicy(r.Context(), memberUUID, expiresAt, inactivityDays, actorOf(r)); err != nil {
 		if errors.Is(err, service.ErrMemberNotFound) {
 			http.NotFound(w, r)
@@ -310,9 +283,7 @@ func (s *Server) handleUIMembersArchive(w http.ResponseWriter, r *http.Request) 
 		archivedBy = sess.AdminUUID
 	}
 
-	// The archive form's "also clear the label" checkbox, checked by default.
-	clearLabel := r.FormValue("clear_label") == "1"
-	doors, err := s.memberAccessService.Archive(r.Context(), memberUUID, archivedBy, clearLabel)
+	doors, err := s.memberAccessService.Archive(r.Context(), memberUUID, archivedBy)
 	if err != nil {
 		if errors.Is(err, service.ErrMemberNotFound) {
 			http.NotFound(w, r)

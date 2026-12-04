@@ -72,9 +72,7 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 	_ = svc.UpdateMemberPolicy(ctx, m, &exp, intPtr(60), "adm")
 	_ = svc.Disable(ctx, m, "adm")
 	_ = svc.Enable(ctx, m, "adm")
-	_ = svc.SetLabel(ctx, "adm", m, "  Alice Example ")
-	_ = svc.SetLabel(ctx, "adm", m, "Alice\x1b[31m") // control character: refused
-	_, _ = svc.Archive(ctx, m, "adm", true)
+	_, _ = svc.Archive(ctx, m, "adm")
 	_ = svc.Disable(ctx, "no-such-member", "adm")
 
 	got := auditTrail(t, audit)
@@ -89,16 +87,10 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 	}
 	wantAudit(t, got, 5, "member.disable", m, "adm", "success")
 	wantAudit(t, got, 6, "member.enable", m, "adm", "success")
-	if d := wantAudit(t, got, 7, "member.label", m, "adm", "success"); d["label_set"] != true {
-		t.Errorf("label details = %v", d)
-	}
-	if d := wantAudit(t, got, 8, "member.label", m, "adm", "failure"); d["reason"] != "invalid_label" {
-		t.Errorf("invalid label reason = %v", d["reason"])
-	}
-	if d := wantAudit(t, got, 9, "member.archive", m, "adm", "success"); d["label_cleared"] != true {
+	if d := wantAudit(t, got, 7, "member.archive", m, "adm", "success"); d["revoked_grants"] != float64(0) {
 		t.Errorf("archive details = %v", d)
 	}
-	if d := wantAudit(t, got, 10, "member.disable", "no-such-member", "adm", "failure"); d["reason"] != "member_not_found" {
+	if d := wantAudit(t, got, 8, "member.disable", "no-such-member", "adm", "failure"); d["reason"] != "member_not_found" {
 		t.Errorf("unknown member reason = %v", d["reason"])
 	}
 
@@ -109,10 +101,6 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 		}
 		if strings.Contains(strings.ToLower(e.Details), hashHex[:16]) {
 			t.Errorf("%s: credential hash written to the audit log", e.Action)
-		}
-		// A label is personal data and the audit log is never pruned.
-		if strings.Contains(e.Details, "Alice") {
-			t.Errorf("%s: member label written to the audit log: %s", e.Action, e.Details)
 		}
 	}
 }

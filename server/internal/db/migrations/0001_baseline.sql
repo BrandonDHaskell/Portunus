@@ -81,8 +81,7 @@ CREATE TABLE "member_access" (
                                   ('pending_authorization','active','incomplete')),
   archived_at_ms        INTEGER,
   archived_by_uuid      TEXT
-, label TEXT
-  CHECK (label IS NULL OR (length(label) BETWEEN 1 AND 100)), lifecycle_state TEXT NOT NULL DEFAULT 'created'
+, lifecycle_state TEXT NOT NULL DEFAULT 'created'
   CHECK (lifecycle_state IN
     ('created', 'pending_permission_assignment', 'active', 'inactive', 'archived')), inactive_reason TEXT
   CHECK (inactive_reason IS NULL OR inactive_reason IN ('hard_expiry', 'inactivity')), state_changed_at_ms INTEGER NOT NULL DEFAULT 0, sponsored_by_uuid TEXT, enrolled_at_module_id TEXT, restored_at_ms INTEGER, restored_by_uuid TEXT);

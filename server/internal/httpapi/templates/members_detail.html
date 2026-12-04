@@ -15,10 +15,6 @@
 <div class="card">
   <h2 class="mt-0">Identity</h2>
   <div class="form-group">
-    <label>Label</label>
-    <div class="mt-xs" id="member-label">{{if .Label}}{{.Label}}{{else}}<span class="text-muted">None. Set one on <a href="/admin/ui/members/{{.UUID}}/edit">Edit</a>.</span>{{end}}</div>
-  </div>
-  <div class="form-group">
     <label>UUID</label>
     <div class="row-center">
       <input type="text" class="font-mono grow" value="{{.UUID}}" readonly>
@@ -151,9 +147,6 @@
 
     <!-- Archive -->
     <form class="row-center" method="POST" action="/admin/ui/members/{{.UUID}}/archive">
-      {{if .Label}}
-      <label class="text-sm"><input type="checkbox" name="clear_label" value="1" checked> Also clear the label</label>
-      {{end}}
       <button class="btn btn-danger" type="submit"
         data-confirm="Archive this member? Their door access is revoked and this cannot be easily undone.">Archive</button>
     </form>

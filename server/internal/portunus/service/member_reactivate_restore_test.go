@@ -128,7 +128,7 @@ func TestRestore_GivesBackDoorsAndIsAudited(t *testing.T) {
 	f := newBranchFixture(t)
 	ctx := context.Background()
 	svc := service.NewMemberAccessService(f.ma, f.audit)
-	if _, err := svc.Archive(ctx, f.member, "adm", false); err != nil {
+	if _, err := svc.Archive(ctx, f.member, "adm"); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := svc.Restore(ctx, "nobody", "adm"); !errors.Is(err, service.ErrMemberNotFound) {
