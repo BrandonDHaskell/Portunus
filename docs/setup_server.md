@@ -603,7 +603,7 @@ Once the password is changed, `must_change_pw` is cleared and the admin API and 
 
 #### Recover a locked-out account
 
-If one admin forgets their password, another admin with `admin_user.edit` resets it from the account's page in the admin UI (**Reset password**). The temporary password is shown once; the account's sessions end and it must choose a new password at sign-in. You cannot reset your own account this way (use Change Password), nor one holding permissions you do not.
+If one admin forgets their password, another admin with `admin_user.reset_password` (held by the `admin` role) resets it from the account's page in the admin UI (**Reset password**). The temporary password is shown once; the account's sessions end and it must choose a new password at sign-in. You cannot reset your own account this way (use Change Password), nor one holding permissions you do not.
 
 If no admin can sign in, reset an account on the server host with the break-glass command. Run it as the `portunus` user, against the database the server uses:
 

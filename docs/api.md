@@ -780,7 +780,7 @@ Requires a session. Reports whether access-event audit writes are failing and wh
 }
 ```
 
-`ok` is `false` while audit writes are failing (decisions are still served; audit writes are best-effort), and once any record has been found contradicting itself since the server started: `integrity` counts them, with `last_error` and `last_detail` (see [Database: credential lifecycle](database.md#credential-lifecycle-states)). Look in the server log for `ERROR integrity:` lines. `device_auth_failures` lists modules whose requests had a missing or invalid signature, most recent first; the module IDs are as claimed by the unauthenticated requests. The usual cause is an NVS `hmac_secret` that no longer matches `PORTUNUS_HMAC_SECRET`.
+`ok` is `false` while access event writes are failing (decisions are still served; those writes are best-effort), and once any record has been found contradicting itself since the server started: `integrity` counts them, with `last_error` and `last_detail` (see [Database: credential lifecycle](database.md#credential-lifecycle-states)). Look in the server log for `ERROR integrity:` lines. `device_auth_failures` lists modules whose requests had a missing or invalid signature, most recent first; the module IDs are as claimed by the unauthenticated requests. The usual cause is an NVS `hmac_secret` that no longer matches `PORTUNUS_HMAC_SECRET`.
 
 ---
 
