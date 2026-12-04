@@ -64,6 +64,7 @@ var auditActionTexts = map[string]string{
 	service.ActionAdminUserLogin:              "Signed in",
 	service.ActionAdminUserLoginFailed:        "Sign-in refused",
 	service.ActionRequestForbidden:            "Refused: permission not held",
+	service.ActionSystemStart:                 "Server started",
 }
 
 func auditActionText(action string) string {

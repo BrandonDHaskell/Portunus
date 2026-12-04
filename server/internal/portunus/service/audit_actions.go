@@ -58,6 +58,9 @@ const (
 
 	// Requests
 	ActionRequestForbidden = "request.forbidden" // a change the route guard refused
+
+	// System
+	ActionSystemStart = "system.start" // with the configuration it started with
 )
 
 // AuditActions returns every action the services can record.
@@ -76,6 +79,6 @@ func AuditActions() []string {
 		ActionAdminUserDisabled, ActionAdminUserArchived, ActionAdminUserRestored, ActionAdminUserExpirySet,
 		ActionAdminUserPasswordChange, ActionAdminUserPasswordReset, ActionAdminUserLogout,
 		ActionAdminUserLogin, ActionAdminUserLoginFailed,
-		ActionRequestForbidden,
+		ActionRequestForbidden, ActionSystemStart,
 	}
 }

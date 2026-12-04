@@ -265,6 +265,20 @@ func (s *AuthService) RecordForbidden(ctx context.Context, adminUUID, route, pat
 	})
 }
 
+// RecordStartup records the configuration the server started with as
+// system.start (audit Q10), so a change between restarts shows in the log.
+// It changes nothing else, so a failed write is only returned to be logged.
+func RecordStartup(ctx context.Context, as store.AuditStore, config map[string]any) error {
+	if as == nil {
+		return nil
+	}
+	return as.RecordAuditEntry(ctx, fillAudit(ctx, []store.AuditEntry{{
+		Action:       ActionSystemStart,
+		ResourceType: "system",
+		Details:      auditDetails(config),
+	}})[0])
+}
+
 func (s *AuthService) loginFailed(ctx context.Context, uuid, reason string) {
 	recordEvent(ctx, s.auditStore, store.AuditEntry{
 		ActorUUID:    uuid,
