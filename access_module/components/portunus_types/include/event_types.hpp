@@ -69,6 +69,7 @@ typedef enum {
 typedef struct {
     credential_t credential;           /**< The credential that was read */
     int64_t      timestamp_ms;         /**< Reading timestamp (esp_timer) */
+    uint32_t     read_seq;             /**< Numbers this read; its decision carries it back */
 } event_credential_read_t;
 
 /**
@@ -92,6 +93,7 @@ typedef struct {
     char     reason[33];               /**< Server reason code, e.g. "allow_all" */
     bool     granted;                  /**< true = access granted */
     bool     known;                    /**< true = module is registered on server */
+    uint32_t read_seq;                 /**< read_seq of the card read this answers */
 } event_access_decision_t;
 
 /**

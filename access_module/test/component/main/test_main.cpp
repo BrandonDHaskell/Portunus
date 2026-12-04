@@ -65,6 +65,16 @@ static portunus_event_t make_credential_read(void) {
     return e;
 }
 
+/* Read and decisions numbered, for the tests that match them (FW-LOG-01). */
+static portunus_event_t with_seq(portunus_event_t e, uint32_t seq) {
+    if (e.id == EVENT_CREDENTIAL_READ) {
+        e.payload.credential_read.read_seq = seq;
+    } else {
+        e.payload.access_decision.read_seq = seq;
+    }
+    return e;
+}
+
 /* The FSM only acts on a decision that answers a pending card read, so the
  * decision tests first inject the read that the server is answering. */
 /* The pattern a one-shot would return to on the LED: the most recent
@@ -334,8 +344,9 @@ void test_late_grant_after_timeout_is_ignored(void) {
     TEST_ASSERT_EQUAL(0, fb.count_of(feedback_type_t::ACCESS_GRANTED));
 }
 
-/* Two reads in flight (card held across a re-read): both decisions count. */
-void test_each_pending_read_accepts_one_decision(void) {
+/* Two reads in flight: only the newest read's decision counts. A grant for
+ * the earlier read is ignored even though a read is pending. */
+void test_superseded_read_decision_is_ignored(void) {
     FakeAccessPoint access;
     FakeFeedback    fb;
     FakeClock       clk;
@@ -344,17 +355,48 @@ void test_each_pending_read_accepts_one_decision(void) {
     TEST_ASSERT_EQUAL(PORTUNUS_OK, fsm.init());
     SystemFSMTestFixture fix(fsm);
 
-    fix.inject(make_credential_read());
-    fix.inject(make_credential_read());
-    TEST_ASSERT_EQUAL(2, fix.pending_decisions());
+    fix.inject(with_seq(make_credential_read(), 1));
+    fix.inject(with_seq(make_credential_read(), 2));
+    TEST_ASSERT_EQUAL(1, fix.pending_decisions());
 
-    fix.inject(make_deny());
-    fix.inject(make_grant());
+    fix.inject(with_seq(make_grant(), 1));     /* answers the superseded read */
+    TEST_ASSERT_EQUAL(0, access.unlocks);
+    TEST_ASSERT_EQUAL(1, fix.pending_decisions());
+
+    fix.inject(with_seq(make_grant(), 2));
+    TEST_ASSERT_EQUAL(1, access.unlocks);
     TEST_ASSERT_EQUAL(0, fix.pending_decisions());
-    TEST_ASSERT_EQUAL(1, access.unlocks);
 
-    fix.inject(make_grant());          /* third decision: nothing pending */
+    fix.inject(with_seq(make_grant(), 2));     /* a duplicate: nothing pending */
     TEST_ASSERT_EQUAL(1, access.unlocks);
+}
+
+/* The bench failure from the gRPC audit (B2, FW-LOG-01): card A times out and
+ * the user is shown a deny, card B is read, then A's late grant arrives. It
+ * must not open the door for B, and B's own deny is still shown. */
+void test_late_grant_for_previous_card_does_not_open_for_next(void) {
+    FakeAccessPoint access;
+    FakeFeedback    fb;
+    FakeClock       clk;
+
+    SystemFSM fsm(nullptr, &access, &fb, &clk);
+    TEST_ASSERT_EQUAL(PORTUNUS_OK, fsm.init());
+    SystemFSMTestFixture fix(fsm);
+
+    fix.inject(with_seq(make_credential_read(), 7));       /* card A */
+    clk.advance(ACCESS_DECISION_TIMEOUT_MS);
+    fix.tick_decision_timeout();
+    TEST_ASSERT_EQUAL(1, fb.count_of(feedback_type_t::ACCESS_DENIED));
+
+    fix.inject(with_seq(make_credential_read(), 8));       /* card B */
+    fix.inject(with_seq(make_grant(), 7));                 /* A's late grant */
+    TEST_ASSERT_EQUAL(0, access.unlocks);
+    TEST_ASSERT_FALSE(fix.strike_energized());
+    TEST_ASSERT_EQUAL(0, fb.count_of(feedback_type_t::ACCESS_GRANTED));
+
+    fix.inject(with_seq(make_deny(), 8));                  /* B's own answer */
+    TEST_ASSERT_EQUAL(0, access.unlocks);
+    TEST_ASSERT_EQUAL(2, fb.count_of(feedback_type_t::ACCESS_DENIED));
 }
 
 /* ── Init, door and hold-timer tests (FSM-10..21) ────────────────────────── */
@@ -830,7 +872,9 @@ void test_stop_during_hold_locks_strike(void) {
 
     r.reader.enqueue({{0x04, 0xA3, 0x2B, 0x1C}, 4});      /* the poll task reads it */
     TEST_ASSERT_TRUE(wait_until([] { return event_bus_fake_count_of(EVENT_CREDENTIAL_READ) == 1; }));
-    portunus_event_t grant = make_grant();
+    /* The FSM numbers its reads from 1, and acts only on the decision for
+     * the read it is waiting on (FW-LOG-01). */
+    portunus_event_t grant = with_seq(make_grant(), 1);
     TEST_ASSERT_EQUAL(PORTUNUS_OK, event_bus_publish(&grant));
     TEST_ASSERT_TRUE(wait_until([&] { return r.access.unlocks == 1; }));
     TEST_ASSERT_FALSE(r.access.locked);                   /* hold running (fake clock) */
@@ -1198,7 +1242,8 @@ extern "C" void app_main(void) {
     RUN_TEST(test_unsolicited_grant_is_ignored);
     RUN_TEST(test_decision_timeout_shows_deny);
     RUN_TEST(test_late_grant_after_timeout_is_ignored);
-    RUN_TEST(test_each_pending_read_accepts_one_decision);
+    RUN_TEST(test_superseded_read_decision_is_ignored);
+    RUN_TEST(test_late_grant_for_previous_card_does_not_open_for_next);
 #ifndef PORTUNUS_TEST_REAL_BUS
     /* Init, door and hold timer (FSM-10..21) */
     RUN_TEST(test_init_capability_matrix);
