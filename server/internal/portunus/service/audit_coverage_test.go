@@ -170,8 +170,9 @@ func TestAudit_SessionRevocations(t *testing.T) {
 	}
 
 	got := auditTrail(t, audit)
-	wantAudit(t, got, 0, "admin_user.logout", "u1", "u1", "success")
-	if d := wantAudit(t, got, 1, "admin_user.password_change", "u1", "u1", "success"); d["all_sessions_revoked"] != true {
+	wantAudit(t, got, 0, "admin_user.login", "u1", "u1", "success")
+	wantAudit(t, got, 1, "admin_user.logout", "u1", "u1", "success")
+	if d := wantAudit(t, got, 2, "admin_user.password_change", "u1", "u1", "success"); d["all_sessions_revoked"] != true {
 		t.Errorf("password change details = %v", d)
 	}
 }

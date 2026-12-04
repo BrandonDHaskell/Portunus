@@ -3,96 +3,46 @@ package sqlite_test
 import (
 	"context"
 	"testing"
+	"time"
 
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 )
 
-func TestAdminUserStore_CountEnabledAdminsWithRole_Empty(t *testing.T) {
+// CountLastingAdmins counts the other accounts holding the role that are
+// not archived and have no expiry: an expiry, even a future one, means the
+// account will lapse.
+func TestAdminUserStore_CountLastingAdmins(t *testing.T) {
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
 	us := sqlitestore.NewAdminUserStore(conn, w)
 	ctx := context.Background()
 
-	n, err := us.CountEnabledAdminsWithRole(ctx, "admin")
-	if err != nil {
-		t.Fatalf("CountEnabledAdminsWithRole: %v", err)
+	if n, err := us.CountLastingAdmins(ctx, "admin", ""); err != nil || n != 0 {
+		t.Fatalf("empty: n = %d, err %v; want 0", n, err)
 	}
-	if n != 0 {
-		t.Errorf("expected 0 before any users, got %d", n)
+	for _, u := range []struct{ uuid, role string }{
+		{"lasting", "admin"}, {"archived", "admin"}, {"dated", "admin"}, {"other", "operator"}, {"self", "admin"},
+	} {
+		if err := us.CreateAdminUser(ctx, u.uuid, u.uuid, "hash", u.role); err != nil {
+			t.Fatalf("CreateAdminUser %s: %v", u.uuid, err)
+		}
 	}
-}
-
-func TestAdminUserStore_CountEnabledAdminsWithRole_OneEnabled(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	us := sqlitestore.NewAdminUserStore(conn, w)
-	ctx := context.Background()
-
-	if err := us.CreateAdminUser(ctx, "u1", "alice", "hash", "admin"); err != nil {
-		t.Fatalf("CreateAdminUser: %v", err)
+	if err := us.ArchiveAdminUser(ctx, "archived", "", ""); err != nil {
+		t.Fatalf("ArchiveAdminUser: %v", err)
 	}
-
-	n, err := us.CountEnabledAdminsWithRole(ctx, "admin")
-	if err != nil {
-		t.Fatalf("CountEnabledAdminsWithRole: %v", err)
-	}
-	if n != 1 {
-		t.Errorf("expected 1, got %d", n)
-	}
-}
-
-func TestAdminUserStore_CountEnabledAdminsWithRole_DisabledNotCounted(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	us := sqlitestore.NewAdminUserStore(conn, w)
-	ctx := context.Background()
-
-	if err := us.CreateAdminUser(ctx, "u1", "alice", "hash", "admin"); err != nil {
-		t.Fatalf("CreateAdminUser u1: %v", err)
-	}
-	if err := us.CreateAdminUser(ctx, "u2", "bob", "hash", "admin"); err != nil {
-		t.Fatalf("CreateAdminUser u2: %v", err)
-	}
-	if err := us.ArchiveAdminUser(ctx, "u1", "", ""); err != nil {
-		t.Fatalf("SetAdminUserEnabled: %v", err)
+	future := time.Now().Add(365 * 24 * time.Hour)
+	if err := us.SetAdminUserExpiry(ctx, "dated", &future); err != nil {
+		t.Fatalf("SetAdminUserExpiry: %v", err)
 	}
 
-	n, err := us.CountEnabledAdminsWithRole(ctx, "admin")
-	if err != nil {
-		t.Fatalf("CountEnabledAdminsWithRole: %v", err)
+	if n, err := us.CountLastingAdmins(ctx, "admin", "self"); err != nil || n != 1 {
+		t.Errorf("admin excluding self: n = %d, err %v; want 1 (only lasting)", n, err)
 	}
-	if n != 1 {
-		t.Errorf("expected 1 after disabling u1, got %d", n)
+	if n, err := us.CountLastingAdmins(ctx, "admin", "lasting"); err != nil || n != 1 {
+		t.Errorf("admin excluding lasting: n = %d, err %v; want 1 (only self)", n, err)
 	}
-}
-
-func TestAdminUserStore_CountEnabledAdminsWithRole_DifferentRolesIsolated(t *testing.T) {
-	conn := openTestDB(t)
-	w := newTestWriter(t, conn)
-	us := sqlitestore.NewAdminUserStore(conn, w)
-	ctx := context.Background()
-
-	if err := us.CreateAdminUser(ctx, "u1", "alice", "hash", "admin"); err != nil {
-		t.Fatalf("CreateAdminUser u1: %v", err)
-	}
-	if err := us.CreateAdminUser(ctx, "u2", "carol", "hash", "operator"); err != nil {
-		t.Fatalf("CreateAdminUser u2: %v", err)
-	}
-
-	adminCount, err := us.CountEnabledAdminsWithRole(ctx, "admin")
-	if err != nil {
-		t.Fatalf("CountEnabledAdminsWithRole admin: %v", err)
-	}
-	if adminCount != 1 {
-		t.Errorf("expected 1 admin, got %d", adminCount)
-	}
-
-	opCount, err := us.CountEnabledAdminsWithRole(ctx, "operator")
-	if err != nil {
-		t.Fatalf("CountEnabledAdminsWithRole operator: %v", err)
-	}
-	if opCount != 1 {
-		t.Errorf("expected 1 operator, got %d", opCount)
+	if n, err := us.CountLastingAdmins(ctx, "operator", ""); err != nil || n != 1 {
+		t.Errorf("operator: n = %d, err %v; want 1", n, err)
 	}
 }
 
@@ -118,9 +68,9 @@ func TestAdminUserStore_NullRole_IsNotAdmin(t *testing.T) {
 	if rec.RoleID != "" {
 		t.Errorf("RoleID = %q for NULL role_id, want empty", rec.RoleID)
 	}
-	n, err := us.CountEnabledAdminsWithRole(ctx, "admin")
+	n, err := us.CountLastingAdmins(ctx, "admin", "")
 	if err != nil {
-		t.Fatalf("CountEnabledAdminsWithRole: %v", err)
+		t.Fatalf("CountLastingAdmins: %v", err)
 	}
 	if n != 0 {
 		t.Errorf("NULL-role row counted as admin: got %d, want 0", n)

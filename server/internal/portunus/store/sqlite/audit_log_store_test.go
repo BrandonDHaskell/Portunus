@@ -32,7 +32,11 @@ func TestAuditStore_ListAudit(t *testing.T) {
 	rec("e2", time.Minute, store.AuditEntry{ActorUUID: "adm", Action: "door_grant.granted", ResourceType: "door_grant", ResourceID: "front", Details: `{"credential_id":"alice"}`})
 	rec("e3", 2*time.Minute, store.AuditEntry{ActorType: store.ActorTypeSystem, Action: "credential.expire", ResourceType: "credentials", ResourceID: "alice"})
 	rec("e4", 3*time.Minute, store.AuditEntry{ActorUUID: "ops", Action: "door.register", ResourceType: "door", ResourceID: "front"})
-	// Older console-account entries hold plain text, not JSON, in details.
+	// Older console-account entries hold plain text, not JSON, in details,
+	// written before migration 0006 required an object.
+	if _, err := conn.Exec(`DROP TRIGGER trg_audit_log_details_json`); err != nil {
+		t.Fatal(err)
+	}
 	rec("e5", 4*time.Minute, store.AuditEntry{ActorUUID: "ops", Action: "admin_user.created", ResourceType: "admin_user", ResourceID: "u1", Details: "olivia:operator"})
 	rec("e6", 5*time.Minute, store.AuditEntry{ActorUUID: "ops", Action: "door_grant.granted", ResourceType: "door_grant", ResourceID: "back", Details: `{"credential_id":"bob"}`, Result: "failure"})
 

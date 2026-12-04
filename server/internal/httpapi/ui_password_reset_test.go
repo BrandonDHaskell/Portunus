@@ -71,8 +71,8 @@ func TestUIResetPassword_Refused(t *testing.T) {
 	own := "/admin/ui/users/" + f.adminUUID() + "/reset-password"
 	f.expectFlash(own, url.Values{}, "/admin/ui/users/"+f.adminUUID(), "error", "Change Password")
 
-	// A role that can edit accounts but holds fewer permissions than admin.
-	editor := f.sessionWith([]string{"admin_user.edit", "admin_user.list"}, false)
+	// A role that can reset passwords but holds fewer permissions than admin.
+	editor := f.sessionWith([]string{"admin_user.reset_password", "admin_user.list"}, false)
 	resp := f.postForm("/admin/ui/users/"+f.adminUUID()+"/reset-password", nil, editor)
 	resp.Body.Close()
 	if dest, msg, kind := flashOf(t, resp); dest != "/admin/ui/users/"+f.adminUUID() || kind != "error" || !strings.Contains(msg, "holds permissions you do not") {
@@ -80,6 +80,21 @@ func TestUIResetPassword_Refused(t *testing.T) {
 	}
 	if resp := f.restLogin("admin", testAdminPassword); resp.StatusCode != http.StatusOK {
 		t.Errorf("a refused reset changed the admin's password: status %d", resp.StatusCode)
+	}
+}
+
+// Editing accounts does not include resetting their passwords (Q13): a
+// role with admin_user.edit alone neither sees the reset form nor can post it.
+func TestUIResetPassword_NeedsItsOwnPermission(t *testing.T) {
+	f := newUIFixture(t)
+	editor := f.sessionWith([]string{"admin_user.edit", "admin_user.list"}, false)
+	if _, body := f.getPage("/admin/ui/users/"+f.operatorUUID, editor); strings.Contains(body, `id="reset-password"`) {
+		t.Error("the reset form shows without admin_user.reset_password")
+	}
+	resp := f.postForm("/admin/ui/users/"+f.operatorUUID+"/reset-password", nil, editor)
+	resp.Body.Close()
+	if dest, msg, _ := flashOf(t, resp); dest != "/admin/ui/" || !strings.Contains(msg, "Insufficient permissions") {
+		t.Errorf("reset with admin_user.edit only: %s %q", dest, msg)
 	}
 }
 

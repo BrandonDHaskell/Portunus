@@ -39,7 +39,7 @@ func (s *SessionStore) GetSession(ctx context.Context, sessionID string) (*store
 		id, adminUUID        string
 		createdMs, expiresMs int64
 	)
-	err := s.db.QueryRowContext(ctx, `
+	err := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, `
 SELECT session_id, admin_uuid, created_at_ms, expires_at_ms
 FROM sessions WHERE session_id = ?;
 `, sessionID).Scan(&id, &adminUUID, &createdMs, &expiresMs)

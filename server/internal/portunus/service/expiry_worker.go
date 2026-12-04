@@ -2,7 +2,6 @@ package service
 
 import (
 	"context"
-	"fmt"
 	"log"
 	"time"
 
@@ -102,39 +101,40 @@ func (w *ExpiryWorker) loop(ctx context.Context) {
 func (w *ExpiryWorker) sweep(ctx context.Context) {
 	now := time.Now().UTC()
 
-	inactive, err := w.store.InactivateByHardDeadline(ctx, now)
-	if err != nil {
-		w.logger.Printf("expiry worker: hard-deadline sweep error: %v", err)
-	} else if len(inactive) > 0 {
-		w.logger.Printf("expiry worker: %d credential(s) inactive by hard deadline", len(inactive))
-		w.auditExpiry(ctx, inactive, "hard_deadline")
-	}
-
-	inactive, err = w.store.InactivateByInactivity(ctx, now)
-	if err != nil {
-		w.logger.Printf("expiry worker: inactivity sweep error: %v", err)
-	} else if len(inactive) > 0 {
-		w.logger.Printf("expiry worker: %d credential(s) inactive by inactivity", len(inactive))
-		w.auditExpiry(ctx, inactive, "inactivity")
-	}
+	w.inactivate(ctx, "hard-deadline", "hard_deadline", func(ctx context.Context) ([]string, error) {
+		return w.store.InactivateByHardDeadline(ctx, now)
+	})
+	w.inactivate(ctx, "inactivity", "inactivity", func(ctx context.Context) ([]string, error) {
+		return w.store.InactivateByInactivity(ctx, now)
+	})
 
 	w.repairArchiveMismatches(ctx, now)
 
 	if w.archiveAfterDays > 0 {
-		archived, err := w.store.ArchiveInactive(ctx, now, w.archiveAfterDays)
+		var archived []string
+		err := audited(ctx, w.auditStore, func(ctx context.Context) error {
+			var err error
+			archived, err = w.store.ArchiveInactive(ctx, now, w.archiveAfterDays)
+			return err
+		}, func(err error) []store.AuditEntry {
+			if err != nil {
+				return nil
+			}
+			es := make([]store.AuditEntry, 0, len(archived))
+			for _, m := range archived {
+				es = append(es, store.AuditEntry{
+					Action:       ActionCredentialArchive,
+					ResourceType: "credential",
+					ResourceID:   m,
+					Details:      auditDetails(map[string]any{"reason": "inactive_threshold", "after_days": w.archiveAfterDays}),
+				})
+			}
+			return es
+		})
 		if err != nil {
 			w.logger.Printf("expiry worker: archive sweep error: %v", err)
 		} else if len(archived) > 0 {
 			w.logger.Printf("expiry worker: archived %d inactive credential(s)", len(archived))
-			for _, m := range archived {
-				writeAudit(ctx, w.auditStore, store.AuditEntry{
-					Action:       ActionCredentialArchive,
-					ResourceType: "credential",
-					ResourceID:   m,
-					Result:       "success",
-					Details:      auditDetails(map[string]any{"reason": "inactive_threshold", "after_days": w.archiveAfterDays}),
-				})
-			}
 		}
 	}
 
@@ -142,34 +142,63 @@ func (w *ExpiryWorker) sweep(ctx context.Context) {
 		return
 	}
 
-	archived, err := w.store.ArchiveStaleCreated(ctx, now, w.pendingTTLDays)
+	var archived int64
+	err := audited(ctx, w.auditStore, func(ctx context.Context) error {
+		var err error
+		archived, err = w.store.ArchiveStaleCreated(ctx, now, w.pendingTTLDays)
+		return err
+	}, func(err error) []store.AuditEntry {
+		if err != nil || archived == 0 {
+			return nil
+		}
+		return []store.AuditEntry{{
+			Action:       ActionArchiveStalePending,
+			ResourceType: "credentials",
+			Details:      auditDetails(map[string]any{"count": archived, "ttl_days": w.pendingTTLDays}),
+		}}
+	})
 	if err != nil {
 		w.logger.Printf("expiry worker: stale-created sweep error: %v", err)
 		return
 	}
-	if archived == 0 {
-		return
-	}
-	w.logger.Printf("expiry worker: archived %d credential(s) that never got a door", archived)
-	if w.auditStore != nil {
-		entry := store.AuditEntry{
-			ActorType:    store.ActorTypeSystem,
-			Action:       ActionArchiveStalePending,
-			ResourceType: "credentials",
-			Details:      fmt.Sprintf(`{"count":%d,"ttl_days":%d}`, archived, w.pendingTTLDays),
-			Result:       "success",
-		}
-		if err := w.auditStore.RecordAuditEntry(ctx, entry); err != nil {
-			w.logger.Printf("expiry worker: audit write error: %v", err)
-		}
+	if archived > 0 {
+		w.logger.Printf("expiry worker: archived %d credential(s) that never got a door", archived)
 	}
 }
 
 // repairArchiveMismatches settles records that contradict themselves about
 // being archived as archived (audit Q6), raises each one, and audits the
-// change it made.
+// change it made in the same write.
 func (w *ExpiryWorker) repairArchiveMismatches(ctx context.Context, now time.Time) {
-	found, err := w.store.RepairArchiveMismatches(ctx, now)
+	var found []store.ArchiveMismatch
+	err := audited(ctx, w.auditStore, func(ctx context.Context) error {
+		var err error
+		found, err = w.store.RepairArchiveMismatches(ctx, now)
+		return err
+	}, func(err error) []store.AuditEntry {
+		if err != nil {
+			return nil
+		}
+		es := make([]store.AuditEntry, 0, len(found))
+		for _, m := range found {
+			if m.DoorID == "" {
+				es = append(es, store.AuditEntry{
+					Action:       ActionCredentialArchive,
+					ResourceType: "credential",
+					ResourceID:   m.CredentialID,
+					Details:      auditDetails(map[string]any{"reason": "inconsistent_record", "was_state": string(m.WasState)}),
+				})
+				continue
+			}
+			es = append(es, store.AuditEntry{
+				Action:       ActionDoorGrantRevoked,
+				ResourceType: "door_grant",
+				ResourceID:   m.DoorID,
+				Details:      auditDetails(map[string]any{"credential_id": m.CredentialID, "door_id": m.DoorID, "via": "inconsistent_record"}),
+			})
+		}
+		return es
+	})
 	if err != nil {
 		w.logger.Printf("expiry worker: archive consistency sweep error: %v", err)
 		return
@@ -178,34 +207,39 @@ func (w *ExpiryWorker) repairArchiveMismatches(ctx context.Context, now time.Tim
 		if m.DoorID == "" {
 			w.integrity.Record(w.logger, "credential "+m.CredentialID+" was "+string(m.WasState)+
 				" with an archive never restored; archived again")
-			writeAudit(ctx, w.auditStore, store.AuditEntry{
-				Action:       ActionCredentialArchive,
-				ResourceType: "credential",
-				ResourceID:   m.CredentialID,
-				Details:      auditDetails(map[string]any{"reason": "inconsistent_record", "was_state": string(m.WasState)}),
-			})
 			continue
 		}
 		w.integrity.Record(w.logger, "archived credential "+m.CredentialID+" held an active grant on door "+m.DoorID+"; revoked")
-		writeAudit(ctx, w.auditStore, store.AuditEntry{
-			Action:       ActionDoorGrantRevoked,
-			ResourceType: "door_grant",
-			ResourceID:   m.DoorID,
-			Details:      auditDetails(map[string]any{"credential_id": m.CredentialID, "door_id": m.DoorID, "via": "inconsistent_record"}),
-		})
 	}
 }
 
-// auditExpiry records each credential deactivated automatically, so every loss
-// of access shows up in the audit log, and in that credential's History, not
-// only admin actions.
-func (w *ExpiryWorker) auditExpiry(ctx context.Context, credentials []string, reason string) {
-	for _, m := range credentials {
-		writeAudit(ctx, w.auditStore, store.AuditEntry{
-			Action:       ActionCredentialExpire,
-			ResourceType: "credential",
-			ResourceID:   m,
-			Details:      auditDetails(map[string]any{"reason": reason}),
-		})
+// inactivate runs one inactivation sweep and records each credential it
+// deactivated in the same write, so every loss of access shows up in the
+// audit log, and in that credential's History, not only admin actions.
+func (w *ExpiryWorker) inactivate(ctx context.Context, what, reason string, sweep func(ctx context.Context) ([]string, error)) {
+	var inactive []string
+	err := audited(ctx, w.auditStore, func(ctx context.Context) error {
+		var err error
+		inactive, err = sweep(ctx)
+		return err
+	}, func(err error) []store.AuditEntry {
+		if err != nil {
+			return nil
+		}
+		es := make([]store.AuditEntry, 0, len(inactive))
+		for _, m := range inactive {
+			es = append(es, store.AuditEntry{
+				Action:       ActionCredentialExpire,
+				ResourceType: "credential",
+				ResourceID:   m,
+				Details:      auditDetails(map[string]any{"reason": reason}),
+			})
+		}
+		return es
+	})
+	if err != nil {
+		w.logger.Printf("expiry worker: %s sweep error: %v", what, err)
+	} else if len(inactive) > 0 {
+		w.logger.Printf("expiry worker: %d credential(s) inactive by %s", len(inactive), what)
 	}
 }

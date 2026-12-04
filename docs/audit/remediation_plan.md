@@ -168,7 +168,7 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 |---|---|---|---|
 | DB-BL-01 | fixed | 1 |  |
 | DB-BL-02 | fixed | 2 |  |
-| DB-BL-03 | partial | 2, 3 | Archiving checks the last-admin rule inside its write; role and expiry changes still check before it (Phase 3) |
+| DB-BL-03 | fixed | 2, 3 | Archive, role and expiry changes check the last-admin rule inside their write |
 | DB-INT-01 | fixed | 2 | Migration 0003 |
 | DB-INT-02 | fixed | 2 | Archived cards are reused by restoring the credential (Q3) |
 | DB-INT-03 | fixed | 2 | Migration 0003 |
@@ -177,7 +177,7 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | DB-INT-06 | partial | 5 | The old columns are gone; `access_events.policy_version` is unused |
 | DB-REC-01 | open | backlog | Q9 |
 | DB-REC-02 | open | 6 | |
-| DB-REC-03 | partial | 3 | Most credential actions record JSON; some account actions still write plain text |
+| DB-REC-03 | fixed | 3 | Migration 0006: new details must be a JSON object; changes record previous values. Older plain-text entries stay as written |
 | DB-SEC-01 | open | 5 | |
 | DB-SEC-02 | open | 4 | |
 | DB-SEC-03 | open | 5 | |
@@ -198,21 +198,21 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | SRV-CFG-02 | open | 5 | |
 | SRV-CFG-03 | open | 4 | |
 | SRV-CFG-04 | open | backlog | |
-| SRV-RBAC-01 | open | 3 | |
-| SRV-RBAC-02 | partial | 3 | The member-link part went with account links |
+| SRV-RBAC-01 | fixed | 3 | Only admins with no expiry count toward the last-admin rule |
+| SRV-RBAC-02 | fixed | 3 | `admin_user.reset_password` (migration 0006); archive replaced disable |
 | SRV-RBAC-03 | obsolete | | Held-scope grants were removed |
 | SRV-RBAC-04 | open | 5 | |
-| SRV-AUTH-01 | open | 3 | |
-| SRV-AUTH-02 | open | 3 | |
+| SRV-AUTH-01 | fixed | 3 | `admin_user.login`, `admin_user.login_failed` (with lockouts), first-run account |
+| SRV-AUTH-02 | fixed | 3 | Attempts count before the bcrypt compare |
 | SRV-AUTH-03 | open | 5 | |
 | SRV-DEV-01 | open | backlog | |
 | SRV-DEV-02 | open | 4 | |
 | SRV-DEV-03 | open | 4 | |
 | SRV-DEV-04 | open | 4 | |
 | SRV-DEV-05 | open | 4 | |
-| SRV-ARCH-01 | open | 3 | |
+| SRV-ARCH-01 | fixed | 3 | `AuditStore.Atomic`: the entry is written in the change's transaction, busy writes retried |
 | SRV-ARCH-02 | open | 5 | The hash secret is now passed in four places |
-| SRV-ARCH-03 | open | 3 | |
+| SRV-ARCH-03 | fixed | 3 | Account and role refusals carry reasons; guard 403s on changes are `request.forbidden` |
 | SRV-DEP-01 | open | owner | |
 | SRV-DEP-02 | partial | backlog, owner | The unit in `setup_server.md` is hardened; no memory limit; epiphany not yet updated |
 | SRV-DEP-03 | open | 5 | |

@@ -44,30 +44,17 @@ func (s *Server) handleUILogin(w http.ResponseWriter, r *http.Request) {
 	password := r.FormValue("password")
 	d.Form["username"] = username
 
-	if !s.loginLimiter.Allow(r.RemoteAddr) {
-		d.Flash = "Too many failed login attempts. Please try again later."
+	sessionID, outcome := s.login(r, username, password)
+	if outcome != loginOK {
+		d.Flash = map[loginOutcome]string{
+			loginLockedOut: "Too many failed login attempts. Please try again later.",
+			loginRefused:   "Invalid username or password.",
+			loginFault:     "Login failed. Please try again.",
+		}[outcome]
 		d.FlashType = "error"
 		render.render(w, "login", d)
 		return
 	}
-
-	sessionID, err := s.authService.Login(r.Context(), username, password)
-	if err != nil {
-		if errors.Is(err, service.ErrInvalidCredentials) || errors.Is(err, service.ErrAccountArchived) {
-			s.loginLimiter.RecordFailure(r.RemoteAddr)
-			d.Flash = "Invalid username or password."
-			d.FlashType = "error"
-			render.render(w, "login", d)
-			return
-		}
-		s.logger.Printf("ui login error: %v", err)
-		d.Flash = "Login failed. Please try again."
-		d.FlashType = "error"
-		render.render(w, "login", d)
-		return
-	}
-
-	s.loginLimiter.Reset(r.RemoteAddr)
 	setSessionCookie(w, sessionID, s.tlsEnabled)
 	http.Redirect(w, r, "/admin/ui/", http.StatusSeeOther)
 }

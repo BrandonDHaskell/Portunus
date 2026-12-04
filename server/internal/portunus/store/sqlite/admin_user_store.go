@@ -38,7 +38,7 @@ VALUES (?, ?, ?, ?, 1, ?, ?);
 }
 
 func (s *AdminUserStore) GetAdminUserByUsername(ctx context.Context, username string) (*store.AdminUserRecord, error) {
-	row := s.db.QueryRowContext(ctx, `
+	row := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, `
 SELECT uuid, username, password_hash, COALESCE(role_id,''), archived_at_ms, COALESCE(archived_by_uuid,''),
        must_change_pw, expires_at_ms, created_at_ms, updated_at_ms, last_login_at_ms
 FROM admin_users WHERE username = ?;
@@ -47,7 +47,7 @@ FROM admin_users WHERE username = ?;
 }
 
 func (s *AdminUserStore) GetAdminUserByUUID(ctx context.Context, uuid string) (*store.AdminUserRecord, error) {
-	row := s.db.QueryRowContext(ctx, `
+	row := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, `
 SELECT uuid, username, password_hash, COALESCE(role_id,''), archived_at_ms, COALESCE(archived_by_uuid,''),
        must_change_pw, expires_at_ms, created_at_ms, updated_at_ms, last_login_at_ms
 FROM admin_users WHERE uuid = ?;
@@ -56,7 +56,7 @@ FROM admin_users WHERE uuid = ?;
 }
 
 func (s *AdminUserStore) ListAdminUsers(ctx context.Context) ([]store.AdminUserRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, `
 SELECT uuid, username, password_hash, COALESCE(role_id,''), archived_at_ms, COALESCE(archived_by_uuid,''),
        must_change_pw, expires_at_ms, created_at_ms, updated_at_ms, last_login_at_ms
 FROM admin_users ORDER BY username;
@@ -160,12 +160,9 @@ func (s *AdminUserStore) ArchiveAdminUser(ctx context.Context, uuid, archivedByU
 		// The last-admin rule is checked inside this write, so two archives
 		// at once cannot both pass it (DB-BL-03).
 		if protectRole != "" && roleID == protectRole {
-			var others int
-			if err := tx.QueryRowContext(ctx, `
-SELECT COUNT(*) FROM admin_users
- WHERE uuid <> ? AND role_id = ? AND archived_at_ms IS NULL
-   AND (expires_at_ms IS NULL OR expires_at_ms > ?);`, uuid, protectRole, now).Scan(&others); err != nil {
-				return fmt.Errorf("ArchiveAdminUser count: %w", err)
+			others, err := s.CountLastingAdmins(ctx, protectRole, uuid)
+			if err != nil {
+				return fmt.Errorf("ArchiveAdminUser: %w", err)
 			}
 			if others == 0 {
 				return store.ErrLastActiveAdmin
@@ -223,23 +220,21 @@ func (s *AdminUserStore) SetAdminUserRole(ctx context.Context, uuid, roleID stri
 
 func (s *AdminUserStore) AnyAdminExists(ctx context.Context) (bool, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_users LIMIT 1;`).Scan(&n)
+	err := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, `SELECT COUNT(*) FROM admin_users LIMIT 1;`).Scan(&n)
 	if err != nil {
 		return false, fmt.Errorf("AnyAdminExists: %w", err)
 	}
 	return n > 0, nil
 }
 
-func (s *AdminUserStore) CountEnabledAdminsWithRole(ctx context.Context, roleID string) (int, error) {
-	nowMs := time.Now().UTC().UnixMilli()
+func (s *AdminUserStore) CountLastingAdmins(ctx context.Context, roleID, excludeUUID string) (int, error) {
 	var n int
-	err := s.db.QueryRowContext(ctx, `
+	err := dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, `
 SELECT COUNT(*) FROM admin_users
-WHERE archived_at_ms IS NULL AND role_id = ?
-  AND (expires_at_ms IS NULL OR expires_at_ms > ?);`,
-		roleID, nowMs).Scan(&n)
+WHERE uuid <> ? AND role_id = ? AND archived_at_ms IS NULL AND expires_at_ms IS NULL;`,
+		excludeUUID, roleID).Scan(&n)
 	if err != nil {
-		return 0, fmt.Errorf("CountEnabledAdminsWithRole: %w", err)
+		return 0, fmt.Errorf("CountLastingAdmins: %w", err)
 	}
 	return n, nil
 }

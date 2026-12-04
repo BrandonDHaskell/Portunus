@@ -114,13 +114,16 @@ type sponsorEvent struct {
 	status       types.ProvisionStatus
 	refusal      string   // "" on success
 	doors        []string // doors copied from the sponsor at enrollment
+	recorded     bool     // written with the enrollment it records
 }
 
 func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsorUID, credHash []byte) (types.ProvisionCredentialResponse, error) {
 	ev := sponsorEvent{action: ActionCredentialSponsorEnroll, moduleID: moduleID}
 	respond := func(st types.ProvisionStatus, refusal, detail string) (types.ProvisionCredentialResponse, error) {
 		ev.status, ev.refusal = st, refusal
-		s.auditSponsor(ctx, ev)
+		if !ev.recorded {
+			recordEvent(ctx, s.auditStore, sponsorEntry(ev))
+		}
 		resp := types.ProvisionCredentialResponse{OK: true, Known: true, Status: st, Detail: clampDetail(detail)}
 		if refusal == "" {
 			resp.CredentialID = ev.credentialID
@@ -183,7 +186,33 @@ func (s *ProvisionService) enroll(ctx context.Context, ev *sponsorEvent, credHas
 	respond func(types.ProvisionStatus, string, string) (types.ProvisionCredentialResponse, error),
 ) (types.ProvisionCredentialResponse, error) {
 	id := uuid.New().String()
-	doors, err := s.credentialStore.CreateSponsoredCredential(ctx, id, credHash, ev.sponsorUUID, ev.moduleID)
+	var doors []string
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		doors, err = s.credentialStore.CreateSponsoredCredential(ctx, id, credHash, ev.sponsorUUID, ev.moduleID)
+		return err
+	}, func(err error) []store.AuditEntry {
+		if err != nil {
+			return nil // respond records the refusal, or the caller the fault
+		}
+		done := *ev
+		done.credentialID, done.doors, done.status = id, doors, types.ProvisionStatusEnrolled
+		// One entry per copied grant, against its door, so each door's
+		// History shows who brought the new credential in; then the
+		// enrollment itself.
+		es := make([]store.AuditEntry, 0, len(doors)+1)
+		for _, door := range doors {
+			es = append(es, store.AuditEntry{
+				ActorUUID:    ev.sponsorUUID,
+				ActorType:    store.ActorTypeCredential,
+				Action:       ActionDoorGrantGranted,
+				ResourceType: "door_grant",
+				ResourceID:   door,
+				Details:      auditDetails(map[string]any{"credential_id": id, "door_id": door, "via": "sponsor", "module_id": ev.moduleID}),
+			})
+		}
+		return append(es, sponsorEntry(done))
+	})
 	if err != nil {
 		if errors.Is(err, store.ErrCredentialConflict) {
 			// Raced with another enrollment of the same card.
@@ -191,27 +220,13 @@ func (s *ProvisionService) enroll(ctx context.Context, ev *sponsorEvent, credHas
 		}
 		return types.ProvisionCredentialResponse{}, fmt.Errorf("enroll credential: %w", err)
 	}
-	ev.credentialID = id
-	ev.doors = doors
-	// One entry per copied grant, against its door, so each door's History
-	// shows who brought the new credential in.
-	for _, door := range doors {
-		s.recordAudit(ctx, store.AuditEntry{
-			ActorUUID:    ev.sponsorUUID,
-			ActorType:    store.ActorTypeCredential,
-			Action:       ActionDoorGrantGranted,
-			ResourceType: "door_grant",
-			ResourceID:   door,
-			Result:       "success",
-			Details:      auditDetails(map[string]any{"credential_id": id, "door_id": door, "via": "sponsor", "module_id": ev.moduleID}),
-		})
-	}
+	ev.credentialID, ev.doors, ev.recorded = id, doors, true
 	return respond(types.ProvisionStatusEnrolled, "", "")
 }
 
-// auditSponsor records one sponsor flow, refused or not, with the sponsor
-// (a credential, not an account) as the actor.
-func (s *ProvisionService) auditSponsor(ctx context.Context, ev sponsorEvent) {
+// sponsorEntry is the audit entry for one sponsor flow, refused or not, with
+// the sponsor (a credential, not an account) as the actor.
+func sponsorEntry(ev sponsorEvent) store.AuditEntry {
 	result := "success"
 	d := map[string]any{"module_id": ev.moduleID, "status": string(ev.status)}
 	if ev.refusal != "" {
@@ -223,7 +238,7 @@ func (s *ProvisionService) auditSponsor(ctx context.Context, ev sponsorEvent) {
 	if ev.action == ActionCredentialSponsorEnroll && ev.refusal == "" {
 		d["doors"] = append([]string{}, ev.doors...) // the sponsor's doors it copied; [] for none
 	}
-	s.recordAudit(ctx, store.AuditEntry{
+	return store.AuditEntry{
 		ActorUUID:    ev.sponsorUUID,
 		ActorType:    store.ActorTypeCredential,
 		Action:       ev.action,
@@ -231,7 +246,7 @@ func (s *ProvisionService) auditSponsor(ctx context.Context, ev sponsorEvent) {
 		ResourceID:   ev.credentialID,
 		Result:       result,
 		Details:      auditDetails(d),
-	})
+	}
 }
 
 // recordProvisionAttempt writes a denied access event. Errors are swallowed.
@@ -245,12 +260,6 @@ func (s *ProvisionService) recordProvisionAttempt(ctx context.Context, moduleID 
 		Reason:         reason,
 		DecidedAt:      now,
 	})
-}
-
-// recordAudit writes an audit entry. Errors are swallowed — the primary
-// operation must not fail because of audit logging.
-func (s *ProvisionService) recordAudit(ctx context.Context, e store.AuditEntry) {
-	writeAudit(ctx, s.auditStore, e)
 }
 
 // MaxProvisionDetailLen is the longest detail a PEU can decode:

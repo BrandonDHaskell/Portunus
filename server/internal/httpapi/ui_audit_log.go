@@ -61,6 +61,10 @@ var auditActionTexts = map[string]string{
 	service.ActionAdminUserPasswordChange:     "Changed password",
 	service.ActionAdminUserPasswordReset:      "Reset password",
 	service.ActionAdminUserLogout:             "Signed out",
+	service.ActionAdminUserLogin:              "Signed in",
+	service.ActionAdminUserLoginFailed:        "Sign-in refused",
+	service.ActionRequestForbidden:            "Refused: permission not held",
+	service.ActionSystemStart:                 "Server started",
 }
 
 func auditActionText(action string) string {
@@ -75,6 +79,7 @@ func auditActionText(action string) string {
 var auditResourceTypes = []UIOption{
 	{"credential", "Credential"}, {"door", "Door"}, {"door_grant", "Door access grant"},
 	{"module", "Module"}, {"admin_user", "Console account"}, {"role", "Role"},
+	{"route", "Console route (refused requests)"},
 }
 
 // UIOption is one choice in a filter select.

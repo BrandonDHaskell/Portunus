@@ -120,7 +120,20 @@ func (s *AuthService) Bootstrap(ctx context.Context) error {
 		return fmt.Errorf("bootstrap: generate uuid: %w", err)
 	}
 
-	if err := s.users.CreateAdminUser(ctx, uuid, "admin", string(hash), "admin"); err != nil {
+	err = audited(ctx, s.auditStore, func(ctx context.Context) error {
+		return s.users.CreateAdminUser(ctx, uuid, "admin", string(hash), adminRoleID)
+	}, func(err error) []store.AuditEntry {
+		if err != nil {
+			return nil // nothing was created; startup fails with the error
+		}
+		return []store.AuditEntry{{
+			Action:       ActionAdminUserCreated,
+			ResourceType: "admin_user",
+			ResourceID:   uuid,
+			Details:      auditDetails(map[string]any{"username": "admin", "role_id": adminRoleID, "via": "first_run"}),
+		}}
+	})
+	if err != nil {
 		return fmt.Errorf("bootstrap: create admin user: %w", err)
 	}
 
@@ -155,7 +168,21 @@ func (s *AuthService) Bootstrap(ctx context.Context) error {
 	return nil
 }
 
-// Login validates credentials and returns a new session ID on success.
+// Why a sign-in was refused, in its admin_user.login_failed entry.
+const (
+	loginFailUnknownUser = "unknown_user"
+	loginFailPassword    = "wrong_password"
+	loginFailArchived    = "archived"
+	loginFailExpired     = "expired"
+	loginFailNoRole      = "no_role"
+	loginFailLockedOut   = "locked_out"
+)
+
+// Login validates credentials and returns a new session ID on success. Every
+// attempt is audited (audit Q10): a sign-in as admin_user.login in the same
+// write as its session, a refusal as admin_user.login_failed with why. A
+// refusal names the account only when it exists, so a password typed into
+// the username field is never recorded.
 func (s *AuthService) Login(ctx context.Context, username, password string) (string, error) {
 	user, err := s.users.GetAdminUserByUsername(ctx, username)
 	if err != nil {
@@ -164,26 +191,28 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (str
 			// same wall-clock time as a present-but-wrong-password attempt,
 			// preventing username enumeration via response timing (F-2).
 			_ = compareHashAndPassword(getDummyHash(), []byte(password))
+			s.loginFailed(ctx, "", loginFailUnknownUser)
 			return "", ErrInvalidCredentials
 		}
 		return "", fmt.Errorf("login: %w", err)
 	}
 
-	// Compare before any account-state check so disabled, expired and
+	// Compare before any account-state check so archived, expired and
 	// role-less accounts cost the same bcrypt work as a wrong password (F-2).
 	if err := compareHashAndPassword([]byte(user.PasswordHash), []byte(password)); err != nil {
+		s.loginFailed(ctx, user.UUID, loginFailPassword)
 		return "", ErrInvalidCredentials
 	}
 
-	if user.Archived {
+	switch {
+	case user.Archived:
+		s.loginFailed(ctx, user.UUID, loginFailArchived)
 		return "", ErrAccountArchived
-	}
-
-	if user.ExpiresAt != nil && time.Now().UTC().After(*user.ExpiresAt) {
+	case user.ExpiresAt != nil && time.Now().UTC().After(*user.ExpiresAt):
+		s.loginFailed(ctx, user.UUID, loginFailExpired)
 		return "", ErrInvalidCredentials
-	}
-
-	if user.RoleID == "" {
+	case user.RoleID == "":
+		s.loginFailed(ctx, user.UUID, loginFailNoRole)
 		return "", ErrInvalidCredentials
 	}
 
@@ -192,13 +221,73 @@ func (s *AuthService) Login(ctx context.Context, username, password string) (str
 		return "", fmt.Errorf("login: generate session: %w", err)
 	}
 
-	expiresAt := time.Now().UTC().Add(sessionDuration)
-	if err := s.sessions.CreateSession(ctx, sessionID, user.UUID, expiresAt); err != nil {
-		return "", fmt.Errorf("login: create session: %w", err)
+	now := time.Now().UTC()
+	err = audited(ctx, s.auditStore, func(ctx context.Context) error {
+		if err := s.sessions.CreateSession(ctx, sessionID, user.UUID, now.Add(sessionDuration)); err != nil {
+			return fmt.Errorf("login: create session: %w", err)
+		}
+		return s.users.UpdateLastLogin(ctx, user.UUID, now)
+	}, func(err error) []store.AuditEntry {
+		if err != nil {
+			return nil // a server fault, not a refusal; the caller logs it
+		}
+		return []store.AuditEntry{{
+			ActorUUID:    user.UUID,
+			Action:       ActionAdminUserLogin,
+			ResourceType: "admin_user",
+			ResourceID:   user.UUID,
+			Details:      auditDetails(map[string]any{"role_id": user.RoleID}),
+		}}
+	})
+	if err != nil {
+		return "", err
 	}
-
-	_ = s.users.UpdateLastLogin(ctx, user.UUID, time.Now().UTC())
 	return sessionID, nil
+}
+
+// LoginLockedOut records a sign-in refused because its address made too many
+// failed attempts. The password was not checked.
+func (s *AuthService) LoginLockedOut(ctx context.Context) {
+	s.loginFailed(ctx, "", loginFailLockedOut)
+}
+
+// RecordForbidden records a change request refused because the account's
+// role lacks a permission the route needs (SRV-ARCH-03). route is the
+// matched route pattern, so entries for one route group together.
+func (s *AuthService) RecordForbidden(ctx context.Context, adminUUID, route, path, missing string) {
+	recordEvent(ctx, s.auditStore, store.AuditEntry{
+		ActorUUID:    adminUUID,
+		Action:       ActionRequestForbidden,
+		ResourceType: "route",
+		ResourceID:   route,
+		Result:       "failure",
+		Details:      auditDetails(map[string]any{"reason": "permission_not_held", "permission": missing, "path": path}),
+	})
+}
+
+// RecordStartup records the configuration the server started with as
+// system.start (audit Q10), so a change between restarts shows in the log.
+// It changes nothing else, so a failed write is only returned to be logged.
+func RecordStartup(ctx context.Context, as store.AuditStore, config map[string]any) error {
+	if as == nil {
+		return nil
+	}
+	return as.RecordAuditEntry(ctx, fillAudit(ctx, []store.AuditEntry{{
+		Action:       ActionSystemStart,
+		ResourceType: "system",
+		Details:      auditDetails(config),
+	}})[0])
+}
+
+func (s *AuthService) loginFailed(ctx context.Context, uuid, reason string) {
+	recordEvent(ctx, s.auditStore, store.AuditEntry{
+		ActorUUID:    uuid,
+		Action:       ActionAdminUserLoginFailed,
+		ResourceType: "admin_user",
+		ResourceID:   uuid,
+		Result:       "failure",
+		Details:      auditDetails(map[string]any{"reason": reason}),
+	})
 }
 
 // Logout deletes the session and records the revocation against its owner.
@@ -207,20 +296,22 @@ func (s *AuthService) Logout(ctx context.Context, sessionID string) error {
 	if sess, err := s.sessions.GetSession(ctx, sessionID); err == nil {
 		owner = sess.AdminUUID
 	}
-	err := s.sessions.DeleteSession(ctx, sessionID)
-	result := "success"
-	if err != nil {
-		result = "failure"
-	}
-	writeAudit(ctx, s.auditStore, store.AuditEntry{
-		ActorUUID:    owner,
-		Action:       ActionAdminUserLogout,
-		ResourceType: "admin_user",
-		ResourceID:   owner,
-		Result:       result,
-		Details:      auditDetails(map[string]any{"sessions_revoked": 1}),
+	return audited(ctx, s.auditStore, func(ctx context.Context) error {
+		return s.sessions.DeleteSession(ctx, sessionID)
+	}, func(err error) []store.AuditEntry {
+		result := "success"
+		if err != nil {
+			result = "failure"
+		}
+		return []store.AuditEntry{{
+			ActorUUID:    owner,
+			Action:       ActionAdminUserLogout,
+			ResourceType: "admin_user",
+			ResourceID:   owner,
+			Result:       result,
+			Details:      auditDetails(map[string]any{"sessions_revoked": 1}),
+		}}
 	})
-	return err
 }
 
 // ResolveSession looks up a session by ID, verifies it is not expired, loads
@@ -302,29 +393,31 @@ func (s *AuthService) ChangePassword(ctx context.Context, adminUUID, currentPass
 		return fmt.Errorf("change password: hash: %w", err)
 	}
 
-	if err := s.users.UpdatePasswordHash(ctx, adminUUID, string(hash)); err != nil {
-		return err
-	}
-
-	// Revoke all sessions so the new password takes effect everywhere and any
-	// previously issued (or stolen) token is invalidated. The user must log in again.
-	revokeErr := s.sessions.DeleteSessionsForAdmin(ctx, adminUUID)
-	result := "success"
-	if revokeErr != nil {
-		result = "failure"
-	}
-	writeAudit(ctx, s.auditStore, store.AuditEntry{
-		ActorUUID:    adminUUID,
-		Action:       ActionAdminUserPasswordChange,
-		ResourceType: "admin_user",
-		ResourceID:   adminUUID,
-		Result:       result,
-		Details:      auditDetails(map[string]any{"all_sessions_revoked": revokeErr == nil}),
+	return audited(ctx, s.auditStore, func(ctx context.Context) error {
+		if err := s.users.UpdatePasswordHash(ctx, adminUUID, string(hash)); err != nil {
+			return err
+		}
+		// Revoke all sessions so the new password takes effect everywhere and
+		// any previously issued (or stolen) token is invalidated. The user must
+		// log in again.
+		if err := s.sessions.DeleteSessionsForAdmin(ctx, adminUUID); err != nil {
+			return fmt.Errorf("change password: revoke sessions: %w", err)
+		}
+		return nil
+	}, func(err error) []store.AuditEntry {
+		result := "success"
+		if err != nil {
+			result = "failure"
+		}
+		return []store.AuditEntry{{
+			ActorUUID:    adminUUID,
+			Action:       ActionAdminUserPasswordChange,
+			ResourceType: "admin_user",
+			ResourceID:   adminUUID,
+			Result:       result,
+			Details:      auditDetails(map[string]any{"all_sessions_revoked": err == nil}),
+		}}
 	})
-	if revokeErr != nil {
-		return fmt.Errorf("change password: revoke sessions: %w", revokeErr)
-	}
-	return nil
 }
 
 func generateSessionID() (string, error) {

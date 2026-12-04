@@ -132,7 +132,7 @@ remediation plan), `obsolete` (no longer applies after the credential model rese
 |----|------|-------------|----------|--------|
 | ACCT-01 | Usernames unique; passwords bcrypt; new accounts must change password | DB + service | `admin_users` | observed |
 | ACCT-02 | Accounts are disabled or expired, never deleted | none (no code path) | P5 | observed |
-| ACCT-03 | At least one enabled, unexpired `admin` must remain | service (racy) | DB-BL-03 | observed |
+| ACCT-03 | At least one enabled, unexpired `admin` must remain | service (racy) | DB-BL-03 | fixed (phase 3: checked inside the write, only admins with no expiry count) |
 | ACCT-04 | An account may not disable itself | service | `admin_user_service.go:155` | observed |
 | ACCT-05 | An account can be linked to at most one member | DB partial unique index | `uidx_admin_users_member_uuid` | obsolete (account links removed) |
 | RBAC-01 | Each account has one role; no role means no access | service | `auth_service.go` ResolveSession | observed |
@@ -141,7 +141,7 @@ remediation plan), `obsolete` (no longer applies after the credential model rese
 | RBAC-04 | Roles are archived, never deleted; system roles and roles held by an account cannot be archived; archived roles cannot be assigned | DB triggers + store | `trg_roles_*` | observed |
 | SESS-01 | Sessions last 8 hours; each request re-checks account enabled, expiry and role | service | `auth_service.go:20,231` | observed |
 | SESS-02 | Sessions are deleted on logout, password change/reset and by an hourly sweep | store | `session_store.go` | observed |
-| SESS-03 | 5 failed sign-ins from one peer host in 60 s lock that host out (429) on both login routes, whatever usernames are tried; `X-Forwarded-For` is ignored | route | `login_limiter.go`, `auth.go:28` | verified: bypassed by parallel requests (S4, SRV-AUTH-02) |
+| SESS-03 | 5 failed sign-ins from one peer host in 60 s lock that host out (429) on both login routes, whatever usernames are tried; `X-Forwarded-For` is ignored | route | `login_limiter.go`, `auth.go:28` | fixed (phase 3: attempts count before the password check) |
 | SESS-04 | The session cookie is `HttpOnly`, `SameSite=Strict`, `Path=/admin/`, and `Secure` when TLS is on | route | `session.go:88` | verified (L3) |
 | SESS-05 | An account that must change its password can only change it, log out, and read `/admin/v1/health` | route | `session.go`, `server.go:116-118` | observed |
 | SESS-06 | Disabling an account or changing its role takes effect on its next request, without ending sessions | service | `auth_service.go:230-285` | observed |
@@ -150,12 +150,12 @@ remediation plan), `obsolete` (no longer applies after the credential model rese
 | ACCT-08 | An account cannot reset its own password (it uses change password) or set its own member link | service | `admin_user_reset.go:29`, `admin_user_service.go:282` | observed |
 | ACCT-09 | A password reset gives a one-time temporary password, forces a change, and ends all the target's sessions | service | `admin_user_reset.go:127` | observed |
 | ACCT-10 | On the server host, `portunus-server admin reset-password` resets any account without a session, optionally re-enabling it and clearing a passed expiry; audited as a `cli` actor | service | `admin_user_reset.go:69` | observed |
-| ACCT-11 | First start with no accounts creates `admin` with a random password in a 0600 file beside the DB | service | `auth_service.go:100` | verified (L3); [decided](remediation_plan.md#decisions) (Q10, phase 3) |
-| ACCT-12 | The last-admin rule (ACCT-03) is checked only for the present moment; future expiries can still leave no admin | service | `admin_user_service.go:250` | verified (S3, SRV-RBAC-01) |
+| ACCT-11 | First start with no accounts creates `admin` with a random password in a 0600 file beside the DB | service | `auth_service.go:100` | fixed (phase 3: audited as `admin_user.created` via first_run) |
+| ACCT-12 | The last-admin rule (ACCT-03) is checked only for the present moment; future expiries can still leave no admin | service | `admin_user_service.go:250` | fixed (phase 3, SRV-RBAC-01) |
 | RBAC-05 | Every admin route requires a session; all but logout, change password and health also require a permission and a changed password | route | `routes_test.go` matrix | verified (tests pass) |
 | RBAC-06 | `_held` grant and revoke need a linked member that is active or pending, enabled, and holds an active grant on that door; `_any` needs nothing more | service | `door_authorization_service.go:212` | obsolete (held scope removed) |
 | RBAC-07 | A held-scope grant's expiry is not limited by the grantor's own grant, and survives the grantor losing the door | none | `door_authorization_service.go:53-143` | obsolete (held scope removed; Q12 applies to sponsors) |
-| RBAC-08 | `admin_user.edit` includes resetting another account's password | route | `ui_users.go:351` | [decided](remediation_plan.md#decisions) (Q13, phase 3) |
+| RBAC-08 | `admin_user.edit` includes resetting another account's password | route | `ui_users.go:351` | fixed (phase 3: `admin_user.reset_password`) |
 
 ## Records
 
@@ -166,8 +166,8 @@ remediation plan), `obsolete` (no longer applies after the credential model rese
 | AUD-03 | Audit entries and access events are kept indefinitely | none | DB-REC-02 | [decided](remediation_plan.md#decisions) (Q8, phase 6) |
 | TEL-01 | Heartbeats are kept 30 days, pruned every 6 hours | sweep | `heartbeat_pruner.go`, config | observed |
 | TEL-02 | A heartbeat from any module ID, known or not, is stored and marks the module seen | service | `heartbeat_service.go:47-66` | observed |
-| AUD-04 | Console sign-ins (success, failure, lockout) are not audited; logout is | none | S7, SRV-AUTH-01 | [decided](remediation_plan.md#decisions) (Q10, phase 3) |
-| AUD-05 | Admin audit entries are best-effort: written after the change commits, failures dropped silently | service | `audit.go:45`, SRV-ARCH-01 | [decided](remediation_plan.md#decisions) (Q14, phase 3) |
+| AUD-04 | Console sign-ins (success, failure, lockout) are not audited; logout is | none | S7, SRV-AUTH-01 | fixed (phase 3) |
+| AUD-05 | Admin audit entries are best-effort: written after the change commits, failures dropped silently | service | `audit.go:45`, SRV-ARCH-01 | fixed (phase 3: written in the change's transaction) |
 
 ## Device transport
 

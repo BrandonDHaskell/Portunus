@@ -61,3 +61,18 @@ func TestDefaultProfileIsLocal(t *testing.T) {
 		t.Errorf("default Env = %q, want %q", cfg.Env, EnvLocal)
 	}
 }
+
+// The startup audit entry names whether each secret is set and never holds
+// its value.
+func TestAuditSummary_NoSecrets(t *testing.T) {
+	c := Config{Env: EnvProd, HMACSecret: "hmac-value-that-must-not-leak", CredentialHashSecret: "hash-value-that-must-not-leak"}
+	s := c.AuditSummary()
+	for k, v := range s {
+		if str, ok := v.(string); ok && strings.Contains(str, "must-not-leak") {
+			t.Errorf("%s holds a secret value", k)
+		}
+	}
+	if s["hmac_secret_set"] != true || s["credential_hash_secret_set"] != true {
+		t.Errorf("secret presence = %v, %v", s["hmac_secret_set"], s["credential_hash_secret_set"])
+	}
+}

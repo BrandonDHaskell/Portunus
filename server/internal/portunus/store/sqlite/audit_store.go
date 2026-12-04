@@ -24,6 +24,27 @@ func NewAuditStore(db *sql.DB, writer *dbpkg.Worker) *AuditStore {
 }
 
 func (s *AuditStore) RecordAuditEntry(ctx context.Context, e store.AuditEntry) error {
+	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		return insertAudit(ctx, tx, e)
+	})
+}
+
+func (s *AuditStore) Atomic(ctx context.Context, change func(ctx context.Context) ([]store.AuditEntry, error)) error {
+	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		entries, err := change(ctx)
+		if err != nil {
+			return err
+		}
+		for _, e := range entries {
+			if err := insertAudit(ctx, tx, e); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+}
+
+func insertAudit(ctx context.Context, tx *sql.Tx, e store.AuditEntry) error {
 	if e.ID == "" {
 		// A UUIDv7 sorts by creation time, strictly increasing within this
 		// process, so entries written in the same millisecond still page in
@@ -46,15 +67,12 @@ func (s *AuditStore) RecordAuditEntry(ctx context.Context, e store.AuditEntry) e
 		e.ActorType = store.ActorTypeSystem
 	}
 
-	occurredMs := e.OccurredAt.UTC().UnixMilli()
-
 	var actorUUID any
 	if e.ActorUUID != "" {
 		actorUUID = e.ActorUUID
 	}
 
-	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
-		_, err := tx.ExecContext(ctx, `
+	_, err := tx.ExecContext(ctx, `
 INSERT INTO audit_log(
   id, occurred_at_ms,
   actor_uuid, actor_type,
@@ -62,23 +80,22 @@ INSERT INTO audit_log(
   details, ip_address, result
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 `,
-			e.ID, occurredMs,
-			actorUUID, string(e.ActorType),
-			e.Action, nullStr(e.ResourceType), nullStr(e.ResourceID),
-			nullStr(e.Details), nullStr(e.IPAddress), e.Result,
-		)
-		if err != nil {
-			return fmt.Errorf("RecordAuditEntry: %w", err)
-		}
-		return nil
-	})
+		e.ID, e.OccurredAt.UTC().UnixMilli(),
+		actorUUID, string(e.ActorType),
+		e.Action, nullStr(e.ResourceType), nullStr(e.ResourceID),
+		nullStr(e.Details), nullStr(e.IPAddress), e.Result,
+	)
+	if err != nil {
+		return fmt.Errorf("insert audit entry %s: %w", e.Action, err)
+	}
+	return nil
 }
 
 func (s *AuditStore) ListAuditEntries(ctx context.Context, limit int) ([]store.AuditEntry, error) {
 	if limit <= 0 {
 		limit = 100
 	}
-	rows, err := s.db.QueryContext(ctx, `SELECT `+auditColumns+` FROM audit_log
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, `SELECT `+auditColumns+` FROM audit_log
 ORDER BY occurred_at_ms DESC, id DESC
 LIMIT ?;`, limit)
 	if err != nil {
@@ -192,7 +209,7 @@ func (s *AuditStore) ListAudit(ctx context.Context, f store.AuditFilter) ([]stor
 	}
 	// where holds only fixed condition text; every value is a bound argument.
 	query := `SELECT ` + auditColumns + ` FROM audit_log ` + where + ` ORDER BY occurred_at_ms DESC, id DESC LIMIT ?` //nolint:gosec // G202: where is built from constant fragments
-	rows, err := s.db.QueryContext(ctx, query, append(args, limit)...)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, query, append(args, limit)...)
 	if err != nil {
 		return nil, fmt.Errorf("ListAudit: %w", err)
 	}

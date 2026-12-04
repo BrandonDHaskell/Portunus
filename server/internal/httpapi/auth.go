@@ -25,26 +25,52 @@ func (s *Server) handleAdminLogin(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
-	if !s.loginLimiter.Allow(r.RemoteAddr) {
+	sessionID, outcome := s.login(r, body.Username, body.Password)
+	switch outcome {
+	case loginLockedOut:
 		writeError(w, http.StatusTooManyRequests, "too_many_attempts", "too many failed login attempts, try again later")
 		return
-	}
-
-	sessionID, err := s.authService.Login(r.Context(), body.Username, body.Password)
-	if err != nil {
-		if errors.Is(err, service.ErrInvalidCredentials) || errors.Is(err, service.ErrAccountArchived) {
-			s.loginLimiter.RecordFailure(r.RemoteAddr)
-			writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
-			return
-		}
-		s.logger.Printf("login error: %v", err)
+	case loginRefused:
+		writeError(w, http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
+		return
+	case loginFault:
 		writeError(w, http.StatusInternalServerError, "internal_error", "login failed")
 		return
 	}
-
-	s.loginLimiter.Reset(r.RemoteAddr)
 	setSessionCookie(w, sessionID, s.tlsEnabled)
 	writeJSON(w, http.StatusOK, map[string]any{"ok": true})
+}
+
+type loginOutcome int
+
+const (
+	loginOK loginOutcome = iota
+	loginLockedOut
+	loginRefused
+	loginFault
+)
+
+// login runs one sign-in attempt for either login route, counted against the
+// client's limit before the password is checked. A lockout is audited too:
+// AuthService.Login audits the rest.
+func (s *Server) login(r *http.Request, username, password string) (string, loginOutcome) {
+	at, ok := s.loginLimiter.Attempt(r.RemoteAddr)
+	if !ok {
+		s.authService.LoginLockedOut(r.Context())
+		return "", loginLockedOut
+	}
+	sessionID, err := s.authService.Login(r.Context(), username, password)
+	switch {
+	case err == nil:
+		s.loginLimiter.Reset(r.RemoteAddr)
+		return sessionID, loginOK
+	case errors.Is(err, service.ErrInvalidCredentials) || errors.Is(err, service.ErrAccountArchived):
+		return "", loginRefused
+	default:
+		s.loginLimiter.Forget(r.RemoteAddr, at)
+		s.logger.Printf("login error: %v", err)
+		return "", loginFault
+	}
 }
 
 // handleAdminLogout handles POST /admin/v1/logout.

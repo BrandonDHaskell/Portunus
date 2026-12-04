@@ -59,8 +59,8 @@ func NewCredentialService(ms store.CredentialStore, audit store.AuditStore) *Cre
 	return &CredentialService{credentialStore: ms, auditStore: audit}
 }
 
-// audit records a credential action and its outcome.
-func (s *CredentialService) audit(ctx context.Context, actorUUID, action, credentialID string, err error, details map[string]any) {
+// entry is the audit entry for a credential action and its outcome.
+func credentialEntry(actorUUID, action, credentialID string, err error, details map[string]any) store.AuditEntry {
 	result, reason := resultOf(err, credentialAuditReasons...)
 	if reason != "" {
 		if details == nil {
@@ -68,13 +68,27 @@ func (s *CredentialService) audit(ctx context.Context, actorUUID, action, creden
 		}
 		details["reason"] = reason
 	}
-	writeAudit(ctx, s.auditStore, store.AuditEntry{
+	return store.AuditEntry{
 		ActorUUID:    actorUUID,
 		Action:       action,
 		ResourceType: "credential",
 		ResourceID:   strings.TrimSpace(credentialID),
 		Result:       result,
 		Details:      auditDetails(details),
+	}
+}
+
+// auditedCredential runs change and records action against the credential
+// with it (see audited).
+func (s *CredentialService) auditedCredential(ctx context.Context, actorUUID, action, credentialID string,
+	change func(ctx context.Context) error, details func() map[string]any,
+) error {
+	return audited(ctx, s.auditStore, change, func(err error) []store.AuditEntry {
+		var d map[string]any
+		if details != nil {
+			d = details()
+		}
+		return []store.AuditEntry{credentialEntry(actorUUID, action, credentialID, err, d)}
 	})
 }
 
@@ -101,12 +115,16 @@ func (s *CredentialService) Enroll(
 	inactivityLimitDays *int,
 ) (*store.CredentialRecord, error) {
 	credentialID := uuid.New().String()
-	err := s.enroll(ctx, credentialID, createdByUUID, credentialHash, expiresAt, inactivityLimitDays)
-	auditID := credentialID
-	if err != nil {
-		auditID = "" // no credential was created
-	}
-	s.audit(ctx, createdByUUID, ActionCredentialCreate, auditID, err, policyDetails(expiresAt, inactivityLimitDays))
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		return s.enroll(ctx, credentialID, createdByUUID, credentialHash, expiresAt, inactivityLimitDays)
+	}, func(err error) []store.AuditEntry {
+		auditID := credentialID
+		if err != nil {
+			auditID = "" // no credential was created
+		}
+		return []store.AuditEntry{credentialEntry(createdByUUID, ActionCredentialCreate, auditID, err,
+			policyDetails(expiresAt, inactivityLimitDays))}
+	})
 	if err != nil {
 		return nil, err
 	}
@@ -167,20 +185,30 @@ func (s *CredentialService) checkCredentialUniqueness(ctx context.Context, crede
 // Archiving needs no door access permission of its own: an archived credential
 // is already denied at every door, so revoking the grants adds no power.
 func (s *CredentialService) Archive(ctx context.Context, credentialID, archivedByUUID string) ([]string, error) {
-	doors, err := s.archive(ctx, credentialID, archivedByUUID)
-	s.audit(ctx, archivedByUUID, ActionCredentialArchive, credentialID, err,
-		map[string]any{"revoked_grants": len(doors)})
-	// One entry per grant, against its door, so each door's History shows it.
-	for _, door := range doors {
-		writeAudit(ctx, s.auditStore, store.AuditEntry{
-			ActorUUID:    archivedByUUID,
-			Action:       ActionDoorGrantRevoked,
-			ResourceType: "door_grant",
-			ResourceID:   door,
-			Details:      auditDetails(map[string]any{"credential_id": credentialID, "door_id": door, "via": "credential_archived"}),
-		})
+	var doors []string
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		doors, err = s.archive(ctx, credentialID, archivedByUUID)
+		return err
+	}, func(err error) []store.AuditEntry {
+		es := []store.AuditEntry{credentialEntry(archivedByUUID, ActionCredentialArchive, credentialID, err,
+			map[string]any{"revoked_grants": len(doors)})}
+		// One entry per grant, against its door, so each door's History shows it.
+		for _, door := range doors {
+			es = append(es, store.AuditEntry{
+				ActorUUID:    archivedByUUID,
+				Action:       ActionDoorGrantRevoked,
+				ResourceType: "door_grant",
+				ResourceID:   door,
+				Details:      auditDetails(map[string]any{"credential_id": credentialID, "door_id": door, "via": "credential_archived"}),
+			})
+		}
+		return es
+	})
+	if err != nil {
+		return nil, err
 	}
-	return doors, err
+	return doors, nil
 }
 
 func (s *CredentialService) archive(ctx context.Context, credentialID, archivedByUUID string) ([]string, error) {
@@ -223,9 +251,18 @@ func (s *CredentialService) ListCreated(ctx context.Context) ([]store.Credential
 // to clear a field. Editing an archived credential's policy is allowed but has no
 // effect at the door: archived credentials are always denied.
 func (s *CredentialService) UpdateCredentialPolicy(ctx context.Context, credentialID string, expiresAt *time.Time, inactivityLimitDays *int, actorUUID string) error {
-	err := s.updateCredentialPolicy(ctx, credentialID, expiresAt, inactivityLimitDays)
-	s.audit(ctx, actorUUID, ActionCredentialPolicyUpdate, credentialID, err, policyDetails(expiresAt, inactivityLimitDays))
-	return err
+	var previous *store.CredentialRecord
+	return s.auditedCredential(ctx, actorUUID, ActionCredentialPolicyUpdate, credentialID, func(ctx context.Context) error {
+		previous, _ = s.credentialStore.GetCredential(ctx, strings.TrimSpace(credentialID))
+		return s.updateCredentialPolicy(ctx, credentialID, expiresAt, inactivityLimitDays)
+	}, func() map[string]any {
+		d := policyDetails(expiresAt, inactivityLimitDays)
+		if previous != nil {
+			p := policyDetails(previous.ExpiresAt, previous.InactivityLimitDays)
+			d["previous_expires_at"], d["previous_inactivity_limit_days"] = p["expires_at"], p["inactivity_limit_days"]
+		}
+		return d
+	})
 }
 
 func (s *CredentialService) updateCredentialPolicy(ctx context.Context, credentialID string, expiresAt *time.Time, inactivityLimitDays *int) error {
@@ -250,13 +287,18 @@ func (s *CredentialService) updateCredentialPolicy(ctx context.Context, credenti
 // lapse neither is needed, but either may be given. A disabled credential stays
 // disabled.
 func (s *CredentialService) Reactivate(ctx context.Context, credentialID, actorUUID string, newExpiry *time.Time, noExpiry bool) error {
-	reason, err := s.reactivate(ctx, credentialID, newExpiry, noExpiry)
-	d := map[string]any{"inactive_reason": string(reason), "no_expiry": noExpiry, "expires_at": nil}
-	if newExpiry != nil {
-		d["expires_at"] = newExpiry.UTC().Format(time.RFC3339)
-	}
-	s.audit(ctx, actorUUID, ActionCredentialReactivate, credentialID, err, d)
-	return err
+	var reason store.InactiveReason
+	return s.auditedCredential(ctx, actorUUID, ActionCredentialReactivate, credentialID, func(ctx context.Context) error {
+		var err error
+		reason, err = s.reactivate(ctx, credentialID, newExpiry, noExpiry)
+		return err
+	}, func() map[string]any {
+		d := map[string]any{"inactive_reason": string(reason), "no_expiry": noExpiry, "expires_at": nil}
+		if newExpiry != nil {
+			d["expires_at"] = newExpiry.UTC().Format(time.RFC3339)
+		}
+		return d
+	})
 }
 
 func (s *CredentialService) reactivate(ctx context.Context, credentialID string, newExpiry *time.Time, noExpiry bool) (store.InactiveReason, error) {
@@ -302,27 +344,39 @@ func (s *CredentialService) reactivate(ctx context.Context, credentialID string,
 // what is skipped and the state it lands in. Each door given back is also
 // recorded as a door_grant.granted entry against that door.
 func (s *CredentialService) Restore(ctx context.Context, credentialID, actorUUID string) (store.RestoreResult, error) {
-	res, err := s.restore(ctx, credentialID, actorUUID)
-	d := map[string]any{}
-	if err == nil {
-		skipped := make([]map[string]string, 0, len(res.Skipped))
-		for _, sk := range res.Skipped {
-			skipped = append(skipped, map[string]string{"door_id": sk.DoorID, "why": sk.Why})
+	var res store.RestoreResult
+	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		res, err = s.restore(ctx, credentialID, actorUUID)
+		return err
+	}, func(err error) []store.AuditEntry {
+		d := map[string]any{}
+		if err == nil {
+			skipped := make([]map[string]string, 0, len(res.Skipped))
+			for _, sk := range res.Skipped {
+				skipped = append(skipped, map[string]string{"door_id": sk.DoorID, "why": sk.Why})
+			}
+			d["state"], d["restored_doors"], d["skipped_doors"] = string(res.State), res.Restored, skipped
 		}
-		d["state"], d["restored_doors"], d["skipped_doors"] = string(res.State), res.Restored, skipped
+		es := []store.AuditEntry{credentialEntry(actorUUID, ActionCredentialRestore, credentialID, err, d)}
+		if err != nil {
+			return es
+		}
+		for _, door := range res.Restored {
+			es = append(es, store.AuditEntry{
+				ActorUUID:    actorUUID,
+				Action:       ActionDoorGrantGranted,
+				ResourceType: "door_grant",
+				ResourceID:   door,
+				Details:      auditDetails(map[string]any{"credential_id": credentialID, "door_id": door, "via": "restore"}),
+			})
+		}
+		return es
+	})
+	if err != nil {
+		return store.RestoreResult{}, err
 	}
-	s.audit(ctx, actorUUID, ActionCredentialRestore, credentialID, err, d)
-	for _, door := range res.Restored {
-		writeAudit(ctx, s.auditStore, store.AuditEntry{
-			ActorUUID:    actorUUID,
-			Action:       ActionDoorGrantGranted,
-			ResourceType: "door_grant",
-			ResourceID:   door,
-			Result:       "success",
-			Details:      auditDetails(map[string]any{"credential_id": credentialID, "door_id": door, "via": "restore"}),
-		})
-	}
-	return res, err
+	return res, nil
 }
 
 func (s *CredentialService) restore(ctx context.Context, credentialID, actorUUID string) (store.RestoreResult, error) {
@@ -348,9 +402,9 @@ func (s *CredentialService) restore(ctx context.Context, credentialID, actorUUID
 // on a new database. Its inactivity clock starts again; a disabled credential
 // stays disabled.
 func (s *CredentialService) Activate(ctx context.Context, credentialID, actorUUID string) error {
-	err := s.activate(ctx, credentialID)
-	s.audit(ctx, actorUUID, ActionCredentialActivate, credentialID, err, nil)
-	return err
+	return s.auditedCredential(ctx, actorUUID, ActionCredentialActivate, credentialID, func(ctx context.Context) error {
+		return s.activate(ctx, credentialID)
+	}, nil)
 }
 
 func (s *CredentialService) activate(ctx context.Context, credentialID string) error {

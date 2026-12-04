@@ -31,7 +31,7 @@ func TestAuditStore_RecordAuditEntry_FullEntry(t *testing.T) {
 		Action:       "credential.approve",
 		ResourceType: "credential",
 		ResourceID:   "credential-uuid-001",
-		Details:      "approved via UI",
+		Details:      `{"via":"ui"}`,
 		IPAddress:    "192.168.1.10",
 		Result:       "success",
 	}

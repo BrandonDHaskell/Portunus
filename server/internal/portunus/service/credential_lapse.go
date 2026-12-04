@@ -35,29 +35,32 @@ func credentialLapse(c *store.CredentialRecord, now time.Time) store.InactiveRea
 
 // inactivateLapsed records a lapse found at scan time: it moves the credential
 // to inactive with the sweep's own guarded statement and audits it as the
-// sweep does. The caller has already denied; a failed write is only logged,
+// sweep does, in the same write. The caller has already denied; a failed write is only logged,
 // and the next sweep retries it.
 func inactivateLapsed(ctx context.Context, cs store.CredentialStore, as store.AuditStore,
 	logger *log.Logger, credentialID string, now time.Time,
 ) {
-	reason, err := cs.InactivateIfLapsed(ctx, credentialID, now)
-	if err != nil {
-		if logger != nil {
-			logger.Printf("WARN inactivate lapsed credential %s: %v", credentialID, err)
+	var reason store.InactiveReason
+	err := audited(ctx, as, func(ctx context.Context) error {
+		var err error
+		reason, err = cs.InactivateIfLapsed(ctx, credentialID, now)
+		return err
+	}, func(err error) []store.AuditEntry {
+		if err != nil || reason == store.InactiveReasonNone {
+			// A failed write changed nothing; no lapse means the sweep or
+			// another scan already moved it, and audited that.
+			return nil
 		}
-		return
-	}
-	if reason == store.InactiveReasonNone {
-		// Already moved by the sweep or another scan, which audited it.
-		return
-	}
-	writeAudit(ctx, as, store.AuditEntry{
-		Action:       ActionCredentialExpire,
-		ResourceType: "credential",
-		ResourceID:   credentialID,
-		Result:       "success",
-		Details:      auditDetails(map[string]any{"reason": expireAuditReason(reason), "via": "scan"}),
+		return []store.AuditEntry{{
+			Action:       ActionCredentialExpire,
+			ResourceType: "credential",
+			ResourceID:   credentialID,
+			Details:      auditDetails(map[string]any{"reason": expireAuditReason(reason), "via": "scan"}),
+		}}
 	})
+	if err != nil && logger != nil {
+		logger.Printf("WARN inactivate lapsed credential %s: %v", credentialID, err)
+	}
 }
 
 // expireAuditReason names a lapse in credential.expire audit details, as the

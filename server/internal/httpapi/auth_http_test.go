@@ -1,10 +1,13 @@
 package httpapi_test
 
 import (
+	"context"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/url"
 	"strings"
+	"sync"
 	"testing"
 )
 
@@ -41,6 +44,62 @@ func TestLoginLimiter_REST_LocksAfterFiveFailures(t *testing.T) {
 	}
 	if sessionCookie(resp) != nil {
 		t.Fatal("a session cookie was issued while locked out")
+	}
+}
+
+// Attempts sent at once must not all reach the password check: each counts
+// before its bcrypt compare, so only the limit's worth are checked and the
+// rest are refused as locked out (SRV-AUTH-02). The lockouts are audited.
+func TestLoginLimiter_REST_ParallelAttemptsStillLimited(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	const n = 20
+	codes := make(chan int, n)
+	var wg sync.WaitGroup
+	for i := 0; i < n; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			req := adminReq(t, http.MethodPost, h.TS.URL+"/admin/v1/login",
+				map[string]string{"username": "admin", "password": "wrong-password-x"}, nil)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			resp.Body.Close()
+			codes <- resp.StatusCode
+		}()
+	}
+	wg.Wait()
+	close(codes)
+	checked := 0
+	for c := range codes {
+		switch c {
+		case http.StatusUnauthorized:
+			checked++
+		case http.StatusTooManyRequests:
+		default:
+			t.Errorf("status %d, want 401 or 429", c)
+		}
+	}
+	if checked != 5 {
+		t.Fatalf("%d of %d parallel attempts had their password checked, want 5", checked, n)
+	}
+
+	entries, err := h.Audit.ListAuditEntries(context.Background(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	reasons := map[string]int{}
+	for _, e := range entries {
+		if e.Action == "admin_user.login_failed" {
+			var d struct{ Reason string }
+			_ = json.Unmarshal([]byte(e.Details), &d)
+			reasons[d.Reason]++
+		}
+	}
+	if reasons["wrong_password"] != 5 || reasons["locked_out"] != n-5 {
+		t.Fatalf("login_failed reasons = %v, want 5 wrong_password and %d locked_out", reasons, n-5)
 	}
 }
 

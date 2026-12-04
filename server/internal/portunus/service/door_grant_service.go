@@ -71,9 +71,7 @@ func (s *DoorGrantService) GrantAuthorization(
 	}
 
 	if _, ok := actor.Perms[permissions.DoorGrantGrant]; !ok {
-		s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantGranted, "door_grant",
-			doorID, "failure",
-			fmt.Sprintf(`{"reason":"no_grant_permission","credential_id":%q}`, credentialID))
+		s.refuse(ctx, actor.AdminUUID, ActionDoorGrantGranted, credentialID, doorID, "no_grant_permission")
 		return ErrGrantOutOfScope
 	}
 
@@ -84,9 +82,7 @@ func (s *DoorGrantService) GrantAuthorization(
 		}
 		return fmt.Errorf("grant authorization: load door: %w", err)
 	} else if retired {
-		s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantGranted, "door_grant",
-			doorID, "failure",
-			fmt.Sprintf(`{"reason":"door_retired","credential_id":%q}`, credentialID))
+		s.refuse(ctx, actor.AdminUUID, ActionDoorGrantGranted, credentialID, doorID, "door_retired")
 		return ErrDoorRetired
 	}
 
@@ -101,18 +97,20 @@ func (s *DoorGrantService) GrantAuthorization(
 	}
 	switch target.State {
 	case store.CredentialStateInactive, store.CredentialStateArchived:
-		s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantGranted, "door_grant",
-			doorID, "failure",
-			fmt.Sprintf(`{"reason":"credential_%s","credential_id":%q}`, target.State, credentialID))
+		s.refuse(ctx, actor.AdminUUID, ActionDoorGrantGranted, credentialID, doorID, "credential_"+string(target.State))
 		if target.State == store.CredentialStateArchived {
 			return ErrCredentialArchived
 		}
 		return ErrCredentialInactive
 	}
 
-	promoted, err := s.authStore.GrantAuthorization(ctx, credentialID, doorID, actor.AdminUUID, expiresAt, sched)
-	if err != nil {
+	var promoted bool
+	return audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		promoted, err = s.authStore.GrantAuthorization(ctx, credentialID, doorID, actor.AdminUUID, expiresAt, sched)
 		switch {
+		case err == nil:
+			return nil
 		case errors.Is(err, store.ErrAuthorizationAlreadyExists):
 			return ErrAuthorizationAlreadyExists
 		case errors.Is(err, store.ErrDoorRetired):
@@ -125,16 +123,18 @@ func (s *DoorGrantService) GrantAuthorization(
 			return ErrCredentialNotFound
 		}
 		return fmt.Errorf("grant authorization: %w", err)
-	}
-	if promoted {
-		recordCredentialState(ctx, s.auditStore, actor.AdminUUID, credentialID,
-			store.CredentialStateCreated, store.CredentialStatePendingPermission, stateWhyDoorGranted)
-	}
-
-	details := auditDetails(map[string]any{"credential_id": credentialID, "door_id": doorID, "schedule": sched.String()})
-	s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantGranted, "door_grant",
-		doorID, "success", details)
-	return nil
+	}, func(err error) []store.AuditEntry {
+		e := grantEntry(actor.AdminUUID, ActionDoorGrantGranted, credentialID, doorID, err,
+			map[string]any{"schedule": sched.String()})
+		if err != nil || !promoted {
+			return []store.AuditEntry{e}
+		}
+		return []store.AuditEntry{
+			credentialStateEntry(actor.AdminUUID, credentialID,
+				store.CredentialStateCreated, store.CredentialStatePendingPermission, stateWhyDoorGranted),
+			e,
+		}
+	})
 }
 
 // ActiveGrant returns the active grant of credentialID at doorID, or
@@ -163,32 +163,36 @@ func (s *DoorGrantService) SetSchedule(ctx context.Context, actor GrantActor, cr
 		return ErrDoorIDRequired
 	}
 	if _, ok := actor.Perms[permissions.DoorGrantGrant]; !ok {
-		s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantScheduleSet, "door_grant", doorID, "failure",
-			auditDetails(map[string]any{"reason": "no_grant_permission", "credential_id": credentialID}))
+		s.refuse(ctx, actor.AdminUUID, ActionDoorGrantScheduleSet, credentialID, doorID, "no_grant_permission")
 		return ErrGrantOutOfScope
 	}
 	if err := sched.Validate(); err != nil {
 		return err
 	}
-	old, err := s.authStore.GetAuthorization(ctx, credentialID, doorID)
-	if errors.Is(err, store.ErrNotFound) || (err == nil && old.RevokedAt != nil) {
-		return ErrAuthorizationNotFound
-	}
-	if err != nil {
-		return fmt.Errorf("set schedule: load grant: %w", err)
-	}
-	if err := s.authStore.SetGrantSchedule(ctx, credentialID, doorID, sched); err != nil {
-		if errors.Is(err, store.ErrNotFound) {
+	var previous schedule.Schedule
+	return audited(ctx, s.auditStore, func(ctx context.Context) error {
+		old, err := s.authStore.GetAuthorization(ctx, credentialID, doorID)
+		if errors.Is(err, store.ErrNotFound) || (err == nil && old.RevokedAt != nil) {
 			return ErrAuthorizationNotFound
 		}
-		return fmt.Errorf("set schedule: %w", err)
-	}
-	s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantScheduleSet, "door_grant", doorID, "success",
-		auditDetails(map[string]any{
-			"credential_id": credentialID, "door_id": doorID,
-			"schedule": sched.String(), "previous_schedule": old.Schedule.String(),
-		}))
-	return nil
+		if err != nil {
+			return fmt.Errorf("set schedule: load grant: %w", err)
+		}
+		previous = old.Schedule
+		if err := s.authStore.SetGrantSchedule(ctx, credentialID, doorID, sched); err != nil {
+			if errors.Is(err, store.ErrNotFound) {
+				return ErrAuthorizationNotFound
+			}
+			return fmt.Errorf("set schedule: %w", err)
+		}
+		return nil
+	}, func(err error) []store.AuditEntry {
+		d := map[string]any{"schedule": sched.String()}
+		if err == nil {
+			d["previous_schedule"] = previous.String()
+		}
+		return []store.AuditEntry{grantEntry(actor.AdminUUID, ActionDoorGrantScheduleSet, credentialID, doorID, err, d)}
+	})
 }
 
 // RevokeAuthorization soft-deletes an active authorization.
@@ -203,27 +207,29 @@ func (s *DoorGrantService) RevokeAuthorization(ctx context.Context, actor GrantA
 	}
 
 	if _, ok := actor.Perms[permissions.DoorGrantRevoke]; !ok {
-		s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantRevoked, "door_grant",
-			doorID, "failure",
-			fmt.Sprintf(`{"reason":"no_revoke_permission","credential_id":%q}`, credentialID))
+		s.refuse(ctx, actor.AdminUUID, ActionDoorGrantRevoked, credentialID, doorID, "no_revoke_permission")
 		return ErrGrantOutOfScope
 	}
 
-	demoted, err := s.authStore.RevokeAuthorization(ctx, credentialID, doorID, actor.AdminUUID)
-	if err != nil {
+	var demoted bool
+	return audited(ctx, s.auditStore, func(ctx context.Context) error {
+		var err error
+		demoted, err = s.authStore.RevokeAuthorization(ctx, credentialID, doorID, actor.AdminUUID)
 		if errors.Is(err, store.ErrNotFound) {
 			return ErrAuthorizationNotFound
 		}
-		return fmt.Errorf("revoke authorization: %w", err)
-	}
-	s.recordAudit(ctx, actor.AdminUUID, ActionDoorGrantRevoked, "door_grant",
-		doorID, "success",
-		fmt.Sprintf(`{"credential_id":%q,"door_id":%q}`, credentialID, doorID))
-	if demoted {
-		recordCredentialState(ctx, s.auditStore, actor.AdminUUID, credentialID,
-			store.CredentialStatePendingPermission, store.CredentialStateCreated, stateWhyLastDoorRevoked)
-	}
-	return nil
+		if err != nil {
+			return fmt.Errorf("revoke authorization: %w", err)
+		}
+		return nil
+	}, func(err error) []store.AuditEntry {
+		es := []store.AuditEntry{grantEntry(actor.AdminUUID, ActionDoorGrantRevoked, credentialID, doorID, err, nil)}
+		if err == nil && demoted {
+			es = append(es, credentialStateEntry(actor.AdminUUID, credentialID,
+				store.CredentialStatePendingPermission, store.CredentialStateCreated, stateWhyLastDoorRevoked))
+		}
+		return es
+	})
 }
 
 // ListByCredential returns all authorization records for a credential.
@@ -246,16 +252,40 @@ func (s *DoorGrantService) ListByDoor(ctx context.Context, doorID string) ([]sto
 
 // ── audit helper ──────────────────────────────────────────────────────────────
 
-func (s *DoorGrantService) recordAudit(
-	ctx context.Context,
-	actorUUID, action, resourceType, resourceID, result, details string,
-) {
-	writeAudit(ctx, s.auditStore, store.AuditEntry{
+// grantAuditReasons name why a grant change failed in its audit entry.
+var grantAuditReasons = []auditReason{
+	{ErrAuthorizationAlreadyExists, "already_granted"},
+	{ErrAuthorizationNotFound, "grant_not_found"},
+	{ErrDoorRetired, "door_retired"},
+	{ErrCredentialInactive, "credential_inactive"},
+	{ErrCredentialArchived, "credential_archived"},
+	{ErrCredentialNotFound, "credential_not_found"},
+}
+
+// grantEntry is the audit entry for a grant change, recorded against the
+// door so its History shows it, with the credential in the details.
+func grantEntry(actorUUID, action, credentialID, doorID string, err error, details map[string]any) store.AuditEntry {
+	if details == nil {
+		details = map[string]any{}
+	}
+	details["credential_id"], details["door_id"] = credentialID, doorID
+	result, reason := resultOf(err, grantAuditReasons...)
+	if reason != "" {
+		details["reason"] = reason
+	}
+	return store.AuditEntry{
 		ActorUUID:    actorUUID,
 		Action:       action,
-		ResourceType: resourceType,
-		ResourceID:   resourceID,
+		ResourceType: "door_grant",
+		ResourceID:   doorID,
 		Result:       result,
-		Details:      details,
-	})
+		Details:      auditDetails(details),
+	}
+}
+
+// refuse records a grant change refused before anything was tried.
+func (s *DoorGrantService) refuse(ctx context.Context, actorUUID, action, credentialID, doorID, reason string) {
+	e := grantEntry(actorUUID, action, credentialID, doorID, nil, map[string]any{"reason": reason})
+	e.Result = "failure"
+	recordEvent(ctx, s.auditStore, e)
 }

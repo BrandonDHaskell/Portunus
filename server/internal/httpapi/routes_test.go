@@ -70,7 +70,7 @@ var uiRoutes = []guardedRoute{
 	{pattern: "GET /admin/ui/access-events", perms: []string{permissions.AccessLogList}},
 	{pattern: "GET /admin/ui/modules/{module_id}/replace", perms: []string{permissions.ModuleRegister, permissions.ModuleRevoke}, all: true},
 	{pattern: "POST /admin/ui/modules/{module_id}/replace", perms: []string{permissions.ModuleRegister, permissions.ModuleRevoke}, all: true},
-	{pattern: "POST /admin/ui/users/{uuid}/reset-password", perms: []string{permissions.AdminUserEdit}},
+	{pattern: "POST /admin/ui/users/{uuid}/reset-password", perms: []string{permissions.AdminUserResetPassword}},
 	{pattern: "GET /admin/ui/audit", perms: []string{permissions.AuditLogList}},
 	{pattern: "GET /admin/ui/credentials/new", perms: []string{permissions.CredentialEnroll}},
 	{pattern: "POST /admin/ui/credentials", perms: []string{permissions.CredentialEnroll}},

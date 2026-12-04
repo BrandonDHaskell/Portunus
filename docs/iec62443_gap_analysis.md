@@ -101,7 +101,7 @@ Status key: **Met**, **Partial**, **Gap**. Evidence is a file the claim was chec
 |---|---|---|---|
 | Tamper detection and zeroization | 4-2 EDR 3.11, CR 4.2 | Gap | No tamper input in `drivers/` and no key zeroization path. The HMAC secret stays resident in a static buffer for the life of the comm task (`server_comm.cpp`, `s_hmac_secret`). |
 | Offline survivability, signed local allow-list | 3-3 SR 7.1/7.2 | Gap (target chosen) | Offline means deny-all after the decision timeout (`main.cpp:295`: "running in offline mode"). Safe for a fail-secure door, but a server outage locks everyone out. |
-| Immutable audit logging to L3/3.5 collector | 3-3 SR 2.8/2.9/2.10, 4-2 CR 2.8-2.12 | Partial | `audit_log` covers every admin action with actor, peer, result and reason, and `access_events` records every decision with a credential hash, never the raw UID (`docs/security.md`, "Audit trail"). But writes are best-effort, rows live in a mutable SQLite file on the host being audited, nothing chains or signs them, and nothing forwards them off the host. |
+| Immutable audit logging to L3/3.5 collector | 3-3 SR 2.8/2.9/2.10, 4-2 CR 2.8-2.12 | Partial | `audit_log` covers every admin action with actor, peer, result and reason, and `access_events` records every decision with a credential hash, never the raw UID (`docs/security.md`, "Audit trail"). Admin changes are written with their entry in one transaction, but access-event writes are best-effort, rows live in a mutable SQLite file on the host being audited, nothing chains or signs them, and nothing forwards them off the host. |
 
 ### 2.5 Secure development lifecycle
 

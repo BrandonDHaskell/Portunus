@@ -245,7 +245,7 @@ Portunus stores no data about people (see [Credential model plan](credential_mod
 
 ### Last-admin protection
 
-The system refuses to expire or disable the last non-expired, enabled admin account. This applies symmetrically to `expires_at_ms` on `admin_users`: setting an expiry that would leave no reachable admin is rejected.
+At least one active `admin` account with no expiry must remain. Archiving or demoting an admin, or giving one an expiry, is refused unless another admin that is not archived and has no expiry exists: an admin with a later date does not count, so two admins cannot give each other expiries and both lapse. The check runs inside the same write as the change, so two changes at once cannot both pass it.
 
 ---
 
@@ -325,9 +325,10 @@ Administrative changes are recorded in `audit_log` by the service layer, so the 
 | Modules and doors | `module.commission`, `module.update_details` (with the previous name and location), `module.revoke`, `module.replace` (hardware swap, naming both modules; recorded with the new module's `module.commission` and the old one's `module.revoke`), `door.register`, `door.retire` |
 | Door access | `door_grant.granted` (with the schedule), `door_grant.revoked`, `door_grant.schedule_set` (with the old and new schedule) |
 | Roles | `role.create`, `role.update` (with the previous name and description), `role.permissions_set` (with the permissions added and removed), `role.archive` and `role.restore` (with the role's name; a refusal because accounts hold the role records how many). Roles are archived, never deleted. Refusals record `role_exists`, `role_in_use`, `role_archived`, `role_not_archived`, `name_required`, `invalid_name`, `system_role`, `role_not_found`, `admin_role_immutable` or `permission_not_held` |
-| Accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.archived` and `admin_user.restored` (a refusal names why: `self`, `last_admin`, `already_archived`, `not_archived` or `outranks_caller`; `admin_user.enabled` and `admin_user.disabled` appear only in older entries), `admin_user.expiry_set`, `admin_user.password_change` (revokes all sessions), `admin_user.password_reset` (by another admin, or the host command as a `cli` actor with the OS user and host; ends the account's sessions; never records the password), `admin_user.logout` |
+| Accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.archived` and `admin_user.restored` (a refusal names why: `self`, `last_admin`, `already_archived`, `not_archived` or `outranks_caller`; `admin_user.enabled` and `admin_user.disabled` appear only in older entries), `admin_user.expiry_set`, `admin_user.password_change` (revokes all sessions), `admin_user.password_reset` (needs `admin_user.reset_password`; by another admin, or the host command as a `cli` actor with the OS user and host; ends the account's sessions; never records the password), `admin_user.login` (in the same write as the session), `admin_user.login_failed` (with why: `unknown_user` with no account named, `wrong_password`, `archived`, `expired`, `no_role` or `locked_out`), `admin_user.logout` |
+| Requests and system | `request.forbidden` (a change request the route guard refused, against the route, with the permission it needed; reads are not recorded), `system.start` (the configuration the server started with; secrets only as whether they are set) |
 
-Audit writes are best-effort: a failed write never blocks the action, matching the availability-first policy for access events. Credential hashes are never written to `audit_log`, and Portunus holds no personal data that could be: credentials have no names or labels.
+An administrative change and its audit entry are one database write (audit Q14): if the entry cannot be written, after retries while the database is busy, the change is not made and the caller sees an error. Refusals and sign-in attempts change nothing, so their entries are written on their own. A new entry's `details` must be a JSON object (migration 0006). Door decisions are different: `access_events` writes stay best-effort so a decision is never blocked. Credential hashes are never written to `audit_log`, and Portunus holds no personal data that could be: credentials have no names or labels.
 
 ### Device signature failures
 

@@ -160,6 +160,9 @@ func main() {
 	if err := authSvc.Bootstrap(ctx); err != nil {
 		logger.Fatalf("auth bootstrap error: %v", err)
 	}
+	if err := service.RecordStartup(ctx, auditStore, cfg.AuditSummary()); err != nil {
+		logger.Printf("WARN could not audit startup configuration: %v", err)
+	}
 
 	// Admin user and role management services.
 	adminUserSvc := service.NewAdminUserService(adminUserStore, roleStore, sessionStore, auditStore)

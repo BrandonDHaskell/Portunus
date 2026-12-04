@@ -144,7 +144,7 @@ func nullableBool(b *bool) any {
 // LatestHealth returns each module's most recent stored heartbeat health.
 // The inner query is answered from idx_heartbeats_module_time.
 func (s *HeartbeatStore) LatestHealth(ctx context.Context) (map[string]store.ModuleHealthRecord, error) {
-	rows, err := s.db.QueryContext(ctx, `
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, `
 SELECT h.module_id, h.received_at_ms, h.door_closed, h.reader_ok, h.strike_ok, h.dropped_events
 FROM module_heartbeats h
 JOIN (

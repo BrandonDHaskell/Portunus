@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	dbpkg "github.com/BrandonDHaskell/Portunus/server/internal/db"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 )
 
@@ -66,7 +67,7 @@ func (s *CredentialStore) ListCredentialsPage(ctx context.Context, f store.Crede
 	}
 	c.cursor("credential_id", f.Before)
 	query := credentialSelectSQL + c.where() + ` ORDER BY created_at_ms DESC, credential_id DESC LIMIT ?` //nolint:gosec // G202: conditions are fixed text; values are bound
-	rows, err := s.db.QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
 	if err != nil {
 		return nil, fmt.Errorf("ListCredentialsPage: %w", err)
 	}
@@ -103,7 +104,7 @@ func (s *ModuleAdminStore) ListModulesPage(ctx context.Context, f store.ModuleLi
 	}
 	c.cursor("module_id", f.Before)
 	query := moduleSelectSQL + c.where() + ` ORDER BY created_at_ms DESC, module_id DESC LIMIT ?` //nolint:gosec // G202: conditions are fixed text; values are bound
-	rows, err := s.db.QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
 	if err != nil {
 		return nil, fmt.Errorf("ListModulesPage: %w", err)
 	}
@@ -137,7 +138,7 @@ func (s *ModuleAdminStore) ListDoorsPage(ctx context.Context, f store.DoorListFi
 	}
 	c.cursor("door_id", f.Before)
 	query := doorSelectSQL + c.where() + ` ORDER BY created_at_ms DESC, door_id DESC LIMIT ?` //nolint:gosec // G202: conditions are fixed text; values are bound
-	rows, err := s.db.QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
 	if err != nil {
 		return nil, fmt.Errorf("ListDoorsPage: %w", err)
 	}
@@ -171,7 +172,7 @@ func (s *AdminUserStore) ListAdminUsersPage(ctx context.Context, f store.AdminUs
 	}
 	c.cursor("uuid", f.Before)
 	query := adminUserSelectSQL + c.where() + ` ORDER BY created_at_ms DESC, uuid DESC LIMIT ?` //nolint:gosec // G202: conditions are fixed text; values are bound
-	rows, err := s.db.QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
 	if err != nil {
 		return nil, fmt.Errorf("ListAdminUsersPage: %w", err)
 	}

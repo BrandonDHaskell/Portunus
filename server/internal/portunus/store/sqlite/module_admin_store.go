@@ -205,7 +205,7 @@ SELECT module_id, door_id, display_name, location, module_type, enabled,
 FROM modules`
 
 func (s *ModuleAdminStore) GetModule(ctx context.Context, moduleID string) (*store.ModuleRecord, error) {
-	rec, err := scanModule(s.db.QueryRowContext(ctx, moduleSelectSQL+` WHERE module_id = ?;`, moduleID))
+	rec, err := scanModule(dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, moduleSelectSQL+` WHERE module_id = ?;`, moduleID))
 	if err == sql.ErrNoRows {
 		return nil, nil
 	}
@@ -213,7 +213,7 @@ func (s *ModuleAdminStore) GetModule(ctx context.Context, moduleID string) (*sto
 }
 
 func (s *ModuleAdminStore) ListModules(ctx context.Context) ([]store.ModuleRecord, error) {
-	rows, err := s.db.QueryContext(ctx, moduleSelectSQL+` ORDER BY created_at_ms DESC;`)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, moduleSelectSQL+` ORDER BY created_at_ms DESC;`)
 	if err != nil {
 		return nil, fmt.Errorf("ListModules: %w", err)
 	}
@@ -256,7 +256,7 @@ SELECT door_id, name, COALESCE(location,''), created_at_ms, retired_at_ms
 FROM doors`
 
 func (s *ModuleAdminStore) GetDoor(ctx context.Context, doorID string) (*store.DoorRecord, error) {
-	rec, err := scanDoor(s.db.QueryRowContext(ctx, doorSelectSQL+` WHERE door_id = ?;`, doorID))
+	rec, err := scanDoor(dbpkg.Reader(ctx, s.db).QueryRowContext(ctx, doorSelectSQL+` WHERE door_id = ?;`, doorID))
 	if err == sql.ErrNoRows {
 		return nil, store.ErrNotFound
 	}
@@ -267,7 +267,7 @@ func (s *ModuleAdminStore) GetDoor(ctx context.Context, doorID string) (*store.D
 }
 
 func (s *ModuleAdminStore) ListDoors(ctx context.Context) ([]store.DoorRecord, error) {
-	rows, err := s.db.QueryContext(ctx, doorSelectSQL+` ORDER BY created_at_ms DESC;`)
+	rows, err := dbpkg.Reader(ctx, s.db).QueryContext(ctx, doorSelectSQL+` ORDER BY created_at_ms DESC;`)
 	if err != nil {
 		return nil, fmt.Errorf("ListDoors: %w", err)
 	}

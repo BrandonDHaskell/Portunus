@@ -53,6 +53,14 @@ const (
 	ActionAdminUserPasswordChange = "admin_user.password_change"
 	ActionAdminUserPasswordReset  = "admin_user.password_reset" // by another admin, or the host CLI
 	ActionAdminUserLogout         = "admin_user.logout"
+	ActionAdminUserLogin          = "admin_user.login"
+	ActionAdminUserLoginFailed    = "admin_user.login_failed" // includes lockouts
+
+	// Requests
+	ActionRequestForbidden = "request.forbidden" // a change the route guard refused
+
+	// System
+	ActionSystemStart = "system.start" // with the configuration it started with
 )
 
 // AuditActions returns every action the services can record.
@@ -70,5 +78,7 @@ func AuditActions() []string {
 		ActionAdminUserCreated, ActionAdminUserRoleAssigned, ActionAdminUserEnabled,
 		ActionAdminUserDisabled, ActionAdminUserArchived, ActionAdminUserRestored, ActionAdminUserExpirySet,
 		ActionAdminUserPasswordChange, ActionAdminUserPasswordReset, ActionAdminUserLogout,
+		ActionAdminUserLogin, ActionAdminUserLoginFailed,
+		ActionRequestForbidden, ActionSystemStart,
 	}
 }

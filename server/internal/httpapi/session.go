@@ -11,7 +11,29 @@ const sessionCookieName = "portunus_session"
 
 type contextKey string
 
-const sessionKey contextKey = "admin_session"
+const (
+	sessionKey   contextKey = "admin_session"
+	forbiddenKey contextKey = "forbidden_recorder"
+)
+
+// recordForbidden audits a change request the route guard refused for a
+// permission the session lacks (SRV-ARCH-03). Reads are not recorded: a page
+// a role cannot see is not an attempt to change anything.
+func recordForbidden(r *http.Request, missing string) {
+	if r.Method == http.MethodGet || r.Method == http.MethodHead {
+		return
+	}
+	auth, _ := r.Context().Value(forbiddenKey).(*service.AuthService)
+	sess := sessionFromContext(r.Context())
+	if auth == nil || sess == nil {
+		return
+	}
+	route := r.Pattern
+	if route == "" {
+		route = r.Method + " " + r.URL.Path
+	}
+	auth.RecordForbidden(r.Context(), sess.AdminUUID, route, r.URL.Path, missing)
+}
 
 func sessionFromContext(ctx context.Context) *service.AdminSession {
 	s, _ := ctx.Value(sessionKey).(*service.AdminSession)
@@ -31,7 +53,8 @@ func sessionMiddleware(authSvc *service.AuthService, next http.Handler) http.Han
 		if err == nil && cookie.Value != "" {
 			sess, err := authSvc.ResolveSession(r.Context(), cookie.Value)
 			if err == nil {
-				r = r.WithContext(withSession(r.Context(), sess))
+				ctx := withSession(r.Context(), sess)
+				r = r.WithContext(context.WithValue(ctx, forbiddenKey, authSvc))
 			}
 		}
 		next.ServeHTTP(w, r)
@@ -67,6 +90,7 @@ func requirePermission(perm string, next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if !sess.HasPermission(perm) {
+			recordForbidden(r, perm)
 			writeError(w, http.StatusForbidden, "forbidden", "insufficient permissions")
 			return
 		}

@@ -319,7 +319,7 @@ The reed switch is reporting that the door is already closed. Check:
 
 ### Locked out of the admin console
 
-If another admin can sign in, they reset your password from your account's page (**Reset password**, needs `admin_user.edit`). If no admin can, run `portunus-server admin reset-password` on the server host; see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account). Add `--enable` if the account was disabled or has expired.
+If another admin can sign in, they reset your password from your account's page (**Reset password**, needs `admin_user.reset_password`). If no admin can, run `portunus-server admin reset-password` on the server host; see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account). Add `--enable` if the account was archived or has expired.
 
 If the command says the schema is not current, the binary was upgraded but the server has not started since: start it once to apply the migrations, then retry.
 

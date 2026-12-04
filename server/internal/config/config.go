@@ -260,3 +260,28 @@ func (p *envParser) timeZone(key string) (string, *time.Location) {
 	}
 	return name, loc
 }
+
+// AuditSummary is the configuration the server started with, for its
+// system.start audit entry (audit Q10). Secrets appear only as whether they
+// are set, never their values.
+func (c Config) AuditSummary() map[string]any {
+	return map[string]any{
+		"env":                            string(c.Env),
+		"http_addr":                      c.HTTPAddr,
+		"grpc_addr":                      c.GRPCAddr,
+		"db_path":                        c.DBPath,
+		"tls_cert_file":                  c.TLSCertFile,
+		"allow_all":                      c.AllowAll,
+		"allow_unkeyed_credential_hash":  c.AllowUnkeyedCredentialHash,
+		"hmac_secret_set":                c.HMACSecret != "",
+		"credential_hash_secret_set":     c.CredentialHashSecret != "",
+		"time_zone":                      c.TimeZoneName,
+		"known_modules":                  len(c.KnownModules),
+		"heartbeat_retention_days":       c.HeartbeatRetentionDays,
+		"prune_interval_hours":           c.PruneIntervalHours,
+		"expiry_worker_interval_minutes": c.ExpiryWorkerIntervalMinutes,
+		"pending_ttl_days":               c.PendingTTLDays,
+		"credential_archive_after_days":  c.CredentialArchiveAfterDays,
+		"module_stale_after_seconds":     c.ModuleStaleAfterSeconds,
+	}
+}
