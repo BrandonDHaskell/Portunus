@@ -3,6 +3,8 @@
 
 Status: draft for review, 2026-12-03. Branch `docs/system-audit`, base `main` at `59e2691`.
 
+State after the credential model reset, and the phase that fixes each finding: [remediation plan](remediation_plan.md#finding-tracker).
+
 This audit covers the Go server in `server/`: how it is built and configured, how each
 admin route is authorized, how sessions and accounts work, the device-facing seam
 (HTTP and gRPC into one service layer), and its behavior under race, fuzz and

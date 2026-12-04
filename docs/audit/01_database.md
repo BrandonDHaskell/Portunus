@@ -2,6 +2,8 @@
 
 Status: draft for review, 2026-12-02. Branch `docs/system-audit`, base `main` at `59e2691`.
 
+State after the credential model reset, and the phase that fixes each finding: [remediation plan](remediation_plan.md#finding-tracker).
+
 This audit describes the Portunus SQLite database as it exists today, derived from a
 freshly migrated database and the Go code that reads and writes it. Migration history
 was not used as a source. Project docs were treated as claims and compared at the end
