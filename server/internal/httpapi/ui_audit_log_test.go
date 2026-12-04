@@ -5,6 +5,7 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -218,5 +219,41 @@ func TestAuditLog_RoleHistory(t *testing.T) {
 		if !strings.Contains(h, want) {
 			t.Errorf("role History lacks %q: %s", want, h)
 		}
+	}
+}
+
+// A change request refused for a missing permission is audited, from the UI
+// and REST alike; a page a role cannot read is not (SRV-ARCH-03).
+func TestAuditLog_ForbiddenChangesRecorded(t *testing.T) {
+	f := newUIFixture(t)
+	viewer := f.sessionWith([]string{"door.list"}, false)
+
+	r := f.postForm("/admin/ui/doors/rear/retire", url.Values{}, viewer)
+	r.Body.Close()
+	if resp := f.rest(http.MethodPost, "/admin/v1/doors/rear/retire", nil, viewer); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("REST retire: status %d, want 403", resp.StatusCode)
+	}
+	if resp := f.rest(http.MethodGet, "/admin/v1/audit", nil, viewer); resp.StatusCode != http.StatusForbidden {
+		t.Fatalf("REST audit read: status %d, want 403", resp.StatusCode)
+	}
+
+	entries, err := f.Audit.ListAuditEntries(context.Background(), 100)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var routes []string
+	for _, e := range entries {
+		if e.Action != "request.forbidden" {
+			continue
+		}
+		if e.Result != "failure" || !strings.Contains(e.Details, `"permission":"door.retire"`) {
+			t.Errorf("entry = %+v", e)
+		}
+		routes = append(routes, e.ResourceID)
+	}
+	slices.Sort(routes)
+	want := []string{"POST /admin/ui/doors/{door_id}/retire", "POST /admin/v1/doors/{door_id}/retire"}
+	if !slices.Equal(routes, want) {
+		t.Fatalf("forbidden routes recorded = %v, want %v", routes, want)
 	}
 }

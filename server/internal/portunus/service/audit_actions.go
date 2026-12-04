@@ -55,6 +55,9 @@ const (
 	ActionAdminUserLogout         = "admin_user.logout"
 	ActionAdminUserLogin          = "admin_user.login"
 	ActionAdminUserLoginFailed    = "admin_user.login_failed" // includes lockouts
+
+	// Requests
+	ActionRequestForbidden = "request.forbidden" // a change the route guard refused
 )
 
 // AuditActions returns every action the services can record.
@@ -73,5 +76,6 @@ func AuditActions() []string {
 		ActionAdminUserDisabled, ActionAdminUserArchived, ActionAdminUserRestored, ActionAdminUserExpirySet,
 		ActionAdminUserPasswordChange, ActionAdminUserPasswordReset, ActionAdminUserLogout,
 		ActionAdminUserLogin, ActionAdminUserLoginFailed,
+		ActionRequestForbidden,
 	}
 }

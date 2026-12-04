@@ -251,6 +251,20 @@ func (s *AuthService) LoginLockedOut(ctx context.Context) {
 	s.loginFailed(ctx, "", loginFailLockedOut)
 }
 
+// RecordForbidden records a change request refused because the account's
+// role lacks a permission the route needs (SRV-ARCH-03). route is the
+// matched route pattern, so entries for one route group together.
+func (s *AuthService) RecordForbidden(ctx context.Context, adminUUID, route, path, missing string) {
+	recordEvent(ctx, s.auditStore, store.AuditEntry{
+		ActorUUID:    adminUUID,
+		Action:       ActionRequestForbidden,
+		ResourceType: "route",
+		ResourceID:   route,
+		Result:       "failure",
+		Details:      auditDetails(map[string]any{"reason": "permission_not_held", "permission": missing, "path": path}),
+	})
+}
+
 func (s *AuthService) loginFailed(ctx context.Context, uuid, reason string) {
 	recordEvent(ctx, s.auditStore, store.AuditEntry{
 		ActorUUID:    uuid,

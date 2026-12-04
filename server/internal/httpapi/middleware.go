@@ -139,6 +139,7 @@ func requireAllPermissions(perms []string, next http.HandlerFunc) http.HandlerFu
 		}
 		for _, p := range perms {
 			if !sess.HasPermission(p) {
+				recordForbidden(r, p)
 				writeError(w, http.StatusForbidden, "forbidden", "insufficient permissions")
 				return
 			}

@@ -274,6 +274,7 @@ func requireUIPermission(perm string, next http.HandlerFunc) http.HandlerFunc {
 			return
 		}
 		if !sess.HasPermission(perm) {
+			recordForbidden(r, perm)
 			http.Redirect(w, r, "/admin/ui/?flash=Insufficient+permissions&ft=error", http.StatusSeeOther)
 			return
 		}
@@ -295,6 +296,7 @@ func requireUIAllPermissions(perms []string, next http.HandlerFunc) http.Handler
 		}
 		for _, p := range perms {
 			if !sess.HasPermission(p) {
+				recordForbidden(r, p)
 				http.Redirect(w, r, "/admin/ui/?flash=Insufficient+permissions&ft=error", http.StatusSeeOther)
 				return
 			}
