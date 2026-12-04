@@ -760,7 +760,7 @@ static void handle_provision(const event_provision_request_t *req)
      * outside its window, as for access requests. */
     ensure_clock_synced();
 
-    /* Build ProvisionCredentialRequest: the sponsor's card and the member's,
+    /* Build ProvisionCredentialRequest: the sponsor's card and the new card,
      * raw; the server hashes both. */
     portunus_v1_ProvisionCredentialRequest pb_req =
         portunus_v1_ProvisionCredentialRequest_init_zero;

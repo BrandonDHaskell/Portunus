@@ -71,7 +71,7 @@ led_pattern_kind_t led_pattern_kind(feedback_type_t type)
     case ft::PEU_IDLE:
     case ft::PEU_ARMED_CAPTURE:
     case ft::PEU_ARMED_ENROLL:
-    case ft::PEU_AWAIT_MEMBER:
+    case ft::PEU_AWAIT_NEW_CARD:
     case ft::PEU_AWAIT_CONFIRM:
     case ft::PEU_RESULT_ERROR:
         return led_pattern_kind_t::CONTINUOUS;
@@ -105,7 +105,7 @@ uint32_t led_pattern_length(feedback_type_t type)
     case ft::PEU_IDLE:                  return PEU_IDLE_CYCLE;
     case ft::PEU_ARMED_CAPTURE:         return CAP_CYCLE;
     case ft::PEU_ARMED_ENROLL:
-    case ft::PEU_AWAIT_MEMBER:          return ENROLL_HALF * 2;
+    case ft::PEU_AWAIT_NEW_CARD:          return ENROLL_HALF * 2;
     case ft::PEU_AWAIT_CONFIRM:         return CONFIRM_HALF * 2;
     default:                            return 0;
     }
@@ -145,7 +145,7 @@ bool led_pattern_level(feedback_type_t type, uint32_t tick)
     case ft::PROVISIONING_AWAITING:     return pos < PROV_AWAIT_HALF;
     case ft::PEU_ARMED_CAPTURE:         return pos < CAP_STRIDE * CAP_PULSES && pos % CAP_STRIDE < CAP_ON;
     case ft::PEU_ARMED_ENROLL:
-    case ft::PEU_AWAIT_MEMBER:          return pos < ENROLL_HALF;
+    case ft::PEU_AWAIT_NEW_CARD:          return pos < ENROLL_HALF;
     case ft::PEU_AWAIT_CONFIRM:         return pos < CONFIRM_HALF;
     default:                            return false;
     }

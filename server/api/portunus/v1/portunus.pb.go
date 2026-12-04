@@ -57,25 +57,26 @@ type ProvisionStatus int32
 
 const (
 	ProvisionStatus_PROVISION_STATUS_UNSPECIFIED ProvisionStatus = 0
-	// credential_hash is already assigned to an active member.
+	// The card is already enrolled and active.
 	ProvisionStatus_PROVISION_STATUS_DUPLICATE_ACTIVE ProvisionStatus = 2
-	// credential_hash exists but belongs to an expired or archived member.
+	// The card is already enrolled, inactive or archived.
 	ProvisionStatus_PROVISION_STATUS_DUPLICATE_INACTIVE ProvisionStatus = 3
-	// credential_hash is attached to a pending_authorization record.
+	// The card is already enrolled and has not scanned yet.
 	ProvisionStatus_PROVISION_STATUS_DUPLICATE_PENDING ProvisionStatus = 4
 	// Request denied (PEU gate, module type check).
 	ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED ProvisionStatus = 5
-	// Retired: the unsponsored capture path created a member awaiting
+	// Retired: the unsponsored capture path created a record awaiting
 	// approval. Old firmware may still decode it; the server no longer sends it.
 	ProvisionStatus_PROVISION_STATUS_PENDING_CREATED ProvisionStatus = 7
-	// Sponsored enrollment: a new member was created, waiting for a door.
+	// Sponsored enrollment: a new credential was created with a copy of the
+	// sponsor's doors, or with none if the sponsor holds none.
 	ProvisionStatus_PROVISION_STATUS_ENROLLED ProvisionStatus = 8
-	// Sponsored reactivation: a member inactive from no recent scans is back,
+	// Sponsored reactivation: a credential inactive from no recent scans is back,
 	// with its doors.
 	ProvisionStatus_PROVISION_STATUS_REACTIVATED ProvisionStatus = 9
-	// The sponsor card is unknown, disabled, or not an active member.
+	// The sponsor card is unknown, disabled, or not an active credential.
 	ProvisionStatus_PROVISION_STATUS_SPONSOR_NOT_ACTIVE ProvisionStatus = 10
-	// The member card belongs to a member a sponsor cannot bring back: inactive
+	// The new card belongs to a credential a sponsor cannot bring back: inactive
 	// after a hard expiry or with its expiry passed, archived, or disabled. An
 	// account must reactivate or restore it.
 	ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE ProvisionStatus = 11
@@ -466,14 +467,14 @@ type AccessResponse struct {
 	//
 	//	| "module_not_access_point" | "module_unassigned" | "door_retired"
 	//	| "credential_not_found"
-	//	| "member_expired" | "member_suspended" | "member_archived"
-	//	| "member_disabled" | "member_pending" | "member_not_provisioned"
-	//	| "credential_not_authorized"
+	//	| "credential_created" | "credential_inactive" | "credential_archived"
+	//	| "credential_disabled" | "credential_not_authorized"
 	//	| "authorization_revoked" | "authorization_expired"
+	//	| "schedule_empty" | "outside_schedule"
 	//
 	// Longest value: "invalid_credential_format" | "credential_not_authorized" (25 chars).
 	// Nanopb max_size:33 (32 chars + NUL) — never add a reason longer than 32.
-	// Note: "module_lookup_error", "member_lookup_error" and
+	// Note: "module_lookup_error", "credential_lookup_error" and
 	// "service_misconfigured" appear in the
 	// audit log only; the service returns an error to the transport in those
 	// cases and does not populate this field.
@@ -559,7 +560,7 @@ func (x *AccessResponse) GetServerTime() string {
 }
 
 // Sent by a provisioning console (capture path only).
-// The device sends raw RFID UID bytes for the new member's card; the server
+// The device sends raw RFID UID bytes for the new card; the server
 // applies HMAC-SHA256 and parks the credential as pending_authorization.
 //
 // Server Go equivalent: types.ProvisionCredentialRequest
@@ -567,10 +568,10 @@ type ProvisionCredentialRequest struct {
 	state protoimpl.MessageState `protogen:"open.v1"`
 	// Module ID of the provisioning console.
 	ModuleId string `protobuf:"bytes,2,opt,name=module_id,json=moduleId,proto3" json:"module_id,omitempty"`
-	// Raw RFID UID bytes read from the new-member card (1–10 bytes).
+	// Raw RFID UID bytes read from the new card (1–10 bytes).
 	// The server computes HMAC-SHA256(secret, credential_uid) before storing.
 	CredentialUid []byte `protobuf:"bytes,5,opt,name=credential_uid,json=credentialUid,proto3" json:"credential_uid,omitempty"`
-	// Raw RFID UID bytes of the sponsor: an active member who scanned first
+	// Raw RFID UID bytes of the sponsor: an active credential that scanned first
 	// and confirmed by scanning again (1-10 bytes). Required: a request
 	// without a sponsor is refused (UNAUTHORIZED). Hashed like credential_uid.
 	SponsorCredentialUid []byte `protobuf:"bytes,8,opt,name=sponsor_credential_uid,json=sponsorCredentialUid,proto3" json:"sponsor_credential_uid,omitempty"`

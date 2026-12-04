@@ -157,13 +157,13 @@ message AccessResponse {
   // Deny:  "denied" | "unknown_module" | "invalid_credential_format"
   //        | "module_not_access_point" | "module_unassigned" | "door_retired"
   //        | "credential_not_found"
-  //        | "member_expired" | "member_suspended" | "member_archived"
-  //        | "member_disabled" | "member_pending" | "member_not_provisioned"
-  //        | "credential_not_authorized"
+  //        | "credential_created" | "credential_inactive" | "credential_archived"
+  //        | "credential_disabled" | "credential_not_authorized"
   //        | "authorization_revoked" | "authorization_expired"
+  //        | "schedule_empty" | "outside_schedule"
   // Longest value: "invalid_credential_format" | "credential_not_authorized" (25 chars).
   // Nanopb max_size:33 (32 chars + NUL) — never add a reason longer than 32.
-  // Note: "module_lookup_error", "member_lookup_error" and
+  // Note: "module_lookup_error", "credential_lookup_error" and
   // "service_misconfigured" appear in the
   // audit log only; the service returns an error to the transport in those
   // cases and does not populate this field.
@@ -181,7 +181,7 @@ message AccessResponse {
 // ──────────────────────────────────────────────────────────────────────────
 
 // Sent by a provisioning console (capture path only).
-// The device sends raw RFID UID bytes for the new member's card; the server
+// The device sends raw RFID UID bytes for the new card; the server
 // applies HMAC-SHA256 and parks the credential as pending_authorization.
 //
 // Server Go equivalent: types.ProvisionCredentialRequest
@@ -204,11 +204,11 @@ message ProvisionCredentialRequest {
   reserved 4, 6, 7;
   reserved "role_id", "operator_credential_uid", "provision_mode";
 
-  // Raw RFID UID bytes read from the new-member card (1–10 bytes).
+  // Raw RFID UID bytes read from the new card (1–10 bytes).
   // The server computes HMAC-SHA256(secret, credential_uid) before storing.
   bytes  credential_uid         = 5;
 
-  // Raw RFID UID bytes of the sponsor: an active member who scanned first
+  // Raw RFID UID bytes of the sponsor: an active credential that scanned first
   // and confirmed by scanning again (1-10 bytes). Required: a request
   // without a sponsor is refused (UNAUTHORIZED). Hashed like credential_uid.
   bytes  sponsor_credential_uid = 8;
@@ -241,25 +241,26 @@ enum ProvisionStatus {
   // Retired: was returned by Path 2 (operator enrolment), which has been removed.
   reserved 1, 6;
   reserved "PROVISION_STATUS_SUCCESS", "PROVISION_STATUS_INVALID_ROLE";
-  // credential_hash is already assigned to an active member.
+  // The card is already enrolled and active.
   PROVISION_STATUS_DUPLICATE_ACTIVE   = 2;
-  // credential_hash exists but belongs to an expired or archived member.
+  // The card is already enrolled, inactive or archived.
   PROVISION_STATUS_DUPLICATE_INACTIVE = 3;
-  // credential_hash is attached to a pending_authorization record.
+  // The card is already enrolled and has not scanned yet.
   PROVISION_STATUS_DUPLICATE_PENDING  = 4;
   // Request denied (PEU gate, module type check).
   PROVISION_STATUS_UNAUTHORIZED = 5;
-  // Retired: the unsponsored capture path created a member awaiting
+  // Retired: the unsponsored capture path created a record awaiting
   // approval. Old firmware may still decode it; the server no longer sends it.
   PROVISION_STATUS_PENDING_CREATED = 7;
-  // Sponsored enrollment: a new member was created, waiting for a door.
+  // Sponsored enrollment: a new credential was created with a copy of the
+  // sponsor's doors, or with none if the sponsor holds none.
   PROVISION_STATUS_ENROLLED = 8;
-  // Sponsored reactivation: a member inactive from no recent scans is back,
+  // Sponsored reactivation: a credential inactive from no recent scans is back,
   // with its doors.
   PROVISION_STATUS_REACTIVATED = 9;
-  // The sponsor card is unknown, disabled, or not an active member.
+  // The sponsor card is unknown, disabled, or not an active credential.
   PROVISION_STATUS_SPONSOR_NOT_ACTIVE = 10;
-  // The member card belongs to a member a sponsor cannot bring back: inactive
+  // The new card belongs to a credential a sponsor cannot bring back: inactive
   // after a hard expiry or with its expiry passed, archived, or disabled. An
   // account must reactivate or restore it.
   PROVISION_STATUS_NOT_REACTIVATABLE = 11;

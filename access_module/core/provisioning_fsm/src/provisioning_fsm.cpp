@@ -301,7 +301,7 @@ void ProvisioningFSM::poll()
 
         // Poll the credential reader only while a step is waiting for a card.
         const peu_state_t st = m_state;
-        if (st == PEU_STATE_ARMED || st == PEU_STATE_AWAIT_MEMBER || st == PEU_STATE_AWAIT_CONFIRM) {
+        if (st == PEU_STATE_ARMED || st == PEU_STATE_AWAIT_NEW_CARD || st == PEU_STATE_AWAIT_CONFIRM) {
             credential_t cred;
             if (m_reader->read(&cred) == PORTUNUS_OK) {
                 portunus_event_t evt;
@@ -419,7 +419,7 @@ void ProvisioningFSM::check_timeout()
         break;
 
     case PEU_STATE_ARMED:
-    case PEU_STATE_AWAIT_MEMBER:
+    case PEU_STATE_AWAIT_NEW_CARD:
     case PEU_STATE_AWAIT_CONFIRM:
         ESP_LOGW(TAG, "Timeout waiting for a card (state %d) — cancelling", (int)m_state.load());
         cancel_flow();
@@ -456,7 +456,7 @@ void ProvisioningFSM::handle_arm_requested()
         break;
 
     case PEU_STATE_ARMED:
-    case PEU_STATE_AWAIT_MEMBER:
+    case PEU_STATE_AWAIT_NEW_CARD:
     case PEU_STATE_AWAIT_CONFIRM:
         ESP_LOGI(TAG, "Arm button (state %d) → IDLE (cancel)", (int)m_state.load());
         cancel_flow();
@@ -477,17 +477,17 @@ void ProvisioningFSM::handle_credential_read(const event_credential_read_t *cred
     case PEU_STATE_ARMED:
         ESP_LOGI(TAG, "Sponsor card: id=%s", log_id);
         m_sponsor = cred->credential;
-        enter_await_member();
+        enter_await_new_card();
         return;
 
-    case PEU_STATE_AWAIT_MEMBER:
+    case PEU_STATE_AWAIT_NEW_CARD:
         if (same_card(cred->credential, m_sponsor)) {
-            /* The sponsor tapped again too soon: keep waiting for the member. */
-            ESP_LOGI(TAG, "Sponsor card again at the member step — still waiting for the member");
+            /* The sponsor tapped again too soon: keep waiting for the new card. */
+            ESP_LOGI(TAG, "Sponsor card again at the new-card step, still waiting for the new card");
             return;
         }
-        ESP_LOGI(TAG, "Member card: id=%s", log_id);
-        m_member = cred->credential;
+        ESP_LOGI(TAG, "New card: id=%s", log_id);
+        m_new_card = cred->credential;
         enter_await_confirm();
         return;
 
@@ -593,7 +593,7 @@ void ProvisioningFSM::enter_sleep()
 void ProvisioningFSM::enter_idle()
 {
     m_sponsor     = credential_t{};
-    m_member      = credential_t{};
+    m_new_card      = credential_t{};
     m_state       = PEU_STATE_IDLE;
     m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_IDLE_TIMEOUT_MS;
     if (m_has_feedback) {
@@ -605,7 +605,7 @@ void ProvisioningFSM::enter_idle()
 void ProvisioningFSM::enter_armed()
 {
     m_sponsor     = credential_t{};
-    m_member      = credential_t{};
+    m_new_card      = credential_t{};
     m_state       = PEU_STATE_ARMED;
     m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_ARM_TIMEOUT_MS;
     if (m_has_feedback) {
@@ -614,14 +614,14 @@ void ProvisioningFSM::enter_armed()
     ESP_LOGI(TAG, "FSM → ARMED  arm_timeout=%dms", CONFIG_PORTUNUS_ARM_TIMEOUT_MS);
 }
 
-void ProvisioningFSM::enter_await_member()
+void ProvisioningFSM::enter_await_new_card()
 {
-    m_state       = PEU_STATE_AWAIT_MEMBER;
+    m_state       = PEU_STATE_AWAIT_NEW_CARD;
     m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_ARM_TIMEOUT_MS;
     if (m_has_feedback) {
-        m_feedback->indicate(feedback_type_t::PEU_AWAIT_MEMBER);
+        m_feedback->indicate(feedback_type_t::PEU_AWAIT_NEW_CARD);
     }
-    ESP_LOGI(TAG, "FSM → AWAIT_MEMBER");
+    ESP_LOGI(TAG, "FSM → AWAIT_NEW_CARD");
 }
 
 void ProvisioningFSM::enter_await_confirm()
@@ -637,7 +637,7 @@ void ProvisioningFSM::enter_await_confirm()
 void ProvisioningFSM::cancel_flow()
 {
     m_sponsor = credential_t{};
-    m_member  = credential_t{};
+    m_new_card  = credential_t{};
     if (m_has_arm) {
         enter_idle();
     } else {
@@ -679,11 +679,11 @@ bool ProvisioningFSM::publish_sponsor_request()
     evt.id = EVENT_PROVISION_REQUEST;
     event_provision_request_t &req = evt.payload.provision_request;
 
-    size_t uid_n = m_member.uid_len;
+    size_t uid_n = m_new_card.uid_len;
     if (uid_n > sizeof(req.credential_uid)) {
         uid_n = sizeof(req.credential_uid);
     }
-    memcpy(req.credential_uid, m_member.uid, uid_n);
+    memcpy(req.credential_uid, m_new_card.uid, uid_n);
     req.credential_uid_len = (uint8_t)uid_n;
 
     size_t sponsor_n = m_sponsor.uid_len;
@@ -695,6 +695,6 @@ bool ProvisioningFSM::publish_sponsor_request()
 
     /* The request owns the cards now; forget them here. */
     m_sponsor = credential_t{};
-    m_member  = credential_t{};
+    m_new_card  = credential_t{};
     return event_bus_publish(&evt) == PORTUNUS_OK;
 }

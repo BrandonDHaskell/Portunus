@@ -31,7 +31,7 @@ bool proto_access_projection(char *buf, size_t cap, const char *module_id,
                              const char *card_uid, const char *nonce_hex,
                              const char *requested_at);
 
-/** "provision|{module_id}|{hex of sponsor uid}|{hex of member uid}|{nonce_hex}|{requested_at}"
+/** "provision|{module_id}|{hex of sponsor uid}|{hex of new card uid}|{nonce_hex}|{requested_at}"
  *  (lowercase hex; requested_at may be empty before the clock is synced). */
 bool proto_provision_projection(char *buf, size_t cap, const char *module_id,
                                 const uint8_t *sponsor_uid, size_t sponsor_uid_len,
