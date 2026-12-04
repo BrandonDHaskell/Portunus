@@ -35,7 +35,9 @@ NOT_CURRENT = {"docs/iec62443_gap_analysis.md", "docs/grpc_implementation_plan.m
                # Dated audits of the code before the credential model reset.
                "docs/audit/01_database.md", "docs/audit/02_server.md",
                "docs/audit/03_firmware.md", "docs/audit/04_grpc.md",
-               "docs/audit/business_rules.md"}
+               "docs/audit/business_rules.md",
+               # Remediation plan: names its phases will add.
+               "docs/audit/remediation_plan.md"}
 
 
 def tracked_markdown():

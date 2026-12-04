@@ -444,8 +444,8 @@ Access requests are protected against replay at the application layer whenever H
 Known limits:
 
 - The replay store is in memory. After a server restart, a request captured in the preceding 60 seconds could be accepted once.
+- A nonce is forgotten 60 seconds after the server first sees it, but a timestamp is accepted up to 60 seconds either side of the server clock. A request from a module whose clock runs ahead can therefore be replayed once its nonce is forgotten and before its timestamp leaves the window (SRV-DEV-02 in the [server audit](audit/02_server.md)).
 - Heartbeat `sequence` is signed and stored but not checked for monotonicity.
-- `ProvisionCredential` carries no nonce.
 - The heartbeat response that sets the module clock is protected by TLS only, not by an application-layer signature.
 
 ---
@@ -465,6 +465,10 @@ Because secure boot and flash encryption are not part of the current workflow, s
 ### Server compromise
 
 If the server host is compromised, the attacker controls access decisions and database contents. Portunus assumes the host operating system is administered separately and sensibly.
+
+### Console sign-in
+
+Five failed sign-ins from one host within 60 seconds lock that host out, but the limiter checks before the password is verified and counts after, so parallel attempts can exceed it. Sign-ins, failed sign-ins and lockouts are not yet written to the audit log. Both are scheduled in the [audit remediation plan](audit/remediation_plan.md#phase-3-audit-and-accounts).
 
 ### Wi-Fi denial of service
 
