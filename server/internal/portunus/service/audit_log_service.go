@@ -46,8 +46,8 @@ func (s *AuditLogService) List(ctx context.Context, q types.AuditLogQuery) (type
 	}
 	switch q.ResourceType {
 	case "":
-	case store.AuditSubjectMember:
-		f.ResourceTypes = []string{"member", "member_access"}
+	case store.AuditSubjectCredential:
+		f.ResourceTypes = []string{"credential", "credentials"}
 	default:
 		f.ResourceTypes = []string{q.ResourceType}
 	}
@@ -88,26 +88,26 @@ func (s *AuditLogService) List(ctx context.Context, q types.AuditLogQuery) (type
 			e.ActorUsername = names.admins[r.ActorUUID]
 		}
 		e.ResourceName = names.resource(r.ResourceType, r.ResourceID)
-		if m := detailsMember(r); m != "" {
-			e.MemberUUID = m
+		if m := detailsCredential(r); m != "" {
+			e.CredentialID = m
 		}
 		page.Entries = append(page.Entries, e)
 	}
 	return page, nil
 }
 
-// detailsMember is the member a door grant entry is about, from its details.
-func detailsMember(r store.AuditEntry) string {
-	if r.ResourceType != "door_authorization" || r.Details == "" {
+// detailsCredential is the credential a door grant entry is about, from its details.
+func detailsCredential(r store.AuditEntry) string {
+	if r.ResourceType != "door_grant" || r.Details == "" {
 		return ""
 	}
 	var d struct {
-		MemberUUID string `json:"member_uuid"`
+		CredentialID string `json:"credential_id"`
 	}
 	if json.Unmarshal([]byte(r.Details), &d) != nil {
 		return ""
 	}
-	return d.MemberUUID
+	return d.CredentialID
 }
 
 type auditNames struct {
@@ -118,7 +118,7 @@ func (n auditNames) resource(typ, id string) string {
 	switch typ {
 	case "admin_user":
 		return n.admins[id]
-	case "door", "door_authorization":
+	case "door", "door_grant":
 		return n.doors[id]
 	case "module":
 		return n.modules[id]

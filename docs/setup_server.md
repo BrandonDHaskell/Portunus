@@ -122,9 +122,9 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH` | `false` | Allow startup without `PORTUNUS_CREDENTIAL_HASH_SECRET`, hashing credentials with bare SHA-256. **Dev/testing only.** |
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat records older than this are pruned automatically. Set to `0` to keep forever. |
 | `PORTUNUS_PRUNE_INTERVAL_HOURS` | `6` | How often the background heartbeat pruner runs. |
-| `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the background member expiry sweep runs. |
-| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a member may wait for a door (state `created`) before it is archived. `0` disables. |
-| `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` | `7` | Days a member stays `inactive` (hard expiry or no recent scans) before it is archived and its door grants revoked. `0` disables. |
+| `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the background credential expiry sweep runs. |
+| `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a credential may wait for a door (state `created`) before it is archived. `0` disables. |
+| `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS` | `7` | Days a credential stays `inactive` (hard expiry or no recent scans) before it is archived and its door grants revoked. `0` disables. |
 | `PORTUNUS_MODULE_STALE_AFTER_SECONDS` | `120` | Seconds after a module's last contact before the dashboard shows it as stale. Must be at least `1`. |
 
 ### Local quick-start (minimal)
@@ -531,35 +531,35 @@ curl -s -c /tmp/portunus-cookies.txt \
   -d '{"username": "admin", "password": "<password from server output>"}' | jq .
 ```
 
-Enroll a card (using the saved cookie). Credentials belong to members: create a member, attach the card's UID, then grant it a door. The server hashes the UID; you never send a hash.
+Enroll a card (using the saved cookie). Credentials belong to credentials: create a credential, attach the card's UID, then grant it a door. The server hashes the UID; you never send a hash.
 
 ```bash
-# 1. Create a member; note the "uuid" in the response. Both limits are
+# 1. Create a credential; note the "uuid" in the response. Both limits are
 #    optional: inactivity_limit_days (no default) and expires_at (RFC 3339).
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/members \
+  -X POST https://localhost:8443/admin/v1/credentials \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
   -d '{"inactivity_limit_days": 90}' | jq .
 
 # 2. Attach the card's UID (colon-separated hex, as the reader reports it)
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/members/<member-uuid>/credential \
+  -X POST https://localhost:8443/admin/v1/credentials/<credential-uuid>/credential \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{"credential_id": "04:A3:2B:1C"}' | jq .
+  -d '{"card_uid": "04:A3:2B:1C"}' | jq .
 
-# 3. Allow that member through a door (every module on it). Its first
+# 3. Allow that credential through a door (every module on it). Its first
 #    door moves it from created to pending_permission_assignment; its first
 #    successful scan makes it active.
 curl -s -b /tmp/portunus-cookies.txt \
-  -X POST https://localhost:8443/admin/v1/doors/door_main/authorizations \
+  -X POST https://localhost:8443/admin/v1/doors/door_main/grants \
   --cacert certs/ca.pem \
   -H "Content-Type: application/json" \
-  -d '{"member_uuid": "<member-uuid>"}' | jq .
+  -d '{"credential_id": "<credential-uuid>"}' | jq .
 ```
 
-The admin UI does the same under **Members** or on the door's page under **Doors**. A card captured by a PEU instead arrives as a member waiting for a door (**Members → Waiting for a door**); grant it one.
+The admin UI does the same under **Credentials** or on the door's page under **Doors**. A card captured by a PEU instead arrives as a credential waiting for a door (**Credentials → Waiting for a door**); grant it one.
 
 List modules:
 
@@ -635,7 +635,7 @@ See [docs/api.md](api.md) for the full endpoint reference.
 
 Before an ESP32 module can receive access decisions from the server, it must be commissioned. A module that has not been commissioned is `discovered`: its access requests are denied with `unknown_module` and its heartbeats are answered with `"known": false`.
 
-Commissioning is permanent. An access control unit is bound to one door and a PEU to a location, and neither the door nor the type can change afterwards: members are granted doors, so moving a module would move who can open which door. To replace hardware, revoke the old module (permanent; its ID is never reused) and commission the new one on the same door. The door's grants are untouched.
+Commissioning is permanent. An access control unit is bound to one door and a PEU to a location, and neither the door nor the type can change afterwards: credentials are granted doors, so moving a module would move who can open which door. To replace hardware, revoke the old module (permanent; its ID is never reused) and commission the new one on the same door. The door's grants are untouched.
 
 ### Local mode — automatic
 

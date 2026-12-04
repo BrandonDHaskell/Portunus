@@ -20,7 +20,7 @@ In the current codebase, Portunus uses a layered security model:
 1. **TLS** protects traffic in transit when enabled.
 2. **HMAC-SHA256 request signing** authenticates device-originated requests when configured.
 3. **Module registry checks** ensure only commissioned, enabled, non-revoked modules are treated as known.
-4. **Credential and member policy checks** ensure only authorized credentials are granted access. The production path checks member status, enrollment state, and authorization on the module's door against `member_access` and `door_authorizations`, with default-deny and fail-closed behavior. Access is granted to doors, not modules, so replacing a module never moves anyone's access.
+4. **Credential and credential policy checks** ensure only authorized credentials are granted access. The production path checks credential status, enrollment state, and authorization on the module's door against `credentials` and `door_grants`, with default-deny and fail-closed behavior. Access is granted to doors, not modules, so replacing a module never moves anyone's access.
 5. **Session-based admin auth** protects the admin API through cookie-backed server-side sessions.
 
 A key detail in the current implementation: several controls are **configuration-dependent**. In the `local` profile the server can run without TLS, without HMAC enforcement, and (with `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true`) without a credential hash secret. The `prod` profile refuses to start unless TLS, `PORTUNUS_HMAC_SECRET` and `PORTUNUS_CREDENTIAL_HASH_SECRET` are all set and `PORTUNUS_ALLOW_ALL` is off (`config.Validate()`).
@@ -44,9 +44,9 @@ A key detail in the current implementation: several controls are **configuration
 | Admin session-cookie auth | Implemented | Login/logout/change-password endpoints; `portunus_session` cookie |
 | Module commissioning / enabled / revoked checks | Implemented | SQLite-backed `DeviceStore.IsKnown()` |
 | Keyed HMAC-SHA256 hashing of credential IDs | Implemented | Credential registration, access checks, audit events |
-| Member + door authorization access path | Implemented | Production access decision path; per door since migration `0030` |
+| Credential + door authorization access path | Implemented | Production access decision path; per door since migration `0030` |
 | Permanent module and door identity | Implemented | Commissioned modules keep their door and type, revoke and retire are permanent, IDs are never reused; enforced in the service and by SQLite triggers (`0030`) |
-| Records are kept | Implemented; two delete paths remain | Members and roles are archived, grants revoked, accounts disabled; heartbeats are pruned by design, and console sessions and replaced role permission rows are still deleted. See [Records are kept](database.md#records-are-kept) |
+| Records are kept | Implemented; two delete paths remain | Credentials and roles are archived, grants revoked, accounts disabled; heartbeats are pruned by design, and console sessions and replaced role permission rows are still deleted. See [Records are kept](database.md#records-are-kept) |
 | Request body size limits | Implemented | HTTP API handlers |
 | Read-header timeout | Implemented | HTTP server |
 | Serialized SQLite writes | Implemented | DB worker |
@@ -187,7 +187,7 @@ The projection format is `"{type}|{module_id}|{key_fields}"`:
 | RPC | Projection |
 |---|---|
 | `SendHeartbeat` | `heartbeat\|{module_id}\|{sequence}` |
-| `RequestAccess` | `access\|{module_id}\|{credential_id}\|{nonce_hex}\|{requested_at}` |
+| `RequestAccess` | `access\|{module_id}\|{card_uid}\|{nonce_hex}\|{requested_at}` |
 | `ProvisionCredential` | `provision\|{module_id}\|{hex(credential_uid)}` |
 
 This differs from the HTTP path, which signs the raw body bytes. The projection approach is used on the gRPC path to avoid spurious HMAC mismatches caused by wire-format differences between Nanopb (on the ESP32) and the Go protobuf library (on the server). Both use the same pre-shared secret.
@@ -197,7 +197,7 @@ This differs from the HTTP path, which signs the raw body bytes. The projection 
 The server also signs every access decision, and the firmware verifies the signature before it unlocks or denies. The signature travels in the `x-portunus-sig` trailer on gRPC and the `X-Portunus-Sig` response header on HTTP, computed with the same pre-shared secret over:
 
 ```text
-access_resp|{module_id}|{credential_id}|{nonce_hex}|{1 or 0}
+access_resp|{module_id}|{card_uid}|{nonce_hex}|{1 or 0}
 ```
 
 `nonce_hex` is the request's 16-byte nonce, so a signed grant verifies only for the request that asked for it: a captured response cannot be replayed to open the door for a later read of the same card. The `access_resp` prefix keeps a response signature from ever matching a request projection. Both transports compute it in `server/internal/devicesig`; the firmware builds it in `access_module/services/server_comm/src/access_protocol.cpp`. Every projection in this section, request and response, is checked on both sides against the shared golden vectors in `proto/testdata/hmac_vectors.txt`. A response with a missing or wrong signature is treated as a deny.
@@ -239,18 +239,18 @@ Unknown modules are denied access, but the server still updates its last-seen ti
 
 Door access grants are controlled by two permission variants that differ in scope:
 
-### `door_auth.grant_any` / `door_auth.revoke_any`
+### `door_grant.grant_any` / `door_grant.revoke_any`
 
-Unscoped. An admin holding these permissions may grant or revoke any door authorization for any member, regardless of what the admin's own badge can open. The system `admin` role holds these permissions by genesis: granting into an empty database requires at least one unscoped actor.
+Unscoped. An admin holding these permissions may grant or revoke any door authorization for any credential, regardless of what the admin's own badge can open. The system `admin` role holds these permissions by genesis: granting into an empty database requires at least one unscoped actor.
 
-### `door_auth.grant_held` / `door_auth.revoke_held`
+### `door_grant.grant_held` / `door_grant.revoke_held`
 
-Scoped to the doors the acting admin's linked member currently holds. An admin can only grant a door to a member if their own `member_uuid` link resolves to an `active`, `enabled` member who holds a non-revoked, non-expired `door_authorizations` row for that door. The `operator` role holds these permissions.
+Scoped to the doors the acting admin's linked credential currently holds. An admin can only grant a door to a credential if their own `credential_id` link resolves to an `active`, `enabled` credential who holds a non-revoked, non-expired `door_grants` row for that door. The `operator` role holds these permissions.
 
 ### Fail-closed properties
 
-- **Unlinked admin:** an admin without a `member_uuid` link who holds only `grant_held` cannot grant anything: scope resolves to the empty set.
-- **Lapsed link:** scope is checked against the linked member on every grant and revoke (`checkHeldScope`). If that member is archived, suspended, expired or disabled, or no longer holds an active grant on the door, the request is refused with `grant_out_of_scope` and a `failure` audit entry (`actor_member_inactive` or `actor_lacks_door_access`). The link itself is not cleared: members are never deleted, so the `ON DELETE SET NULL` on `admin_users.member_uuid` never fires (see [Records are kept](database.md#records-are-kept)).
+- **Unlinked admin:** an admin without a `credential_id` link who holds only `grant_held` cannot grant anything: scope resolves to the empty set.
+- **Lapsed link:** scope is checked against the linked credential on every grant and revoke (`checkHeldScope`). If that credential is archived, suspended, expired or disabled, or no longer holds an active grant on the door, the request is refused with `grant_out_of_scope` and a `failure` audit entry (`actor_credential_inactive` or `actor_lacks_door_access`). The link itself is not cleared: credentials are never deleted, so the `ON DELETE SET NULL` on `admin_users.credential_id` never fires (see [Records are kept](database.md#records-are-kept)).
 - **Scope is evaluated at grant time only.** Existing grants are not cascaded when a grantor later loses access.
 
 ### Last-admin protection
@@ -271,7 +271,7 @@ Credential IDs are hashed with **keyed HMAC-SHA256** using the server secret con
 credential_hash = HMAC-SHA256(PORTUNUS_CREDENTIAL_HASH_SECRET, raw_uid_bytes)
 ```
 
-The input is always the **raw UID bytes**, never the colon-formatted string. Every path (admin UI, admin REST, device provisioning, access decision) goes through `service.HashCredentialID`, and the `"04:A3:2B:1C"` form a device sends is converted with `service.ParseCredentialUID` first.
+The input is always the **raw UID bytes**, never the colon-formatted string. Every path (admin UI, admin REST, device provisioning, access decision) goes through `service.HashCardUID`, and the `"04:A3:2B:1C"` form a device sends is converted with `service.ParseCardUID` first.
 
 This is an improvement over bare SHA-256: without the server secret, a stolen database cannot be attacked offline with pre-computed tables or brute force against known UID spaces.
 
@@ -283,10 +283,10 @@ openssl rand -hex 32
 
 ### Dev fallback: bare SHA-256
 
-When `PORTUNUS_CREDENTIAL_HASH_SECRET` is **not set**, the server refuses to start unless `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true`. With that escape hatch set, `HashCredentialID` falls back to bare SHA-256:
+When `PORTUNUS_CREDENTIAL_HASH_SECRET` is **not set**, the server refuses to start unless `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true`. With that escape hatch set, `HashCardUID` falls back to bare SHA-256:
 
 ```
-credential_hash = SHA-256(credential_id)
+credential_hash = SHA-256(card_uid)
 ```
 
 The server logs a startup `WARNING` that credential IDs are being hashed without a key.
@@ -297,17 +297,17 @@ This fallback exists only for local development and integration testing. It must
 
 ### Admin credential enrollment
 
-**Member credential attachment** (`POST /admin/v1/members/{member_uuid}/credential`): the caller supplies the raw credential UID as `credential_id` in colon-separated hex (e.g. `"04:A3:2B:1C"`). The admin web UI form takes the same input. Both paths parse it to raw bytes and hash it server-side with `HMAC-SHA256(secret, rawUID)` through one shared helper, so an admin-enrolled card matches the door lookup byte for byte. Callers never supply a hash: the credential-hash secret stays on the server.
+**Credential credential attachment** (`POST /admin/v1/credentials/{credential_id}/credential`): the caller supplies the raw credential UID as `card_uid` in colon-separated hex (e.g. `"04:A3:2B:1C"`). The admin web UI form takes the same input. Both paths parse it to raw bytes and hash it server-side with `HMAC-SHA256(secret, rawUID)` through one shared helper, so an admin-enrolled card matches the door lookup byte for byte. Callers never supply a hash: the credential-hash secret stays on the server.
 
 ### PEU sponsor flow
 
-The PEU enrolls a member only when an existing member vouches for them:
+The PEU enrolls a credential only when an existing credential vouches for them:
 
-1. A sponsor scans their card, the member scans theirs, and the sponsor scans again to confirm. The arm button, or any other card at the confirm step, cancels.
-2. The firmware sends both **raw UIDs** in one `ProvisionCredentialRequest` over gRPC, with a 16-byte nonce and `requested_at` (TLS, HMAC-signed with projection `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`). The server checks the nonce and timestamp against the same replay store as access requests, so a captured request cannot enroll a card again or bring back a member who has lapsed again.
-3. The server computes `HashCredentialID(rawUID, secret)` for both cards, the same function the door lookup uses. The sponsor must be an enabled `active` member.
-4. An unknown member card becomes a member in the `created` state, which opens nothing until an account grants it a door. A member inactive from no recent scans comes back with its doors. A member after a hard expiry, or with its expiry passed, or a disabled one, needs an account.
-5. Every outcome, refusals included, is audited with the sponsor as the actor (`actor_type = 'member'`).
+1. A sponsor scans their card, the credential scans theirs, and the sponsor scans again to confirm. The arm button, or any other card at the confirm step, cancels.
+2. The firmware sends both **raw UIDs** in one `ProvisionCredentialRequest` over gRPC, with a 16-byte nonce and `requested_at` (TLS, HMAC-signed with projection `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`). The server checks the nonce and timestamp against the same replay store as access requests, so a captured request cannot enroll a card again or bring back a credential who has lapsed again.
+3. The server computes `HashCardUID(rawUID, secret)` for both cards, the same function the door lookup uses. The sponsor must be an enabled `active` credential.
+4. An unknown credential card becomes a credential in the `created` state, which opens nothing until an account grants it a door. A credential inactive from no recent scans comes back with its doors. A credential after a hard expiry, or with its expiry passed, or a disabled one, needs an account.
+5. Every outcome, refusals included, is audited with the sponsor as the actor (`actor_type = 'credential'`).
 
 The raw UIDs cross the network only inside TLS and are never stored. `TestProvision_SponsorEnrolledCard_IsGrantedAtTheDoor` covers this path end to end, from the PEU's raw bytes to the door lookup's colon-formatted UID.
 
@@ -315,12 +315,12 @@ The raw UIDs cross the network only inside TLS and are never stored. `TestProvis
 
 When an access request arrives:
 
-1. the server extracts the `credential_id` from the request
+1. the server extracts the `card_uid` from the request
 2. parses the colon-separated UID and computes `HMAC-SHA256(secret, rawUID)`
-3. looks up the hash in `member_access`; verifies the member is in a state that can open doors (`pending_permission_assignment` or `active`, see [Member lifecycle states](database.md#member-lifecycle-states)) and enabled
-4. resolves the requesting module to its door (only an access control unit on a door in service qualifies) and checks that the member holds a non-expired, non-revoked authorization for that door in `door_authorizations`
+3. looks up the hash in `credentials`; verifies the credential is in a state that can open doors (`pending_permission_assignment` or `active`, see [Credential lifecycle states](database.md#credential-lifecycle-states)) and enabled
+4. resolves the requesting module to its door (only an access control unit on a door in service qualifies) and checks that the credential holds a non-expired, non-revoked authorization for that door in `door_grants`
 
-Access is default-deny at every step: a missing credential, a member that is `created`, `inactive`, `archived`, disabled or in any state the code does not know, or a missing, revoked or expired door authorization all produce a denied result. A pending member's first grant makes it `active`; that write follows the decision and cannot change it. If either store (`MemberAccessStore` or `DoorAuthorizationStore`) is not wired at startup, `Validate()` returns a fatal error and the service never falls through to a less strict path.
+Access is default-deny at every step: a missing credential, a credential that is `created`, `inactive`, `archived`, disabled or in any state the code does not know, or a missing, revoked or expired door authorization all produce a denied result. A pending credential's first grant makes it `active`; that write follows the decision and cannot change it. If either store (`CredentialStore` or `DoorGrantStore`) is not wired at startup, `Validate()` returns a fatal error and the service never falls through to a less strict path.
 
 ### Audit trail
 
@@ -330,13 +330,13 @@ Administrative changes are recorded in `audit_log` by the service layer, so the 
 
 | Area | Actions |
 |------|---------|
-| Members | `member.create`, `member.credential_attach`, `member.policy_update`, `member.label` (whether a label was set, never its text), `member.disable`, `member.enable`, `member.archive` (with whether the label was cleared and how many door grants it revoked, each also recorded as `door_auth.revoked` against its door), `member.expire` (system, one entry per member made inactive: hard deadline or inactivity), `member.archive` by the system (inactive past `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS`), `member.state` (a state change with no action of its own: a first door, the last door revoked, the first scan, with `from`, `to` and `why`), `member.activate` (an account made a pending member active; a refusal names `member_not_pending` or `member_no_active_door`), `member.reactivate` (with the inactive reason and the new expiry decision), `member.restore` (with the doors given back and those skipped, each door given back also recorded as `door_auth.granted` with `via: restore`), `member.sponsor_enroll` and `member.sponsor_reactivate` (actor: the sponsoring member; with the PEU, the outcome and, for a refusal, why: `sponsor_required`, `same_card`, `sponsor_unknown`, `sponsor_not_active`, `hard_expiry`, `expiry_passed`, `member_disabled` or a duplicate), `member.capture` (written before the sponsor flow), `archive_stale_pending` (system: members never given a door). `member.approve` appears only in entries written before migration `0038` |
+| Credentials | `credential.create`, `credential.credential_attach`, `credential.policy_update`, `credential.label` (whether a label was set, never its text), `credential.disable`, `credential.enable`, `credential.archive` (with whether the label was cleared and how many door grants it revoked, each also recorded as `door_grant.revoked` against its door), `credential.expire` (system, one entry per credential made inactive: hard deadline or inactivity), `credential.archive` by the system (inactive past `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS`), `credential.state` (a state change with no action of its own: a first door, the last door revoked, the first scan, with `from`, `to` and `why`), `credential.activate` (an account made a pending credential active; a refusal names `credential_not_pending` or `credential_no_active_door`), `credential.reactivate` (with the inactive reason and the new expiry decision), `credential.restore` (with the doors given back and those skipped, each door given back also recorded as `door_grant.granted` with `via: restore`), `credential.sponsor_enroll` and `credential.sponsor_reactivate` (actor: the sponsoring credential; with the PEU, the outcome and, for a refusal, why: `sponsor_required`, `same_card`, `sponsor_unknown`, `sponsor_not_active`, `hard_expiry`, `expiry_passed`, `credential_disabled` or a duplicate), `credential.capture` (written before the sponsor flow), `archive_stale_pending` (system: credentials never given a door). `credential.approve` appears only in entries written before migration `0038` |
 | Modules and doors | `module.commission`, `module.update_details` (with the previous name and location), `module.revoke`, `module.replace` (hardware swap, naming both modules; recorded with the new module's `module.commission` and the old one's `module.revoke`), `door.register`, `door.retire` |
-| Door access | `door_auth.granted`, `door_auth.revoked` |
+| Door access | `door_grant.granted`, `door_grant.revoked` |
 | Roles | `role.create`, `role.update` (with the previous name and description), `role.permissions_set` (with the permissions added and removed), `role.archive` and `role.restore` (with the role's name; a refusal because accounts hold the role records how many). Roles are archived, never deleted; `role.delete` appears only in entries written before migration `0037`. Refusals record `role_exists`, `role_in_use`, `role_archived`, `role_not_archived`, `name_required`, `invalid_name`, `system_role`, `role_not_found`, `admin_role_immutable` or `permission_not_held` |
-| Accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.enabled`, `admin_user.disabled`, `admin_user.expiry_set`, `admin_user.member_linked`, `admin_user.password_change` (revokes all sessions), `admin_user.password_reset` (by another admin, or the host command as a `cli` actor with the OS user and host; ends the account's sessions; never records the password), `admin_user.logout` |
+| Accounts | `admin_user.created`, `admin_user.role_assigned`, `admin_user.enabled`, `admin_user.disabled`, `admin_user.expiry_set`, `admin_user.credential_linked`, `admin_user.password_change` (revokes all sessions), `admin_user.password_reset` (by another admin, or the host command as a `cli` actor with the OS user and host; ends the account's sessions; never records the password), `admin_user.logout` |
 
-Audit writes are best-effort: a failed write never blocks the action, matching the availability-first policy for access events. Credential hashes are never written to `audit_log`, and neither are member labels: a label is personal data and the audit log is never pruned, so a name written there could not be removed by archiving the member with `clear_label`.
+Audit writes are best-effort: a failed write never blocks the action, matching the availability-first policy for access events. Credential hashes are never written to `audit_log`, and neither are credential labels: a label is personal data and the audit log is never pruned, so a name written there could not be removed by archiving the credential with `clear_label`.
 
 ### Device signature failures
 
@@ -372,7 +372,7 @@ The `admin_users.must_change_pw` flag is set to `1` on new accounts. An account 
 
 Accounts are linked to RBAC roles via `admin_users.role_id`. The role controls which named permissions the account holds. An archived role (permission `role.archive`, which also restores) cannot be given to an account, and a role an account holds cannot be archived, so no account ever holds an archived role. An account with `enabled = 0` cannot log in regardless of credentials or session state.
 
-The admin role holds every permission defined in the `permissions` package, across module, door, admin-user, role, member, door-auth, and audit-log groups. The `permissions.All()` function is the single authoritative list. The grant/revoke permissions for door authorizations are scoped: `door_auth.grant_any` / `door_auth.revoke_any` are unscoped (held by `admin`); `door_auth.grant_held` / `door_auth.revoke_held` are scoped to doors the actor's linked member currently holds (held by `operator`).
+The admin role holds every permission defined in the `permissions` package, across module, door, admin-user, role, credential, door-auth, and audit-log groups. The `permissions.All()` function is the single authoritative list. The grant/revoke permissions for door authorizations are scoped: `door_grant.grant_any` / `door_grant.revoke_any` are unscoped (held by `admin`); `door_grant.grant_held` / `door_grant.revoke_held` are scoped to doors the actor's linked credential currently holds (held by `operator`).
 
 ### Admin web UI
 
@@ -497,7 +497,7 @@ For the current codebase, the strongest practical setup is:
 - leave `PORTUNUS_ALLOW_ALL` unset or `false`
 - commission modules through the admin API
 - change the bootstrap admin password on first login (enforced by `must_change_pw`)
-- enroll members and grant door access through the admin API
+- enroll credentials and grant door access through the admin API
 
 ### Firmware
 

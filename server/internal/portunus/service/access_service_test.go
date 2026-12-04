@@ -65,7 +65,7 @@ func TestDecide_AllowAll_RecordsGrantEvent(t *testing.T) {
 // that skips per-door authorization.
 func TestDecide_MisconfiguredService_ReturnsError(t *testing.T) {
 	svc, es := newTestAccessService([]string{"door-001"}, service.AccessPolicy{})
-	// Neither memberAccessStore nor moduleAuthStore is set — service is misconfigured.
+	// Neither credentialStore nor moduleAuthStore is set — service is misconfigured.
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
 		ModuleID: "door-001",
@@ -106,26 +106,26 @@ func TestAccessService_Validate(t *testing.T) {
 	t.Run("missing moduleAuthStore", func(t *testing.T) {
 		dbConn, writer := openSvcTestDB(t)
 		svc := newSvc(service.AccessPolicy{})
-		svc.SetMemberAccessStore(sqlitestore.NewMemberAccessStore(dbConn, writer))
+		svc.SetCredentialStore(sqlitestore.NewCredentialStore(dbConn, writer))
 		if err := svc.Validate(); err == nil {
 			t.Error("expected error when moduleAuthStore is missing")
 		}
 	})
 
-	t.Run("missing memberAccessStore", func(t *testing.T) {
+	t.Run("missing credentialStore", func(t *testing.T) {
 		dbConn, writer := openSvcTestDB(t)
 		svc := newSvc(service.AccessPolicy{})
-		svc.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(dbConn, writer))
+		svc.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(dbConn, writer))
 		if err := svc.Validate(); err == nil {
-			t.Error("expected error when memberAccessStore is missing")
+			t.Error("expected error when credentialStore is missing")
 		}
 	})
 
 	t.Run("fully wired", func(t *testing.T) {
 		dbConn, writer := openSvcTestDB(t)
 		svc := newSvc(service.AccessPolicy{})
-		svc.SetMemberAccessStore(sqlitestore.NewMemberAccessStore(dbConn, writer))
-		svc.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(dbConn, writer))
+		svc.SetCredentialStore(sqlitestore.NewCredentialStore(dbConn, writer))
+		svc.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(dbConn, writer))
 		if err := svc.Validate(); err != nil {
 			t.Errorf("expected nil error when fully wired, got: %v", err)
 		}
@@ -267,25 +267,8 @@ func TestDecide_MissingModuleID_NoEventRecorded(t *testing.T) {
 func TestAccessReasonCodes_FitNanopbBound(t *testing.T) {
 	const maxLen = 32 // Nanopb max_size:33 reserves one byte for NUL
 
-	// All values that may appear in the wire AccessResponse.reason field.
-	// Keep this in sync with access_service.go Decide / decideMemberAccess.
-	wireCodes := []string{
-		"allow_all",
-		"denied",
-		"unknown_module",
-		"invalid_credential_format",
-		"credential_not_found",
-		"member_expired",
-		"member_suspended",
-		"member_archived",
-		"member_disabled",
-		"member_pending",
-		"member_not_provisioned",
-		"credential_not_authorized",
-		"authorization_revoked",
-		"authorization_expired",
-		"credential_allowed",
-	}
+	// Every value that may appear in the wire AccessResponse.reason field.
+	wireCodes := service.DecisionReasons()
 
 	for _, code := range wireCodes {
 		if len(code) > maxLen {

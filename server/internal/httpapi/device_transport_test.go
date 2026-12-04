@@ -239,7 +239,7 @@ func TestProtobuf_BadBody_400(t *testing.T) {
 func TestProtobuf_AccessGrantedAndDoorClosedRecorded(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	h.seedKnownModule("door-001")
-	m := h.seedActiveMember("eeeeeeee-0000-4000-8000-000000000001")
+	m := h.seedActiveCredential("eeeeeeee-0000-4000-8000-000000000001")
 	h.enroll(m, "04:A3:2B:1C")
 	h.grant(m, "door-001")
 
@@ -323,8 +323,8 @@ func TestHTTPProvision_StatusMapping(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 			t.Fatal(err)
 		}
-		if resp.StatusCode != http.StatusOK || got.Status != types.ProvisionStatusUnauthorized || got.MemberUUID != "" {
-			t.Fatalf("got %d %+v, want 200 unauthorized with no member", resp.StatusCode, got)
+		if resp.StatusCode != http.StatusOK || got.Status != types.ProvisionStatusUnauthorized || got.CredentialID != "" {
+			t.Fatalf("got %d %+v, want 200 unauthorized with no credential", resp.StatusCode, got)
 		}
 	})
 }
@@ -337,7 +337,7 @@ func TestTransportParity_AccessDecision(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	h.seedKnownModule("door-001")
 	h.seedKnownModule("door-002")
-	m := h.seedActiveMember("eeeeeeee-0000-4000-8000-000000000002")
+	m := h.seedActiveCredential("eeeeeeee-0000-4000-8000-000000000002")
 	h.enroll(m, "04:A3:2B:1C")
 	h.grant(m, "door-001")
 
@@ -420,8 +420,8 @@ func TestHTTPProvision_ReplayProtection(t *testing.T) {
 	}
 }
 
-// A sponsored member's page and REST record say who sponsored it, and where.
-func TestProvision_SponsorShownOnMember(t *testing.T) {
+// A sponsored credential's page and REST record say who sponsored it, and where.
+func TestProvision_SponsorShownOnCredential(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
 	h.seedPEU("pm-0000000000c1")
 	sponsor := h.seedActiveSponsor("04:5A:5A:01")
@@ -434,13 +434,13 @@ func TestProvision_SponsorShownOnMember(t *testing.T) {
 		t.Fatalf("enroll = %+v", &got)
 	}
 	var m struct {
-		Member types.MemberInfo `json:"member"`
+		Credential types.CredentialInfo `json:"credential"`
 	}
-	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/members/"+got.GetCredentialId(), nil, h.Admin), &m)
-	if m.Member.SponsoredByUUID != sponsor || m.Member.EnrolledAtModuleID != "pm-0000000000c1" || m.Member.State != "created" {
-		t.Fatalf("member = %+v", m.Member)
+	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/credentials/"+got.GetCredentialId(), nil, h.Admin), &m)
+	if m.Credential.SponsoredByCredentialID != sponsor || m.Credential.EnrolledAtModuleID != "pm-0000000000c1" || m.Credential.State != "created" {
+		t.Fatalf("credential = %+v", m.Credential)
 	}
-	if _, body := h.getPage("/admin/ui/members/"+got.GetCredentialId(), h.Admin); !strings.Contains(body, `id="member-sponsor"`) || !strings.Contains(body, sponsor) {
-		t.Error("the member page does not name its sponsor")
+	if _, body := h.getPage("/admin/ui/credentials/"+got.GetCredentialId(), h.Admin); !strings.Contains(body, `id="credential-sponsor"`) || !strings.Contains(body, sponsor) {
+		t.Error("the credential page does not name its sponsor")
 	}
 }

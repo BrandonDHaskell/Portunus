@@ -61,7 +61,7 @@ func stringConsts(t *testing.T, f *ast.File, typeName string) map[string]string 
 // Decide must take every reason from decision_reasons.go, and
 // DecisionReasons must list every one of them, so the UI and the docs see
 // every reason the door can record. A reason written as a literal in the
-// decision code, or a constant or member status left out of the list,
+// decision code, or a constant or credential status left out of the list,
 // fails here.
 func TestDecisionReasons_AreTheOnlyReasons(t *testing.T) {
 	all := service.DecisionReasons()
@@ -94,16 +94,16 @@ func TestDecisionReasons_AreTheOnlyReasons(t *testing.T) {
 		}
 	}
 
-	states := stringConsts(t, parseGoFile(t, "../store/member_access_store.go"), "MemberState")
-	if len(states) != len(store.MemberStates()) {
-		t.Fatalf("found %d MemberState constants, MemberStates lists %d; did their declaration change?", len(states), len(store.MemberStates()))
+	states := stringConsts(t, parseGoFile(t, "../store/credential_store.go"), "CredentialState")
+	if len(states) != len(store.CredentialStates()) {
+		t.Fatalf("found %d CredentialState constants, CredentialStates lists %d; did their declaration change?", len(states), len(store.CredentialStates()))
 	}
 	for name, v := range states {
-		st := store.MemberState(v)
-		reason := service.MemberStateReason(st)
+		st := store.CredentialState(v)
+		reason := service.CredentialStateReason(st)
 		if st.CanOpenDoors() {
 			if slices.Contains(all, reason) {
-				t.Errorf("%s is listed, but a member in %s is never denied for its state", reason, st)
+				t.Errorf("%s is listed, but a credential in %s is never denied for its state", reason, st)
 			}
 			continue
 		}

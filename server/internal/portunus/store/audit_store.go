@@ -9,9 +9,9 @@ import (
 type ActorType string
 
 const (
-	ActorTypeAdmin  ActorType = "admin"
-	ActorTypeMember ActorType = "member"
-	ActorTypeSystem ActorType = "system"
+	ActorTypeAdmin      ActorType = "admin"
+	ActorTypeCredential ActorType = "credential"
+	ActorTypeSystem     ActorType = "system"
 	// ActorTypeCLI is a host command such as admin reset-password, run with
 	// no console session; its details name the OS user and host.
 	ActorTypeCLI ActorType = "cli"
@@ -44,8 +44,8 @@ type AuditStore interface {
 }
 
 // AuditSubject names the thing an audit History panel is about. Its entries
-// are not only those with it as the resource: a member's door grants are
-// recorded against the door, with the member in the details.
+// are not only those with it as the resource: a credential's door grants are
+// recorded against the door, with the credential in the details.
 type AuditSubject struct {
 	Kind string // one of the AuditSubject* constants
 	ID   string
@@ -53,11 +53,11 @@ type AuditSubject struct {
 
 // Audit History subjects.
 const (
-	AuditSubjectMember    = "member" // its entries, and door grants naming it
-	AuditSubjectDoor      = "door"   // its entries, and grants on it
-	AuditSubjectModule    = "module"
-	AuditSubjectAdminUser = "admin_user"
-	AuditSubjectRole      = "role"
+	AuditSubjectCredential = "credential" // its entries, and door grants naming it
+	AuditSubjectDoor       = "door"       // its entries, and grants on it
+	AuditSubjectModule     = "module"
+	AuditSubjectAdminUser  = "admin_user"
+	AuditSubjectRole       = "role"
 )
 
 // AuditCursor is a keyset position in newest-first order: entries strictly

@@ -45,18 +45,18 @@ func newSQLiteServer(t *testing.T) (*grpcapi.Server, *sql.DB) {
 	t.Cleanup(func() { w.Close(); conn.Close() })
 
 	registry := service.NewDeviceRegistry(sqlitestore.NewDeviceStore(conn, w))
-	members := sqlitestore.NewMemberAccessStore(conn, w)
+	credentials := sqlitestore.NewCredentialStore(conn, w)
 	events := sqlitestore.NewAccessEventStore(conn, w)
 	access := service.NewAccessService(registry, service.AccessPolicy{}, events)
 	access.SetCredentialHashSecret(testCredSecret)
-	access.SetMemberAccessStore(members)
-	access.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(conn, w))
+	access.SetCredentialStore(credentials)
+	access.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(conn, w))
 
 	srv := grpcapi.NewServer(grpcapi.Dependencies{
 		Logger:           log.New(io.Discard, "", 0),
 		HeartbeatService: service.NewHeartbeatService(sqlitestore.NewHeartbeatStore(conn, w), registry),
 		AccessService:    access,
-		ProvisionService: service.NewProvisionService(registry, members, events, testCredSecret, sqlitestore.NewAuditStore(conn, w)),
+		ProvisionService: service.NewProvisionService(registry, credentials, events, testCredSecret, sqlitestore.NewAuditStore(conn, w)),
 	})
 	return srv, conn
 }
@@ -199,11 +199,11 @@ func TestLoggingInterceptor(t *testing.T) {
 	}
 }
 
-// seedActiveSponsor inserts an active member whose card is uid, able to
+// seedActiveSponsor inserts an active credential whose card is uid, able to
 // sponsor at a PEU.
 func seedActiveSponsor(t *testing.T, conn *sql.DB, uid []byte) {
 	t.Helper()
-	if _, err := conn.Exec(`INSERT INTO member_access(uuid, credential_hash, enabled, created_at_ms, lifecycle_state)
+	if _, err := conn.Exec(`INSERT INTO credentials(credential_id, credential_hash, enabled, created_at_ms, lifecycle_state)
 		VALUES ('sponsor-1', ?, 1, 0, 'active')`, service.HashCardUID(uid, testCredSecret)); err != nil {
 		t.Fatalf("seed sponsor: %v", err)
 	}

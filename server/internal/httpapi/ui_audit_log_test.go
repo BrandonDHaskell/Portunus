@@ -17,7 +17,7 @@ type auditEntryJSON struct {
 	ResourceType  string `json:"resource_type"`
 	ResourceID    string `json:"resource_id"`
 	ResourceName  string `json:"resource_name"`
-	MemberUUID    string `json:"member_uuid"`
+	CredentialID  string `json:"credential_id"`
 	Result        string `json:"result"`
 }
 
@@ -39,26 +39,26 @@ func (f uiFixture) auditLog(t *testing.T, q url.Values) auditPageJSON {
 }
 
 // auditedFixture adds audited changes the fixture's direct store writes do
-// not make: a grant of the rear door to the member (recorded against the
+// not make: a grant of the rear door to the credential (recorded against the
 // door), a rename of the front reader, and a refused grant (to an archived
-// member).
+// credential).
 func auditedFixture(t *testing.T) uiFixture {
 	t.Helper()
 	f := newUIFixture(t)
 	const archived = "eeeeeeee-0000-4000-8000-0000000000f8"
-	if err := f.Members.CreateMember(context.Background(), archived, "", testHash(archived), nil, nil); err != nil {
+	if err := f.Credentials.CreateCredential(context.Background(), archived, "", testHash(archived), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Members.ArchiveMember(context.Background(), archived, ""); err != nil {
+	if _, err := f.Credentials.ArchiveCredential(context.Background(), archived, ""); err != nil {
 		t.Fatal(err)
 	}
 	for _, step := range []struct {
 		path string
 		form url.Values
 	}{
-		{"/admin/ui/doors/rear/authorizations", url.Values{"member_uuid": {f.member}}},
+		{"/admin/ui/doors/rear/grants", url.Values{"credential_id": {f.credential}}},
 		{"/admin/ui/modules/ac-0000000000a1/details", url.Values{"display_name": {"Main entrance"}, "location": {""}}},
-		{"/admin/ui/doors/rear/authorizations", url.Values{"member_uuid": {archived}}}, // refused: archived
+		{"/admin/ui/doors/rear/grants", url.Values{"credential_id": {archived}}}, // refused: archived
 	} {
 		r := f.postForm(step.path, step.form, f.Admin)
 		r.Body.Close()
@@ -69,25 +69,25 @@ func auditedFixture(t *testing.T) uiFixture {
 func TestAuditLog_HistoryPanels(t *testing.T) {
 	f := auditedFixture(t)
 
-	// The member's History includes the grant, though it is recorded
+	// The credential's History includes the grant, though it is recorded
 	// against the door.
-	_, body := f.getPage("/admin/ui/members/"+f.member, f.Admin)
+	_, body := f.getPage("/admin/ui/credentials/"+f.credential, f.Admin)
 	h := section(t, body, "history")
-	if !strings.Contains(h, `title="door_auth.granted">Granted door access`) || !strings.Contains(h, `href="/admin/ui/doors/rear"`) {
-		t.Errorf("member History lacks the rear door grant: %s", h)
+	if !strings.Contains(h, `title="door_grant.granted">Granted door access`) || !strings.Contains(h, `href="/admin/ui/doors/rear"`) {
+		t.Errorf("credential History lacks the rear door grant: %s", h)
 	}
-	if !strings.Contains(h, "subject=member&amp;subject_id="+f.member) {
-		t.Error("member History does not link to the full filtered log")
+	if !strings.Contains(h, "subject=credential&amp;subject_id="+f.credential) {
+		t.Error("credential History does not link to the full filtered log")
 	}
 
 	// The door's History shows both grants on it, the refused one too.
 	_, body = f.getPage("/admin/ui/doors/rear", f.Admin)
 	h = section(t, body, "history")
-	if strings.Count(h, `title="door_auth.granted"`) != 2 || !strings.Contains(h, "Refused") || !strings.Contains(h, "Member archived") {
+	if strings.Count(h, `title="door_grant.granted"`) != 2 || !strings.Contains(h, "Refused") || !strings.Contains(h, "Credential archived") {
 		t.Errorf("rear door History: %s", h)
 	}
-	if !strings.Contains(h, ">"+f.member+"</span></a>") {
-		t.Error("rear door History does not link the granted member by ID")
+	if !strings.Contains(h, ">"+f.credential+"</span></a>") {
+		t.Error("rear door History does not link the granted credential by ID")
 	}
 
 	// The module's History shows the rename as old → new.
@@ -104,8 +104,8 @@ func TestAuditLog_HistoryPanels(t *testing.T) {
 	}
 
 	// The subject's full log carries the same selection.
-	_, full := f.getPage("/admin/ui/audit?subject=member&subject_id="+f.member, f.Admin)
-	if !strings.Contains(full, "History of member "+f.member) || !strings.Contains(full, "Granted door access") {
+	_, full := f.getPage("/admin/ui/audit?subject=credential&subject_id="+f.credential, f.Admin)
+	if !strings.Contains(full, "History of credential "+f.credential) || !strings.Contains(full, "Granted door access") {
 		t.Error("the subject's audit log page does not show its History")
 	}
 }
@@ -114,11 +114,11 @@ func TestAuditLog_Filters(t *testing.T) {
 	f := auditedFixture(t)
 	q := func(v url.Values) []auditEntryJSON { return f.auditLog(t, v).Entries }
 
-	grants := q(url.Values{"action": {"door_auth.granted"}})
-	if len(grants) != 2 || grants[0].Result != "failure" || grants[1].MemberUUID != f.member || grants[1].ResourceName != "rear" {
+	grants := q(url.Values{"action": {"door_grant.granted"}})
+	if len(grants) != 2 || grants[0].Result != "failure" || grants[1].CredentialID != f.credential || grants[1].ResourceName != "rear" {
 		t.Errorf("grants = %+v", grants)
 	}
-	if got := q(url.Values{"result": {"failure"}}); len(got) != 1 || got[0].Action != "door_auth.granted" {
+	if got := q(url.Values{"result": {"failure"}}); len(got) != 1 || got[0].Action != "door_grant.granted" {
 		t.Errorf("failures = %+v", got)
 	}
 	if got := q(url.Values{"resource_type": {"module"}, "resource": {"ac-0000000000a1"}}); len(got) != 1 || got[0].ResourceName != "Main entrance" || got[0].ActorUsername != "admin" {
@@ -133,7 +133,7 @@ func TestAuditLog_Filters(t *testing.T) {
 
 	for _, bad := range []string{
 		"action=not.an.action", "resource_type=planet", "result=maybe", "before=12345", "before=x.y",
-		"subject=member", "subject=planet&subject_id=x", "actor=" + strings.Repeat("x", 101),
+		"subject=credential", "subject=planet&subject_id=x", "actor=" + strings.Repeat("x", 101),
 	} {
 		if resp := f.rest(http.MethodGet, "/admin/v1/audit?"+bad, nil, f.Admin); resp.StatusCode != http.StatusBadRequest {
 			t.Errorf("REST %s: status %d, want 400", bad, resp.StatusCode)
@@ -180,8 +180,8 @@ func TestAuditLog_Paging(t *testing.T) {
 // The History panels and the nav link follow audit_log.list.
 func TestAuditLog_FollowsPermission(t *testing.T) {
 	f := auditedFixture(t)
-	none := f.sessionWith([]string{"member.view", "door.list", "module.get"}, false)
-	for _, p := range []string{"/admin/ui/members/" + f.member, "/admin/ui/doors/rear", "/admin/ui/modules/ac-0000000000a1"} {
+	none := f.sessionWith([]string{"credential.view", "door.list", "module.get"}, false)
+	for _, p := range []string{"/admin/ui/credentials/" + f.credential, "/admin/ui/doors/rear", "/admin/ui/modules/ac-0000000000a1"} {
 		resp, body := f.getPage(p, none)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("%s: status %d", p, resp.StatusCode)
@@ -206,14 +206,14 @@ func TestAuditLog_RoleHistory(t *testing.T) {
 		form url.Values
 	}{
 		{"/admin/ui/roles/crew", url.Values{"name": {"Crew leads"}, "description": {"test role"}}},
-		{"/admin/ui/roles/crew/permissions", url.Values{"permission": {"member.list"}}},
+		{"/admin/ui/roles/crew/permissions", url.Values{"permission": {"credential.list"}}},
 	} {
 		r := f.postForm(step.path, step.form, f.Admin)
 		r.Body.Close()
 	}
 	_, body := f.getPage("/admin/ui/roles/crew", f.Admin)
 	h := section(t, body, "history")
-	for _, want := range []string{"Crew → Crew leads", "Changed role permissions", "member.list"} {
+	for _, want := range []string{"Crew → Crew leads", "Changed role permissions", "credential.list"} {
 		if !strings.Contains(h, want) {
 			t.Errorf("role History lacks %q: %s", want, h)
 		}

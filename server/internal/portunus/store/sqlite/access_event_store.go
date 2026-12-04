@@ -105,9 +105,9 @@ func (s *AccessEventStore) RecordEvent(ctx context.Context, rec store.AccessEven
 		credentialHash = rec.CredentialHash
 	}
 
-	var memberUUID any
-	if rec.MemberUUID != "" {
-		memberUUID = rec.MemberUUID
+	var credentialID any
+	if rec.CredentialID != "" {
+		credentialID = rec.CredentialID
 	}
 
 	return s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
@@ -124,11 +124,11 @@ SELECT door_id FROM modules WHERE module_id = ?;
 		if _, err := tx.ExecContext(ctx, `
 INSERT INTO access_events(
   module_id, door_id, received_at_ms, requested_at_ms, door_closed,
-  credential_hash, decision_granted, decision_reason, decided_at_ms, member_uuid
+  credential_hash, decision_granted, decision_reason, decided_at_ms, credential_id
 ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?);
 `,
 			rec.ModuleID, doorID, receivedMs, requestedMs, doorClosed,
-			credentialHash, granted, rec.Reason, decidedMs, memberUUID,
+			credentialHash, granted, rec.Reason, decidedMs, credentialID,
 		); err != nil {
 			return fmt.Errorf("RecordEvent insert: %w", err)
 		}
@@ -139,7 +139,7 @@ INSERT INTO access_events(
 
 // eventColumns are the columns ListEvents scans, in order.
 const eventColumns = `access_event_id, module_id, door_id, received_at_ms, requested_at_ms, door_closed,
-       credential_hash, decision_granted, decision_reason, decided_at_ms, member_uuid`
+       credential_hash, decision_granted, decision_reason, decided_at_ms, credential_id`
 
 // eventWhere builds the WHERE clause shared by ListEvents and CountEvents.
 func eventWhere(f store.AccessEventFilter) (string, []any) {
@@ -162,7 +162,7 @@ func eventWhere(f store.AccessEventFilter) (string, []any) {
 		args = append(args, f.Until.UTC().UnixMilli())
 	}
 	for _, c := range []struct{ col, v string }{
-		{"door_id", f.DoorID}, {"module_id", f.ModuleID}, {"member_uuid", f.MemberUUID}, {"decision_reason", f.Reason},
+		{"door_id", f.DoorID}, {"module_id", f.ModuleID}, {"credential_id", f.CredentialID}, {"decision_reason", f.Reason},
 	} {
 		if c.v != "" {
 			conds = append(conds, c.col+" = ?")
@@ -199,18 +199,18 @@ func (s *AccessEventStore) ListEvents(ctx context.Context, f store.AccessEventFi
 	var out []store.AccessEventRecord
 	for rows.Next() {
 		var rec store.AccessEventRecord
-		var doorID, memberUUID sql.NullString
+		var doorID, credentialID sql.NullString
 		var receivedMs, decidedMs int64
 		var requestedMs, doorClosed sql.NullInt64
 		var granted int
 		if err := rows.Scan(
 			&rec.ID, &rec.ModuleID, &doorID, &receivedMs, &requestedMs, &doorClosed,
-			&rec.CredentialHash, &granted, &rec.Reason, &decidedMs, &memberUUID,
+			&rec.CredentialHash, &granted, &rec.Reason, &decidedMs, &credentialID,
 		); err != nil {
 			return nil, fmt.Errorf("ListEvents scan: %w", err)
 		}
 		rec.DoorID = doorID.String
-		rec.MemberUUID = memberUUID.String
+		rec.CredentialID = credentialID.String
 		rec.ReceivedAt = time.UnixMilli(receivedMs).UTC()
 		rec.DecidedAt = time.UnixMilli(decidedMs).UTC()
 		if requestedMs.Valid {

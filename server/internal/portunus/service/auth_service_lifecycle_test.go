@@ -21,23 +21,23 @@ import (
 )
 
 type authFixture struct {
-	svc     *service.AuthService
-	users   *sqlitestore.AdminUserStore
-	sess    *sqlitestore.SessionStore
-	roles   *sqlitestore.RoleStore
-	members *sqlitestore.MemberAccessStore
-	log     *bytes.Buffer
+	svc         *service.AuthService
+	users       *sqlitestore.AdminUserStore
+	sess        *sqlitestore.SessionStore
+	roles       *sqlitestore.RoleStore
+	credentials *sqlitestore.CredentialStore
+	log         *bytes.Buffer
 }
 
 func newAuthFixture(t *testing.T) authFixture {
 	t.Helper()
 	conn, w := openSvcTestDB(t)
 	f := authFixture{
-		users:   sqlitestore.NewAdminUserStore(conn, w),
-		sess:    sqlitestore.NewSessionStore(conn, w),
-		roles:   sqlitestore.NewRoleStore(conn, w),
-		members: sqlitestore.NewMemberAccessStore(conn, w),
-		log:     &bytes.Buffer{},
+		users:       sqlitestore.NewAdminUserStore(conn, w),
+		sess:        sqlitestore.NewSessionStore(conn, w),
+		roles:       sqlitestore.NewRoleStore(conn, w),
+		credentials: sqlitestore.NewCredentialStore(conn, w),
+		log:         &bytes.Buffer{},
 	}
 	f.svc = service.NewAuthService(f.users, f.sess, f.roles, log.New(f.log, "", 0), nil)
 	return f

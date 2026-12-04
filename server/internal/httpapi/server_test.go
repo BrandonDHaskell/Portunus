@@ -163,10 +163,10 @@ func TestAccessRequest_AllowAll_Granted(t *testing.T) {
 
 // TestAccessRequest_MisconfiguredService_Returns500 verifies that the HTTP
 // handler returns 500 (not a silent grant) when the access service is not
-// fully wired — both member-access and module-auth stores must be set.
+// fully wired — both credential-access and module-auth stores must be set.
 func TestAccessRequest_MisconfiguredService_Returns500(t *testing.T) {
 	ts := newTestServer(t, []string{"door-001"}, service.AccessPolicy{})
-	// newTestServer does not wire memberAccessStore or doorAuthStore,
+	// newTestServer does not wire credentialStore or doorGrantStore,
 	// so Decide will return an internal error.
 
 	body := []byte(`{"module_id":"door-001","card_uid":"04:AA:BB:CC"}`)

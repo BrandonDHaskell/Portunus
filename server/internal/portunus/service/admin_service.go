@@ -295,7 +295,7 @@ func (s *AdminService) GetModule(ctx context.Context, moduleID string) (*types.M
 
 // RevokeModule permanently takes a module out of service; its taps become
 // unknown_module and its ID can never be commissioned again. Grants are on
-// doors, so revoking a module changes no member's access.
+// doors, so revoking a module changes no credential's access.
 func (s *AdminService) RevokeModule(ctx context.Context, moduleID, actorUUID string) error {
 	err := s.revokeModule(ctx, moduleID)
 	s.audit(ctx, actorUUID, ActionModuleRevoke, "module", moduleID, err, nil)
@@ -482,11 +482,11 @@ func (s *AdminService) RetireDoor(ctx context.Context, doorID, actorUUID string)
 		details = map[string]any{"revoked_grants": n}
 	}
 	s.audit(ctx, actorUUID, ActionDoorRetire, "door", doorID, err, details)
-	// A member waiting for its first scan that lost its only door goes back
+	// A credential waiting for its first scan that lost its only door goes back
 	// to waiting for one.
 	for _, m := range demoted {
-		recordMemberState(ctx, s.auditStore, actorUUID, m,
-			store.MemberStatePendingPermission, store.MemberStateCreated, stateWhyDoorRetired)
+		recordCredentialState(ctx, s.auditStore, actorUUID, m,
+			store.CredentialStatePendingPermission, store.CredentialStateCreated, stateWhyDoorRetired)
 	}
 	return n, err
 }

@@ -45,7 +45,7 @@ func TestUILists_Paginate(t *testing.T) {
 	ctx := context.Background()
 	for i := range 5 {
 		id := fmt.Sprintf("eeeeeeee-0000-4000-8000-0000000001%02d", i)
-		f.seedActiveMember(id)
+		f.seedActiveCredential(id)
 		f.seedDoor(fmt.Sprintf("door-%d", i))
 		f.discover(fmt.Sprintf("pm-0000000001%02d", i))
 		if err := f.AdminUsers.CreateAdminUser(ctx, "uuid-extra-"+fmt.Sprint(i), fmt.Sprintf("user%d", i), "x", "viewer"); err != nil {
@@ -57,7 +57,7 @@ func TestUILists_Paginate(t *testing.T) {
 		row  *regexp.Regexp
 		want int
 	}{
-		{"/admin/ui/members?limit=2", regexp.MustCompile(`href="/admin/ui/members/([^"/]+)">View`), 7},
+		{"/admin/ui/credentials?limit=2", regexp.MustCompile(`href="/admin/ui/credentials/([^"/]+)">View`), 7},
 		{"/admin/ui/modules?limit=2", regexp.MustCompile(`href="/admin/ui/modules/([^"/]+)">View`), 9},
 		{"/admin/ui/doors?limit=2", regexp.MustCompile(`href="/admin/ui/doors/([^"/]+)">View`), 7},
 		{"/admin/ui/users?limit=2", regexp.MustCompile(`href="/admin/ui/users/([^"/]+)">Edit`), 7},
@@ -85,10 +85,10 @@ func TestUILists_Filters(t *testing.T) {
 		path      string
 		want, not []string
 	}{
-		{"/admin/ui/members?q=" + strings.ToUpper(f.member), []string{f.member}, []string{f.pending}},
-		{"/admin/ui/members?state=created", []string{f.pending}, []string{f.member}},
-		{"/admin/ui/members?state=active", []string{f.member}, []string{f.pending}},
-		{"/admin/ui/members?state=archived", nil, []string{f.member, f.pending}},
+		{"/admin/ui/credentials?q=" + strings.ToUpper(f.credential), []string{f.credential}, []string{f.pending}},
+		{"/admin/ui/credentials?state=created", []string{f.pending}, []string{f.credential}},
+		{"/admin/ui/credentials?state=active", []string{f.credential}, []string{f.pending}},
+		{"/admin/ui/credentials?state=archived", nil, []string{f.credential, f.pending}},
 		{"/admin/ui/modules", []string{"ac-0000000000a1", "ac-0000000000ae"}, []string{"ac-0000000000dd"}},
 		{"/admin/ui/modules?all=1", []string{"ac-0000000000dd"}, nil}, // the old "Show revoked" link
 		{"/admin/ui/modules?state=discovered", []string{"ac-0000000000ae"}, []string{"ac-0000000000a1"}},
@@ -123,10 +123,10 @@ func TestUILists_Filters(t *testing.T) {
 func TestUILists_BadFilters(t *testing.T) {
 	f := newUIFixture(t)
 	for _, p := range []string{
-		"/admin/ui/members?state=bogus", "/admin/ui/members?state=pending_authorization",
+		"/admin/ui/credentials?state=bogus", "/admin/ui/credentials?state=pending_authorization",
 		"/admin/ui/modules?state=bogus", "/admin/ui/modules?type=x",
 		"/admin/ui/doors?state=x", "/admin/ui/users?enabled=maybe",
-		"/admin/ui/members?before=123", "/admin/ui/doors?q=" + strings.Repeat("x", 101),
+		"/admin/ui/credentials?before=123", "/admin/ui/doors?q=" + strings.Repeat("x", 101),
 		"/admin/ui/users?limit=0",
 	} {
 		resp, body := f.getPage(p, f.Admin)
@@ -137,17 +137,17 @@ func TestUILists_BadFilters(t *testing.T) {
 }
 
 // The pending badge counts captures waiting for approval, for sessions that
-// may list members.
+// may list credentials.
 func TestUINav_PendingBadge(t *testing.T) {
 	f := newUIFixture(t)
 	if _, body := f.getPage("/admin/ui/doors", f.Admin); !strings.Contains(body, `id="nav-pending" title="Captures waiting for approval">1<`) {
 		t.Error("admin's nav lacks the pending badge")
 	}
-	noMembers := f.sessionWith([]string{"door.list"}, false)
-	if _, body := f.getPage("/admin/ui/doors", noMembers); strings.Contains(body, `id="nav-pending"`) {
-		t.Error("a session without member.list sees the pending badge")
+	noCredentials := f.sessionWith([]string{"door.list"}, false)
+	if _, body := f.getPage("/admin/ui/doors", noCredentials); strings.Contains(body, `id="nav-pending"`) {
+		t.Error("a session without credential.list sees the pending badge")
 	}
-	if _, err := f.Members.ArchiveMember(context.Background(), f.pending, ""); err != nil {
+	if _, err := f.Credentials.ArchiveCredential(context.Background(), f.pending, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, body := f.getPage("/admin/ui/doors", f.Admin); strings.Contains(body, `id="nav-pending"`) {

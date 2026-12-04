@@ -302,22 +302,22 @@ WHERE door_id = ? AND commissioned_at_ms IS NOT NULL AND revoked_at_ms IS NULL;
 		}
 
 		rows, err := tx.QueryContext(ctx, `
-UPDATE door_authorizations
+UPDATE door_grants
    SET revoked_at_ms = ?, revoked_by_uuid = ?, revoked_reason = 'door_retired'
  WHERE door_id = ? AND revoked_at_ms IS NULL
-RETURNING member_uuid;
+RETURNING credential_id;
 `, now, nullIfEmpty(actorUUID), doorID)
 		if err != nil {
 			return fmt.Errorf("RetireDoor revoke grants: %w", err)
 		}
-		var members []string
+		var credentials []string
 		for rows.Next() {
 			var m string
 			if err := rows.Scan(&m); err != nil {
 				_ = rows.Close()
 				return fmt.Errorf("RetireDoor revoke grants: %w", err)
 			}
-			members = append(members, m)
+			credentials = append(credentials, m)
 		}
 		if err := rows.Err(); err != nil {
 			_ = rows.Close()
@@ -326,8 +326,8 @@ RETURNING member_uuid;
 		if err := rows.Close(); err != nil {
 			return fmt.Errorf("RetireDoor revoke grants: %w", err)
 		}
-		revokedGrants = len(members)
-		if demoted, err = demoteWithoutDoors(ctx, tx, members, now); err != nil {
+		revokedGrants = len(credentials)
+		if demoted, err = demoteWithoutDoors(ctx, tx, credentials, now); err != nil {
 			return err
 		}
 

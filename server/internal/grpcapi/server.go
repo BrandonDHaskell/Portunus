@@ -161,7 +161,7 @@ func (s *Server) ProvisionCredential(ctx context.Context, req *pb.ProvisionCrede
 	}
 
 	return &pb.ProvisionCredentialResponse{
-		CredentialId: resp.MemberUUID,
+		CredentialId: resp.CredentialID,
 		Status:       pbconvert.DomainProvisionStatusToProto(resp.Status),
 		Detail:       resp.Detail,
 	}, nil

@@ -32,17 +32,17 @@ func trimPage[T any](rows []T, limit int, cursorOf func(T) store.ListCursor) ([]
 	return rows, &c
 }
 
-// ListMembersPage returns one page of members matching f, newest first, and
+// ListCredentialsPage returns one page of credentials matching f, newest first, and
 // the cursor for the next page (nil on the last).
-func (s *MemberAccessService) ListMembersPage(ctx context.Context, f store.MemberListFilter) ([]store.MemberAccessRecord, *store.ListCursor, error) {
+func (s *CredentialService) ListCredentialsPage(ctx context.Context, f store.CredentialListFilter) ([]store.CredentialRecord, *store.ListCursor, error) {
 	limit := pageLimit(f.Limit)
 	f.Limit = limit + 1
-	recs, err := s.memberStore.ListMembersPage(ctx, f)
+	recs, err := s.credentialStore.ListCredentialsPage(ctx, f)
 	if err != nil {
-		return nil, nil, fmt.Errorf("list members: %w", err)
+		return nil, nil, fmt.Errorf("list credentials: %w", err)
 	}
-	page, next := trimPage(recs, limit, func(r store.MemberAccessRecord) store.ListCursor {
-		return store.ListCursor{CreatedAtMS: r.CreatedAt.UnixMilli(), ID: r.UUID}
+	page, next := trimPage(recs, limit, func(r store.CredentialRecord) store.ListCursor {
+		return store.ListCursor{CreatedAtMS: r.CreatedAt.UnixMilli(), ID: r.CredentialID}
 	})
 	return page, next, nil
 }

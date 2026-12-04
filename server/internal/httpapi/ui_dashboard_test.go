@@ -33,7 +33,7 @@ func dashboard(t *testing.T, f uiFixture, c *http.Cookie) string {
 	return body
 }
 
-// The fixture's stale reader, strike fault, never-seen PEU, pending member
+// The fixture's stale reader, strike fault, never-seen PEU, pending credential
 // and denials each show, most urgent module first.
 func TestUIDashboard_ShowsWhatIsWrong(t *testing.T) {
 	f := newUIFixture(t)

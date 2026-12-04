@@ -75,36 +75,36 @@ func listError(w http.ResponseWriter, page string, d *UIPageData, err error) {
 	render.render(w, page, d)
 }
 
-// handleUIMembersList serves GET /admin/ui/members.
-func (s *Server) handleUIMembersList(w http.ResponseWriter, r *http.Request) {
-	d := newUIPageData(r, "members")
+// handleUICredentialsList serves GET /admin/ui/credentials.
+func (s *Server) handleUICredentialsList(w http.ResponseWriter, r *http.Request) {
+	d := newUIPageData(r, "credentials")
 	q := r.URL.Query()
 	d.List = &UIList{Filter: q}
 	cur, limit, search, err := listParams(q)
 	var state string
 	if err == nil {
 		states := make([]string, 0, 5)
-		for _, st := range store.MemberStates() {
+		for _, st := range store.CredentialStates() {
 			states = append(states, string(st))
 		}
 		state, err = oneOf(q, "state", states...)
 	}
 	if err != nil {
-		listError(w, "members_list", d, err)
+		listError(w, "credentials_list", d, err)
 		return
 	}
-	recs, next, err := s.memberAccessService.ListMembersPage(r.Context(), store.MemberListFilter{
-		Search: search, State: store.MemberState(state),
+	recs, next, err := s.credentialService.ListCredentialsPage(r.Context(), store.CredentialListFilter{
+		Search: search, State: store.CredentialState(state),
 		Before: cur, Limit: limit,
 	})
 	if err != nil {
-		s.logger.Printf("ui list members: %v", err)
-		d.Flash, d.FlashType = "Failed to load members.", "error"
+		s.logger.Printf("ui list credentials: %v", err)
+		d.Flash, d.FlashType = "Failed to load credentials.", "error"
 	} else {
-		d.Members = memberRecsToInfos(recs)
+		d.Credentials = credentialRecsToInfos(recs)
 		d.List.pageLinks(r, next)
 	}
-	render.render(w, "members_list", d)
+	render.render(w, "credentials_list", d)
 }
 
 // handleUIModulesList serves GET /admin/ui/modules.
@@ -235,15 +235,15 @@ func pendingBadgeFrom(ctx context.Context) int {
 	return n
 }
 
-// uiNavBadges counts pending enrollments for the Members nav link on admin
-// UI page views by sessions that may list members. It runs inside the
+// uiNavBadges counts pending enrollments for the Credentials nav link on admin
+// UI page views by sessions that may list credentials. It runs inside the
 // session middleware, so the session is known; a failed count only hides
 // the badge.
 func (s *Server) uiNavBadges(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method == http.MethodGet && strings.HasPrefix(r.URL.Path, "/admin/ui/") &&
 			!strings.HasPrefix(r.URL.Path, "/admin/ui/static/") && s.dashboardService != nil {
-			if sess := sessionFromContext(r.Context()); sess != nil && !sess.MustChangePW && sess.HasPermission(permissions.MemberList) {
+			if sess := sessionFromContext(r.Context()); sess != nil && !sess.MustChangePW && sess.HasPermission(permissions.CredentialList) {
 				if n, err := s.dashboardService.PendingCount(r.Context()); err == nil && n > 0 {
 					r = r.WithContext(context.WithValue(r.Context(), pendingBadgeKey{}, n))
 				}

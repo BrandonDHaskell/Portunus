@@ -42,7 +42,7 @@ func (s *AccessLogService) List(ctx context.Context, q types.AccessLogQuery) (ty
 	// One row past the page says whether an older page exists, without a COUNT.
 	recs, err := s.events.ListEvents(ctx, store.AccessEventFilter{
 		Granted: q.Granted, Since: q.Since, Until: q.Until,
-		DoorID: q.DoorID, ModuleID: q.ModuleID, MemberUUID: q.MemberUUID, Reason: q.Reason,
+		DoorID: q.DoorID, ModuleID: q.ModuleID, CredentialID: q.CredentialID, Reason: q.Reason,
 		Before: q.Before, Limit: limit + 1,
 	})
 	if err != nil {
@@ -66,9 +66,9 @@ func (s *AccessLogService) List(ctx context.Context, q types.AccessLogQuery) (ty
 		page.Entries = append(page.Entries, types.AccessLogEntry{
 			ID: r.ID, ReceivedAt: r.ReceivedAt,
 			DoorID: r.DoorID, DoorName: doorNames[r.DoorID],
-			ModuleID:   r.ModuleID,
-			MemberUUID: r.MemberUUID,
-			Granted:    r.Granted, Reason: r.Reason,
+			ModuleID:     r.ModuleID,
+			CredentialID: r.CredentialID,
+			Granted:      r.Granted, Reason: r.Reason,
 		})
 	}
 	return page, nil

@@ -31,7 +31,7 @@ type UIDashboard struct {
 	// ModulesNeedingAttention counts modules not in the OK state.
 	ModulesNeedingAttention int
 
-	ShowPending  bool // member.list
+	ShowPending  bool // credential.list
 	PendingCount int
 
 	ShowDenials   bool // access_log.list
@@ -88,7 +88,7 @@ func (s *Server) handleUIDashboard(w http.ResponseWriter, r *http.Request) {
 				}
 			}
 		}
-		if sess.HasPermission(permissions.MemberList) {
+		if sess.HasPermission(permissions.CredentialList) {
 			dash.ShowPending = true
 			if n, err := ds.PendingCount(ctx); err != nil {
 				unavailable("Pending enrollments", err)

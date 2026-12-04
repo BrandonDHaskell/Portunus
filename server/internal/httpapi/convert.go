@@ -58,7 +58,7 @@ func provisionRequestFromProto(p *pb.ProvisionCredentialRequest) types.Provision
 
 func provisionResponseToProto(r types.ProvisionCredentialResponse) *pb.ProvisionCredentialResponse {
 	return &pb.ProvisionCredentialResponse{
-		CredentialId: r.MemberUUID,
+		CredentialId: r.CredentialID,
 		Status:       pbconvert.DomainProvisionStatusToProto(r.Status),
 		Detail:       r.Detail,
 	}

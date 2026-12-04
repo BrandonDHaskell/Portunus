@@ -20,8 +20,8 @@ CREATE TABLE "access_events" (
 
   policy_version INTEGER,
   decided_at_ms  INTEGER NOT NULL
-, member_uuid TEXT
-  REFERENCES member_access(uuid) ON DELETE SET NULL);
+, credential_id TEXT
+  REFERENCES credentials(credential_id) ON DELETE SET NULL);
 CREATE TABLE admin_users (
   uuid             TEXT    PRIMARY KEY,
   username         TEXT    NOT NULL UNIQUE,
@@ -36,7 +36,7 @@ CREATE TABLE "audit_log" (
   occurred_at_ms INTEGER NOT NULL,
   actor_uuid     TEXT,
   actor_type     TEXT    NOT NULL DEFAULT 'system'
-                         CHECK (actor_type IN ('admin', 'member', 'system', 'cli')),
+                         CHECK (actor_type IN ('admin', 'credential', 'system', 'cli')),
   action         TEXT    NOT NULL,
   resource_type  TEXT,
   resource_id    TEXT,
@@ -44,9 +44,9 @@ CREATE TABLE "audit_log" (
   ip_address     TEXT,
   result         TEXT    NOT NULL DEFAULT 'success' CHECK (result IN ('success', 'failure'))
 );
-CREATE TABLE door_authorizations (
-  authorization_id INTEGER PRIMARY KEY AUTOINCREMENT,
-  member_uuid      TEXT    NOT NULL REFERENCES member_access(uuid) ON DELETE CASCADE,
+CREATE TABLE door_grants (
+  grant_id INTEGER PRIMARY KEY AUTOINCREMENT,
+  credential_id      TEXT    NOT NULL REFERENCES credentials(credential_id) ON DELETE CASCADE,
   door_id          TEXT    NOT NULL REFERENCES doors(door_id),
   granted_at_ms    INTEGER NOT NULL,
   granted_by_uuid  TEXT,
@@ -54,7 +54,7 @@ CREATE TABLE door_authorizations (
   revoked_at_ms    INTEGER,
   revoked_by_uuid  TEXT
 , revoked_reason TEXT
-  CHECK (revoked_reason IS NULL OR revoked_reason IN ('account', 'member_archived', 'door_retired')));
+  CHECK (revoked_reason IS NULL OR revoked_reason IN ('account', 'credential_archived', 'door_retired')));
 CREATE TABLE doors (
   door_id TEXT PRIMARY KEY,
   name TEXT NOT NULL,
@@ -62,8 +62,8 @@ CREATE TABLE doors (
   created_at_ms INTEGER NOT NULL,
   updated_at_ms INTEGER NOT NULL
 , retired_at_ms INTEGER, retired_by_uuid TEXT);
-CREATE TABLE member_access (
-  uuid                  TEXT    PRIMARY KEY,
+CREATE TABLE credentials (
+  credential_id         TEXT    PRIMARY KEY,
   credential_hash       BLOB    NOT NULL UNIQUE CHECK (length(credential_hash) = 32),
   lifecycle_state       TEXT    NOT NULL DEFAULT 'created'
                                 CHECK (lifecycle_state IN
@@ -77,7 +77,7 @@ CREATE TABLE member_access (
   last_access_at_ms     INTEGER,
   created_at_ms         INTEGER NOT NULL,
   created_by_uuid       TEXT,
-  sponsored_by_uuid     TEXT,
+  sponsored_by_credential_id     TEXT,
   enrolled_at_module_id TEXT,
   archived_at_ms        INTEGER,
   archived_by_uuid      TEXT,
@@ -139,7 +139,7 @@ CREATE TABLE sessions (
 CREATE INDEX idx_access_credential_time
   ON access_events(credential_hash, received_at_ms);
 CREATE INDEX idx_access_events_door   ON access_events(door_id);
-CREATE INDEX idx_access_events_member ON access_events(member_uuid);
+CREATE INDEX idx_access_events_credential ON access_events(credential_id);
 CREATE INDEX idx_access_events_module ON access_events(module_id);
 CREATE INDEX idx_access_events_received
   ON access_events(received_at_ms);
@@ -151,19 +151,19 @@ CREATE INDEX idx_audit_log_resource_time
   ON audit_log(resource_type, resource_id, occurred_at_ms, id);
 CREATE INDEX idx_audit_log_time
   ON audit_log(occurred_at_ms, id);
-CREATE INDEX idx_door_auth_active
-  ON door_authorizations(door_id, member_uuid)
+CREATE INDEX idx_door_grant_active
+  ON door_grants(door_id, credential_id)
   WHERE revoked_at_ms IS NULL;
-CREATE INDEX idx_door_auth_expires
-  ON door_authorizations(expires_at_ms)
+CREATE INDEX idx_door_grant_expires
+  ON door_grants(expires_at_ms)
   WHERE revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL;
-CREATE UNIQUE INDEX uidx_door_auth_active_grant
-  ON door_authorizations(member_uuid, door_id)
+CREATE UNIQUE INDEX uidx_door_grant_active_grant
+  ON door_grants(credential_id, door_id)
   WHERE revoked_at_ms IS NULL;
-CREATE INDEX idx_member_access_state
-  ON member_access(lifecycle_state, state_changed_at_ms);
-CREATE INDEX idx_member_access_state_expires
-  ON member_access(expires_at_ms)
+CREATE INDEX idx_credential_access_state
+  ON credentials(lifecycle_state, state_changed_at_ms);
+CREATE INDEX idx_credential_access_state_expires
+  ON credentials(expires_at_ms)
   WHERE lifecycle_state IN ('active', 'pending_permission_assignment')
     AND expires_at_ms IS NOT NULL;
 CREATE INDEX idx_heartbeats_module_time
@@ -234,8 +234,8 @@ END;
 
 -- Default console roles and their permissions.
 INSERT INTO roles (role_id, name, description, is_system, created_at_ms, updated_at_ms) VALUES ('admin', 'Administrator', 'Full system access. All permissions granted.', 1, CAST(strftime('%s','now') AS INTEGER) * 1000, CAST(strftime('%s','now') AS INTEGER) * 1000);
-INSERT INTO roles (role_id, name, description, is_system, created_at_ms, updated_at_ms) VALUES ('operator', 'Operator', 'Day-to-day operations: provision members, grant and revoke module access.', 1, CAST(strftime('%s','now') AS INTEGER) * 1000, CAST(strftime('%s','now') AS INTEGER) * 1000);
-INSERT INTO roles (role_id, name, description, is_system, created_at_ms, updated_at_ms) VALUES ('viewer', 'Viewer', 'Read-only access to members, modules, and audit log.', 1, CAST(strftime('%s','now') AS INTEGER) * 1000, CAST(strftime('%s','now') AS INTEGER) * 1000);
+INSERT INTO roles (role_id, name, description, is_system, created_at_ms, updated_at_ms) VALUES ('operator', 'Operator', 'Day-to-day operations: provision credentials, grant and revoke module access.', 1, CAST(strftime('%s','now') AS INTEGER) * 1000, CAST(strftime('%s','now') AS INTEGER) * 1000);
+INSERT INTO roles (role_id, name, description, is_system, created_at_ms, updated_at_ms) VALUES ('viewer', 'Viewer', 'Read-only access to credentials, modules, and audit log.', 1, CAST(strftime('%s','now') AS INTEGER) * 1000, CAST(strftime('%s','now') AS INTEGER) * 1000);
 
 INSERT INTO role_permissions (role_id, permission, granted_at_ms) VALUES
   ('admin', 'access_log.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
@@ -247,18 +247,18 @@ INSERT INTO role_permissions (role_id, permission, granted_at_ms) VALUES
   ('admin', 'door.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'door.register', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'door.retire', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'door_auth.grant', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'door_auth.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'door_auth.revoke', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'member.activate', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'member.archive', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'member.disable', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'member.edit', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'member.enroll', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'member.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'member.reactivate', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'member.restore', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('admin', 'member.view', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'door_grant.grant', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'door_grant.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'door_grant.revoke', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'credential.activate', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'credential.archive', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'credential.disable', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'credential.edit', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'credential.enroll', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'credential.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'credential.reactivate', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'credential.restore', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('admin', 'credential.view', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'module.edit', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'module.get', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('admin', 'module.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
@@ -272,23 +272,23 @@ INSERT INTO role_permissions (role_id, permission, granted_at_ms) VALUES
   ('operator', 'access_log.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'audit_log.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'door.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'door_auth.grant', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'door_auth.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'door_auth.revoke', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'member.activate', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'member.disable', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'member.edit', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'member.enroll', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'member.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'member.reactivate', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('operator', 'member.view', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'door_grant.grant', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'door_grant.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'door_grant.revoke', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'credential.activate', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'credential.disable', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'credential.edit', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'credential.enroll', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'credential.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'credential.reactivate', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('operator', 'credential.view', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'module.get', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('operator', 'module.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('viewer', 'audit_log.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('viewer', 'door.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('viewer', 'door_auth.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('viewer', 'member.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
-  ('viewer', 'member.view', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('viewer', 'door_grant.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('viewer', 'credential.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
+  ('viewer', 'credential.view', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('viewer', 'module.get', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('viewer', 'module.list', CAST(strftime('%s','now') AS INTEGER) * 1000),
   ('viewer', 'role.list', CAST(strftime('%s','now') AS INTEGER) * 1000);

@@ -10,13 +10,13 @@ import (
 )
 
 type logEvent struct {
-	ID         int64  `json:"id"`
-	DoorID     string `json:"door_id"`
-	DoorName   string `json:"door_name"`
-	ModuleID   string `json:"module_id"`
-	MemberUUID string `json:"member_uuid"`
-	Granted    bool   `json:"granted"`
-	Reason     string `json:"reason"`
+	ID           int64  `json:"id"`
+	DoorID       string `json:"door_id"`
+	DoorName     string `json:"door_name"`
+	ModuleID     string `json:"module_id"`
+	CredentialID string `json:"credential_id"`
+	Granted      bool   `json:"granted"`
+	Reason       string `json:"reason"`
 }
 
 type logPage struct {
@@ -45,37 +45,37 @@ func reasons(evs []logEvent) []string {
 	return out
 }
 
-// A member's history survives a reissued card: every decision about them is
+// A credential's history survives a reissued card: every decision about them is
 // attributed to them, granted or denied, and the old card's later use is not.
 func TestAccessLog_AttributesAcrossReissue(t *testing.T) {
 	f := newUIFixture(t)
 	ctx := context.Background()
-	// The fixture already granted f.member at the front door and denied them
+	// The fixture already granted f.credential at the front door and denied them
 	// at the rear door, where they have no grant.
-	f.enroll(f.member, "04:BB:CC:DD") // card reissued; the old one is now nobody's
+	f.enroll(f.credential, "04:BB:CC:DD") // card reissued; the old one is now nobody's
 	f.decide("ac-0000000000a1", "04:BB:CC:DD")
 	f.decide("ac-0000000000a1", "04:A3:2B:1C") // the old card
-	if err := f.Members.SetEnabled(ctx, f.member, false); err != nil {
+	if err := f.Credentials.SetEnabled(ctx, f.credential, false); err != nil {
 		t.Fatal(err)
 	}
 	f.decide("ac-0000000000a1", "04:BB:CC:DD")
 
-	got := f.accessLog(t, url.Values{"member": {f.member}})
-	want := []string{"member_disabled", "credential_allowed", "credential_not_authorized", "credential_allowed"}
+	got := f.accessLog(t, url.Values{"credential": {f.credential}})
+	want := []string{"credential_disabled", "credential_allowed", "credential_not_authorized", "credential_allowed"}
 	if strings.Join(reasons(got.Events), " ") != strings.Join(want, " ") {
-		t.Errorf("member's events = %v, want %v", reasons(got.Events), want)
+		t.Errorf("credential's events = %v, want %v", reasons(got.Events), want)
 	}
 	for _, e := range got.Events {
-		if e.MemberUUID != f.member {
-			t.Errorf("event %d attributed to %q", e.ID, e.MemberUUID)
+		if e.CredentialID != f.credential {
+			t.Errorf("event %d attributed to %q", e.ID, e.CredentialID)
 		}
 	}
 
 	all := f.accessLog(t, url.Values{"reason": {"credential_not_found"}})
 	var oldCard int
 	for _, e := range all.Events {
-		if e.MemberUUID != "" {
-			t.Errorf("an unknown card's event is attributed to %q", e.MemberUUID)
+		if e.CredentialID != "" {
+			t.Errorf("an unknown card's event is attributed to %q", e.CredentialID)
 		}
 		if e.ModuleID == "ac-0000000000a1" {
 			oldCard++
@@ -99,7 +99,7 @@ func TestAccessLog_Filters(t *testing.T) {
 		{"result granted", url.Values{"result": {"granted"}}, []string{"credential_allowed"}},
 		{"result denied", url.Values{"result": {"denied"}}, []string{"credential_not_authorized", "credential_not_found"}},
 		{"reason", url.Values{"reason": {"credential_not_found"}}, []string{"credential_not_found"}},
-		{"door and member", url.Values{"door": {"front"}, "member": {f.member}}, []string{"credential_allowed"}},
+		{"door and credential", url.Values{"door": {"front"}, "credential": {f.credential}}, []string{"credential_allowed"}},
 		{"until before every event", url.Values{"until": {"2001-01-01"}}, nil},
 		{"since long ago", url.Values{"since": {"2001-01-01"}}, []string{"credential_not_authorized", "credential_not_found", "credential_allowed"}},
 	} {
@@ -109,7 +109,7 @@ func TestAccessLog_Filters(t *testing.T) {
 	}
 
 	e := f.accessLog(t, url.Values{"door": {"front"}, "result": {"granted"}}).Events
-	if len(e) != 1 || e[0].DoorName != "Front Door" || e[0].MemberUUID != f.member {
+	if len(e) != 1 || e[0].DoorName != "Front Door" || e[0].CredentialID != f.credential {
 		t.Errorf("resolved names: %+v", e)
 	}
 }
@@ -179,7 +179,7 @@ func TestAccessLog_FollowsPermission(t *testing.T) {
 		t.Fatal(err)
 	}
 	viewer, operator := f.loginAs("victor"), f.loginAs("olivia")
-	pages := []string{"/admin/ui/members/" + f.member, "/admin/ui/doors/front", "/admin/ui/modules/ac-0000000000a1"}
+	pages := []string{"/admin/ui/credentials/" + f.credential, "/admin/ui/doors/front", "/admin/ui/modules/ac-0000000000a1"}
 
 	for _, p := range pages {
 		if _, body := f.getPage(p, viewer); strings.Contains(body, `id="recent-activity"`) {
@@ -204,9 +204,9 @@ func TestAccessLog_FollowsPermission(t *testing.T) {
 func TestAccessLog_Panels(t *testing.T) {
 	f := newUIFixture(t)
 	for _, tt := range []struct{ page, logLink, want string }{
-		{"/admin/ui/members/" + f.member, "member=" + f.member, "Card not authorized for this door"},
+		{"/admin/ui/credentials/" + f.credential, "credential=" + f.credential, "Card not authorized for this door"},
 		{"/admin/ui/doors/front", "door=front", "Card is not enrolled"},
-		{"/admin/ui/modules/ac-0000000000e1", "module=ac-0000000000e1", f.member},
+		{"/admin/ui/modules/ac-0000000000e1", "module=ac-0000000000e1", f.credential},
 	} {
 		_, body := f.getPage(tt.page, f.Admin)
 		panel := section(t, body, "recent-activity")
@@ -214,9 +214,9 @@ func TestAccessLog_Panels(t *testing.T) {
 			t.Errorf("%s panel lacks %q or %q", tt.page, tt.logLink, tt.want)
 		}
 	}
-	// The dashboard's denials identify the member.
-	if d := section(t, dashboard(t, f, f.Admin), "recent-denials"); !strings.Contains(d, f.member) {
-		t.Error("dashboard denials do not identify the member")
+	// The dashboard's denials identify the credential.
+	if d := section(t, dashboard(t, f, f.Admin), "recent-denials"); !strings.Contains(d, f.credential) {
+		t.Error("dashboard denials do not identify the credential")
 	}
 }
 

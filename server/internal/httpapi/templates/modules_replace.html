@@ -11,7 +11,7 @@
   <ul>
     <li>The module you choose is commissioned {{if .DoorID}}on <strong>{{if $.Door}}{{$.Door.Name}}{{else}}{{.DoorID}}{{end}}</strong>{{else}}at <strong>{{.Location}}</strong>{{end}}, as {{if eq .ModuleType "provisioning_enrollment_unit"}}a PEU{{else}}an access control unit{{end}}{{if .DisplayName}} named <strong>{{.DisplayName}}</strong>{{end}}.</li>
     <li><span class="font-mono">{{.ModuleID}}</span> is <strong>revoked permanently</strong>: it is never trusted again and its ID cannot be reused.</li>
-    {{if .DoorID}}<li>Nobody's access changes: grants belong to the door, so every member who could open it through this module opens it through the new one.</li>{{end}}
+    {{if .DoorID}}<li>Nobody's access changes: grants belong to the door, so every credential that could open it through this module opens it through the new one.</li>{{end}}
     <li>Both changes happen together: if either fails, neither happens.</li>
   </ul>
 </div>

@@ -9,7 +9,7 @@ type AuditLogEntry struct {
 	OccurredAt time.Time `json:"occurred_at"`
 
 	ActorUUID     string `json:"actor_uuid,omitempty"`
-	ActorType     string `json:"actor_type"`               // admin, member or system
+	ActorType     string `json:"actor_type"`               // admin, credential or system
 	ActorUsername string `json:"actor_username,omitempty"` // for an admin actor
 
 	Action       string `json:"action"`
@@ -17,9 +17,9 @@ type AuditLogEntry struct {
 	ResourceID   string `json:"resource_id,omitempty"`
 	ResourceName string `json:"resource_name,omitempty"` // door or role name, module display name, username
 
-	// MemberUUID names the member a door grant entry is about (its
-	// resource is the door; the member is in Details).
-	MemberUUID string `json:"member_uuid,omitempty"`
+	// CredentialID names the credential a door grant entry is about (its
+	// resource is the door; the credential is in Details).
+	CredentialID string `json:"credential_id,omitempty"`
 
 	Result  string `json:"result"`
 	Details string `json:"details,omitempty"` // as recorded: JSON for most actions, plain text for some older ones
@@ -36,8 +36,8 @@ type AuditCursor struct {
 type AuditLogQuery struct {
 	ActorUUID string
 	Action    string
-	// ResourceType and ResourceID match the entry's resource. "member"
-	// also matches the expiry worker's "member_access" entries.
+	// ResourceType and ResourceID match the entry's resource. "credential"
+	// also matches the expiry worker's "credentials" entries.
 	ResourceType string
 	ResourceID   string
 	// SubjectKind and SubjectID select a History panel's entries, which

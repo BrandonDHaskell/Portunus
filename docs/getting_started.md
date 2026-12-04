@@ -295,7 +295,7 @@ Or via the API — see [Change the bootstrap password](setup_server.md#change-th
 
 ### 7. Register the door
 
-Members are granted access to doors, so create the door the module will open. You commission the module onto the door once it first reports in (step 12); its ID comes from its chip, so there is nothing to choose.
+Credentials are granted access to doors, so create the door the module will open. You commission the module onto the door once it first reports in (step 12); its ID comes from its chip, so there is nothing to choose.
 
 ```bash
 curl -s -c /tmp/portunus-cookies.txt \
@@ -385,8 +385,8 @@ The door and type are fixed from then on; see [Register an access module](setup_
 
 With the system running:
 
-- **Enroll members and cards**: use the admin UI at `/admin/ui/`, a PEU, or `POST /admin/v1/members/{member_uuid}/credential`
-- **Authorize members**: grant specific members access to specific doors on the door's page in the admin UI or via `POST /admin/v1/doors/{door_id}/authorizations`
+- **Enroll credentials and cards**: use the admin UI at `/admin/ui/`, a PEU, or `POST /admin/v1/credentials/{credential_id}/credential`
+- **Authorize credentials**: grant specific credentials access to specific doors on the door's page in the admin UI or via `POST /admin/v1/doors/{door_id}/grants`
 - **Watch the system**: the admin UI's dashboard shows module health, pending enrollments and recent denials, and warns when door decisions are not being recorded; the access log and audit log pages show every door decision and console action
 - **Deploy to a Raspberry Pi**: see [Running as a systemd service](setup_server.md#running-as-a-systemd-service) and [CI/CD pipeline](ci_cd_pipeline.md)
 - **Add more modules**: repeat steps 9 to 12 for each board (and step 7 for a new door); each board brings its own ID. Several modules can share one door; a grant on the door covers all of them

@@ -37,11 +37,11 @@ func TestAuditDetailFields(t *testing.T) {
 		t.Errorf("display name field = %+v", f)
 	}
 
-	// A failure reason reads as words; a member UUID is marked for linking.
+	// A failure reason reads as words; a credential UUID is marked for linking.
 	fields, _ = auditDetailFields(types.AuditLogEntry{
-		Details: `{"reason":"member_not_approved","member_uuid":"m-1"}`,
+		Details: `{"reason":"credential_not_approved","credential_id":"m-1"}`,
 	})
-	if fields[0].Key != "Member" || fields[0].MemberUUID != "m-1" || fields[1].Value != "Member not approved" {
+	if fields[0].Key != "Credential" || fields[0].CredentialID != "m-1" || fields[1].Value != "Credential not approved" {
 		t.Errorf("fields = %+v", fields)
 	}
 
@@ -55,7 +55,7 @@ func TestAuditDetailFields(t *testing.T) {
 	if got := detailValue(nil); got != "—" {
 		t.Errorf("null = %q", got)
 	}
-	if got := detailValue([]any{"door.list", "member.list"}); got != "door.list, member.list" {
+	if got := detailValue([]any{"door.list", "credential.list"}); got != "door.list, credential.list" {
 		t.Errorf("list = %q", got)
 	}
 	if got := detailValue([]any{}); got != "none" {

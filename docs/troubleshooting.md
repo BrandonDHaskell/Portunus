@@ -271,10 +271,10 @@ See [Change the bootstrap password](setup_server.md#change-the-bootstrap-passwor
 Work through these in order:
 
 1. The module is not commissioned — check `"known"` in the heartbeat response (see [Heartbeat shows `"known": false`](#heartbeat-shows-known-false)).
-2. The card is not attached to any member (`credential_not_found`): attach it with `POST /admin/v1/members/{member_uuid}/credential` or in the admin UI under **Members**.
-3. The member has no door at all yet (`member_created`): grant it one with `POST /admin/v1/doors/{door_id}/authorizations` or in the admin UI (**Members → Waiting for a door**). There is no approval step.
-4. The member has no authorization for this module's door (`credential_not_authorized`): add one the same way. A PEU (`module_not_access_point`), a module with no door (`module_unassigned`) or a retired door (`door_retired`) never grants.
-5. The member is disabled, inactive (its hard expiry or inactivity limit passed: `member_inactive`) or archived, or the authorization was revoked or has expired: the `reason` in the access response names which. An inactive member is brought back with **Reactivate** on its page (or `POST /admin/v1/members/{member_uuid}/reactivate`); after a hard expiry choose a new expiry or no expiry. An archived member is brought back with **Restore** (`POST /admin/v1/members/{member_uuid}/restore`, admin only), which gives back the doors its archiving revoked. Neither can be given new doors until then.
+2. The card is not attached to any credential (`credential_not_found`): attach it with `POST /admin/v1/credentials/{credential_id}/credential` or in the admin UI under **Credentials**.
+3. The credential has no door at all yet (`credential_created`): grant it one with `POST /admin/v1/doors/{door_id}/grants` or in the admin UI (**Credentials → Waiting for a door**). There is no approval step.
+4. The credential has no authorization for this module's door (`credential_not_authorized`): add one the same way. A PEU (`module_not_access_point`), a module with no door (`module_unassigned`) or a retired door (`door_retired`) never grants.
+5. The credential is disabled, inactive (its hard expiry or inactivity limit passed: `credential_inactive`) or archived, or the authorization was revoked or has expired: the `reason` in the access response names which. An inactive credential is brought back with **Reactivate** on its page (or `POST /admin/v1/credentials/{credential_id}/reactivate`); after a hard expiry choose a new expiry or no expiry. An archived credential is brought back with **Restore** (`POST /admin/v1/credentials/{credential_id}/restore`, admin only), which gives back the doors its archiving revoked. Neither can be given new doors until then.
 6. The credential-hash secret changed after the card was enrolled: every stored hash then stops matching, and the card must be enrolled again.
 7. While debugging setup only, `PORTUNUS_ALLOW_ALL=true` grants everything; it bypasses credential matching, so a pass with it proves nothing about real access control.
 
@@ -282,13 +282,13 @@ Work through these in order:
 
 ### The PEU refuses every sponsor (`SPONSOR_NOT_ACTIVE`)
 
-Only an `active` member can sponsor at a PEU, and a member becomes active at its first successful scan at a door. On a new database no member is active yet, so the first sponsor has to come from the console:
+Only an `active` credential can sponsor at a PEU, and a credential becomes active at its first successful scan at a door. On a new database no credential is active yet, so the first sponsor has to come from the console:
 
-1. Create the member in the web UI (**Members**, then **+ Provision Member**) and attach its card's UID.
+1. Create the credential in the web UI (**Credentials**, then **+ Provision Credential**) and attach its card's UID.
 2. Grant it a door on its page. It is now `pending_permission_assignment`.
-3. Press **Activate** on its page (or `POST /admin/v1/members/{member_uuid}/activate`; needs `member.activate`, held by admin and operator).
+3. Press **Activate** on its page (or `POST /admin/v1/credentials/{credential_id}/activate`; needs `credential.activate`, held by admin and operator).
 
-The member can sponsor at once. A scan at its door would also activate it. The PEU shows `PEU_RESULT_UNAUTHORIZED` for this refusal; the server's audit log names it (`member.sponsor_enroll` with `sponsor_not_active`).
+The credential can sponsor at once. A scan at its door would also activate it. The PEU shows `PEU_RESULT_UNAUTHORIZED` for this refusal; the server's audit log names it (`credential.sponsor_enroll` with `sponsor_not_active`).
 
 ### `unknown_module` in access responses
 
@@ -352,4 +352,4 @@ Modules need it with TLS: set `PORTUNUS_TLS_CERT_FILE` and `PORTUNUS_TLS_KEY_FIL
 
 ### gRPC HMAC verification fails
 
-The gRPC path signs a canonical projection of the request fields (for example `access|{module_id}|{credential_id}|{nonce_hex}|{requested_at}`), not the protobuf bytes, and sends the signature as `x-portunus-sig` metadata. The HTTP path signs the raw body instead. The same `PORTUNUS_HMAC_SECRET` is used for both HTTP and gRPC: confirm the values match on both sides (see [`missing_signature` / HTTP 401](#missing_signature--http-401-on-device-requests) above).
+The gRPC path signs a canonical projection of the request fields (for example `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}`), not the protobuf bytes, and sends the signature as `x-portunus-sig` metadata. The HTTP path signs the raw body instead. The same `PORTUNUS_HMAC_SECRET` is used for both HTTP and gRPC: confirm the values match on both sides (see [`missing_signature` / HTTP 401](#missing_signature--http-401-on-device-requests) above).

@@ -122,14 +122,14 @@ func scanAuditRows(rows *sql.Rows) ([]store.AuditEntry, error) {
 }
 
 // auditSubjectConds are the fixed conditions for each History subject; the
-// subject's ID is bound to every ?. A door grant's member is only in its
+// subject's ID is bound to every ?. A door grant's credential is only in its
 // details, and older entries for console accounts hold plain text there, so
 // the JSON is read only when it is valid (CASE guarantees the order).
 var auditSubjectConds = map[string]string{
-	store.AuditSubjectMember: `((resource_type IN ('member', 'member_access') AND resource_id = ?)
-    OR (resource_type = 'door_authorization'
-        AND CASE WHEN json_valid(details) THEN json_extract(details, '$.member_uuid') END = ?))`,
-	store.AuditSubjectDoor:      `(resource_type IN ('door', 'door_authorization') AND resource_id = ?)`,
+	store.AuditSubjectCredential: `((resource_type IN ('credential', 'credentials') AND resource_id = ?)
+    OR (resource_type = 'door_grant'
+        AND CASE WHEN json_valid(details) THEN json_extract(details, '$.credential_id') END = ?))`,
+	store.AuditSubjectDoor:      `(resource_type IN ('door', 'door_grant') AND resource_id = ?)`,
 	store.AuditSubjectModule:    `(resource_type = 'module' AND resource_id = ?)`,
 	store.AuditSubjectAdminUser: `(resource_type = 'admin_user' AND resource_id = ?)`,
 	store.AuditSubjectRole:      `(resource_type = 'role' AND resource_id = ?)`,

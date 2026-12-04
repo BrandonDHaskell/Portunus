@@ -50,11 +50,11 @@ func wantAudit(t *testing.T, got []store.AuditEntry, i int, action, resourceID, 
 	return d
 }
 
-func TestAudit_MemberLifecycle(t *testing.T) {
+func TestAudit_CredentialLifecycle(t *testing.T) {
 	conn, w := openSvcTestDB(t)
-	ma := sqlitestore.NewMemberAccessStore(conn, w)
+	ma := sqlitestore.NewCredentialStore(conn, w)
 	audit := sqlitestore.NewAuditStore(conn, w)
-	svc := service.NewMemberAccessService(ma, audit)
+	svc := service.NewCredentialService(ma, audit)
 	ctx := service.WithRequestIP(context.Background(), "10.1.2.3:5555")
 	hash := service.HashCardUID([]byte{0x04, 0x99}, []byte("s"))
 
@@ -62,30 +62,30 @@ func TestAudit_MemberLifecycle(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	m := rec.UUID
+	m := rec.CredentialID
 	_, _ = svc.Enroll(ctx, "adm", hash, nil, nil) // duplicate: refused
 	exp := time.Date(2030, 1, 1, 0, 0, 0, 0, time.UTC)
-	_ = svc.UpdateMemberPolicy(ctx, m, &exp, intPtr(60), "adm")
+	_ = svc.UpdateCredentialPolicy(ctx, m, &exp, intPtr(60), "adm")
 	_ = svc.Disable(ctx, m, "adm")
 	_ = svc.Enable(ctx, m, "adm")
 	_, _ = svc.Archive(ctx, m, "adm")
-	_ = svc.Disable(ctx, "no-such-member", "adm")
+	_ = svc.Disable(ctx, "no-such-credential", "adm")
 
 	got := auditTrail(t, audit)
-	wantAudit(t, got, 0, "member.create", m, "adm", "success")
-	if d := wantAudit(t, got, 1, "member.create", "", "adm", "failure"); d["reason"] != "duplicate_credential_pending" {
+	wantAudit(t, got, 0, "credential.create", m, "adm", "success")
+	if d := wantAudit(t, got, 1, "credential.create", "", "adm", "failure"); d["reason"] != "duplicate_credential_pending" {
 		t.Errorf("duplicate enroll reason = %v", d["reason"])
 	}
-	if d := wantAudit(t, got, 2, "member.policy_update", m, "adm", "success"); d["expires_at"] != "2030-01-01T00:00:00Z" {
+	if d := wantAudit(t, got, 2, "credential.policy_update", m, "adm", "success"); d["expires_at"] != "2030-01-01T00:00:00Z" {
 		t.Errorf("policy details = %v", d)
 	}
-	wantAudit(t, got, 3, "member.disable", m, "adm", "success")
-	wantAudit(t, got, 4, "member.enable", m, "adm", "success")
-	if d := wantAudit(t, got, 5, "member.archive", m, "adm", "success"); d["revoked_grants"] != float64(0) {
+	wantAudit(t, got, 3, "credential.disable", m, "adm", "success")
+	wantAudit(t, got, 4, "credential.enable", m, "adm", "success")
+	if d := wantAudit(t, got, 5, "credential.archive", m, "adm", "success"); d["revoked_grants"] != float64(0) {
 		t.Errorf("archive details = %v", d)
 	}
-	if d := wantAudit(t, got, 6, "member.disable", "no-such-member", "adm", "failure"); d["reason"] != "member_not_found" {
-		t.Errorf("unknown member reason = %v", d["reason"])
+	if d := wantAudit(t, got, 6, "credential.disable", "no-such-credential", "adm", "failure"); d["reason"] != "credential_not_found" {
+		t.Errorf("unknown credential reason = %v", d["reason"])
 	}
 
 	hashHex := hex.EncodeToString(hash)
@@ -181,15 +181,15 @@ func TestAudit_SessionRevocations(t *testing.T) {
 
 func TestAudit_AutomaticExpiry(t *testing.T) {
 	conn, w := openSvcTestDB(t)
-	ma := sqlitestore.NewMemberAccessStore(conn, w)
+	ma := sqlitestore.NewCredentialStore(conn, w)
 	audit := sqlitestore.NewAuditStore(conn, w)
 	ctx := context.Background()
 	past := time.Now().Add(-time.Hour)
-	// Only a member that can open doors expires: give each one.
+	// Only a credential that can open doors expires: give each one.
 	seedDoor(t, conn, "front")
-	doors := sqlitestore.NewDoorAuthorizationStore(conn, w)
+	doors := sqlitestore.NewDoorGrantStore(conn, w)
 	for _, id := range []string{"m-exp", "m-exp2"} {
-		if err := ma.CreateMember(ctx, id, "", testHash(id), &past, nil); err != nil {
+		if err := ma.CreateCredential(ctx, id, "", testHash(id), &past, nil); err != nil {
 			t.Fatal(err)
 		}
 		if _, err := doors.GrantAuthorization(ctx, id, "front", "", nil); err != nil {
@@ -203,16 +203,16 @@ func TestAudit_AutomaticExpiry(t *testing.T) {
 	eventually(t, "expiry recorded", func() bool { return len(auditTrail(t, audit)) >= 2 })
 	ew.Stop()
 
-	// One entry per member, naming them, so it shows in their History.
+	// One entry per credential, naming them, so it shows in their History.
 	got := auditTrail(t, audit)
 	if len(got) != 2 {
-		t.Fatalf("%d expiry entries, want one per member: %+v", len(got), got)
+		t.Fatalf("%d expiry entries, want one per credential: %+v", len(got), got)
 	}
 	for i, id := range []string{"m-exp", "m-exp2"} {
 		e := got[i]
 		var d map[string]any
 		_ = json.Unmarshal([]byte(e.Details), &d)
-		if e.Action != "member.expire" || e.ActorType != store.ActorTypeSystem || e.ResourceID != id || e.ResourceType != "member" || d["reason"] != "hard_deadline" {
+		if e.Action != "credential.expire" || e.ActorType != store.ActorTypeSystem || e.ResourceID != id || e.ResourceType != "credential" || d["reason"] != "hard_deadline" {
 			t.Errorf("expiry audit %d = %+v details %v", i, e, d)
 		}
 	}
@@ -232,10 +232,10 @@ func TestAudit_Roles(t *testing.T) {
 		t.Fatal(err)
 	}
 	r := info.RoleID
-	_ = svc.SetPermissions(ctx, "adm", allPerms(), r, []string{permissions.MemberList, permissions.DoorList})
-	_ = svc.SetPermissions(ctx, "adm", allPerms(), r, []string{permissions.MemberList, permissions.ModuleList})
-	_ = svc.SetPermissions(ctx, "adm", map[string]struct{}{}, r, []string{permissions.MemberList}) // not held: refused
-	_ = svc.SetPermissions(ctx, "adm", allPerms(), "admin", nil)                                   // admin role: refused
+	_ = svc.SetPermissions(ctx, "adm", allPerms(), r, []string{permissions.CredentialList, permissions.DoorList})
+	_ = svc.SetPermissions(ctx, "adm", allPerms(), r, []string{permissions.CredentialList, permissions.ModuleList})
+	_ = svc.SetPermissions(ctx, "adm", map[string]struct{}{}, r, []string{permissions.CredentialList}) // not held: refused
+	_ = svc.SetPermissions(ctx, "adm", allPerms(), "admin", nil)                                       // admin role: refused
 	_ = svc.UpdateRole(ctx, "adm", r, "Reception", "renamed")
 	_ = svc.UpdateRole(ctx, "adm", "viewer", "Watchers", "")
 	_ = svc.ArchiveRole(ctx, "adm", r)
@@ -257,7 +257,7 @@ func TestAudit_Roles(t *testing.T) {
 		t.Errorf("create details = %v", d)
 	}
 	list := func(v any) string { return fmt.Sprint(v) }
-	if d := wantAudit(t, got, 1, "role.permissions_set", r, "adm", "success"); list(d["added"]) != "[door.list member.list]" || list(d["removed"]) != "[]" {
+	if d := wantAudit(t, got, 1, "role.permissions_set", r, "adm", "success"); list(d["added"]) != "[credential.list door.list]" || list(d["removed"]) != "[]" {
 		t.Errorf("first permissions details = %v", d)
 	}
 	if d := wantAudit(t, got, 2, "role.permissions_set", r, "adm", "success"); list(d["added"]) != "[module.list]" || list(d["removed"]) != "[door.list]" {

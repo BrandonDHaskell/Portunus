@@ -40,7 +40,7 @@ const hmacHeaderKey = "x-portunus-sig"
 // request cannot be replayed because the nonce is single-use. requested_at
 // must be present when HMAC is enabled; the server rejects requests with
 // empty timestamps. A replayed provision request could otherwise enroll a
-// card again or bring back a member who has since lapsed again.
+// card again or bring back a credential who has since lapsed again.
 func hmacProjection(req interface{}) ([]byte, error) {
 	switch m := req.(type) {
 	case *pb.HeartbeatRequest:
@@ -53,7 +53,7 @@ func hmacProjection(req interface{}) ([]byte, error) {
 			m.RequestedAt,
 		)), nil
 	case *pb.ProvisionCredentialRequest:
-		// Both raw UIDs: the sponsor's and the member's. Matches the
+		// Both raw UIDs: the sponsor's and the credential's. Matches the
 		// firmware projection.
 		return []byte(fmt.Sprintf("provision|%s|%x|%x|%s|%s",
 			m.ModuleId, m.SponsorCredentialUid, m.CredentialUid,

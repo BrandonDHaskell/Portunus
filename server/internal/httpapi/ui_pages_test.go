@@ -14,15 +14,15 @@ import (
 )
 
 // uiFixture seeds one of everything the UI pages display: a door with a
-// module, an active member with a credential and an authorization (so detail
-// pages render their history and grant tables), a member waiting for a door
+// module, an active credential with a credential and an authorization (so detail
+// pages render their history and grant tables), a credential waiting for a door
 // (f.pending, in the created state), a custom
 // role and a second console account. For the dashboard and log pages it also
 // seeds module health, a stale module, a never-seen module and denials with
 // different reasons (see TestUIFixture_SeedsOperationalData).
 type uiFixture struct {
 	*harness
-	member, pending, operatorUUID string
+	credential, pending, operatorUUID string
 }
 
 func newUIFixture(t *testing.T) uiFixture {
@@ -39,10 +39,10 @@ func newUIFixture(t *testing.T) uiFixture {
 	if _, err := h.Conn.Exec(`INSERT INTO modules(module_id, location, module_type, enabled, commissioned_at_ms, created_at_ms, updated_at_ms) VALUES ('pm-0000000000c1','Front desk','provisioning_enrollment_unit',1,1,0,0)`); err != nil {
 		t.Fatalf("seed PEU: %v", err)
 	}
-	f := uiFixture{harness: h, member: "eeeeeeee-0000-4000-8000-0000000000f1", pending: "eeeeeeee-0000-4000-8000-0000000000f2"}
-	h.seedActiveMember(f.member)
-	h.enroll(f.member, "04:A3:2B:1C")
-	h.grant(f.member, "front")
+	f := uiFixture{harness: h, credential: "eeeeeeee-0000-4000-8000-0000000000f1", pending: "eeeeeeee-0000-4000-8000-0000000000f2"}
+	h.seedActiveCredential(f.credential)
+	h.enroll(f.credential, "04:A3:2B:1C")
+	h.grant(f.credential, "front")
 	h.decide("ac-0000000000a1", "04:A3:2B:1C") // one access event for the history table
 
 	// Module health and denials for the dashboard and the log pages. The front
@@ -70,7 +70,7 @@ func newUIFixture(t *testing.T) uiFixture {
 		}
 	}
 
-	if err := h.Members.CreateMember(ctx, f.pending, "", testHash(f.pending), nil, nil); err != nil {
+	if err := h.Credentials.CreateCredential(ctx, f.pending, "", testHash(f.pending), nil, nil); err != nil {
 		t.Fatal(err)
 	}
 	if err := h.Roles.CreateRole(ctx, "crew", "Crew", "test role"); err != nil {
@@ -111,16 +111,16 @@ func (f uiFixture) pages() []string {
 		"/admin/ui/roles/new",
 		"/admin/ui/roles/crew",
 		"/admin/ui/roles/admin",
-		"/admin/ui/members",
-		"/admin/ui/members/pending",
-		"/admin/ui/members/new",
-		"/admin/ui/members/" + f.member,
-		"/admin/ui/members/" + f.pending,
-		"/admin/ui/members/" + f.member + "/edit",
+		"/admin/ui/credentials",
+		"/admin/ui/credentials/pending",
+		"/admin/ui/credentials/new",
+		"/admin/ui/credentials/" + f.credential,
+		"/admin/ui/credentials/" + f.pending,
+		"/admin/ui/credentials/" + f.credential + "/edit",
 		"/admin/ui/modules",
 		"/admin/ui/modules?all=1",
 		"/admin/ui/modules?state=stale",
-		"/admin/ui/members?q=alice&status=active",
+		"/admin/ui/credentials?q=alice&status=active",
 		"/admin/ui/users?role=operator",
 		"/admin/ui/doors?state=retired",
 		"/admin/ui/modules/ac-0000000000a1",
@@ -134,10 +134,10 @@ func (f uiFixture) pages() []string {
 		"/admin/ui/modules/ac-0000000000e1",
 		"/admin/ui/modules/ac-0000000000a1/replace",
 		"/admin/ui/access-events",
-		"/admin/ui/access-events?result=denied&member=" + f.member,
+		"/admin/ui/access-events?result=denied&credential=" + f.credential,
 		"/admin/ui/access-events?until=2001-01-01",
 		"/admin/ui/audit",
-		"/admin/ui/audit?subject=member&subject_id=" + f.member,
+		"/admin/ui/audit?subject=credential&subject_id=" + f.credential,
 		"/admin/ui/audit?result=failure&until=2001-01-01",
 	}
 }
@@ -255,7 +255,7 @@ func TestUI_DetailPagesForMissingRecords(t *testing.T) {
 	for _, p := range []string{
 		"/admin/ui/users/no-such-user",
 		"/admin/ui/roles/no-such-role",
-		"/admin/ui/members/no-such-member",
+		"/admin/ui/credentials/no-such-credential",
 		"/admin/ui/modules/no-such-module",
 		"/admin/ui/doors/no-such-door",
 	} {
@@ -302,29 +302,29 @@ func TestUI_FlashPreservesUnicode(t *testing.T) {
 // errors before.
 func TestUI_DetailPagesOfferRevokeAndGrant(t *testing.T) {
 	f := newUIFixture(t)
-	_, member := f.getPage("/admin/ui/members/"+f.member, f.Admin)
-	if !strings.Contains(member, `action="/admin/ui/members/`+f.member+`/authorizations/front/revoke"`) {
-		t.Error("member page has no Revoke form for its active grant")
+	_, credential := f.getPage("/admin/ui/credentials/"+f.credential, f.Admin)
+	if !strings.Contains(credential, `action="/admin/ui/credentials/`+f.credential+`/grants/front/revoke"`) {
+		t.Error("credential page has no Revoke form for its active grant")
 	}
 	_, door := f.getPage("/admin/ui/doors/front", f.Admin)
-	if !strings.Contains(door, `action="/admin/ui/doors/front/authorizations/`+f.member+`/revoke"`) {
+	if !strings.Contains(door, `action="/admin/ui/doors/front/grants/`+f.credential+`/revoke"`) {
 		t.Error("door page has no Revoke form for its active grant")
 	}
-	// Members that can be given a door are offered; an archived one is not.
-	for _, m := range []string{f.member, f.pending} {
+	// Credentials that can be given a door are offered; an archived one is not.
+	for _, m := range []string{f.credential, f.pending} {
 		if !strings.Contains(door, `<option value="`+m+`">`) {
-			t.Errorf("door page grant form does not list member %s", m)
+			t.Errorf("door page grant form does not list credential %s", m)
 		}
 	}
 	const gone = "eeeeeeee-0000-4000-8000-0000000000f9"
-	if err := f.Members.CreateMember(context.Background(), gone, "", testHash(gone), nil, nil); err != nil {
+	if err := f.Credentials.CreateCredential(context.Background(), gone, "", testHash(gone), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.Members.ArchiveMember(context.Background(), gone, ""); err != nil {
+	if _, err := f.Credentials.ArchiveCredential(context.Background(), gone, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, door := f.getPage("/admin/ui/doors/front", f.Admin); strings.Contains(door, `<option value="`+gone+`">`) {
-		t.Error("door page grant form lists an archived member")
+		t.Error("door page grant form lists an archived credential")
 	}
 	if !strings.Contains(door, `href="/admin/ui/modules/ac-0000000000a1"`) {
 		t.Error("door page does not list its module")
@@ -355,17 +355,17 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	f := newUIFixture(t)
 	ctx := context.Background()
 
-	if _, err := f.DoorAuths.RevokeAuthorization(ctx, f.member, "front", ""); err != nil {
+	if _, err := f.DoorGrants.RevokeAuthorization(ctx, f.credential, "front", ""); err != nil {
 		t.Fatal(err)
 	}
 	exp := mustTime(t, "2030-01-01T00:00:00Z")
 	if err := f.AdminUsers.SetAdminUserExpiry(ctx, f.operatorUUID, &exp); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.Members.UpdateMemberPolicy(ctx, f.member, &exp, intp(30)); err != nil {
+	if err := f.Credentials.UpdateCredentialPolicy(ctx, f.credential, &exp, intp(30)); err != nil {
 		t.Fatal(err)
 	}
-	pages := []string{"/admin/ui/members/" + f.member, "/admin/ui/modules/ac-0000000000a1", "/admin/ui/doors/front", "/admin/ui/users/" + f.operatorUUID, "/admin/ui/users", "/admin/ui/members/" + f.member + "/edit"}
+	pages := []string{"/admin/ui/credentials/" + f.credential, "/admin/ui/modules/ac-0000000000a1", "/admin/ui/doors/front", "/admin/ui/users/" + f.operatorUUID, "/admin/ui/users", "/admin/ui/credentials/" + f.credential + "/edit"}
 
 	render := func(state string) {
 		for _, p := range pages {
@@ -377,7 +377,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	}
 	render("revoked grant, linked and expiring account")
 
-	if _, err := f.Members.ArchiveMember(ctx, f.member, ""); err != nil {
+	if _, err := f.Credentials.ArchiveCredential(ctx, f.credential, ""); err != nil {
 		t.Fatal(err)
 	}
 	if _, err := f.Conn.Exec(`UPDATE modules SET revoked_at_ms = 1, enabled = 0 WHERE module_id = 'ac-0000000000a1'`); err != nil {
@@ -386,7 +386,7 @@ func TestUI_PagesRenderInEveryState(t *testing.T) {
 	if _, err := f.Conn.Exec(`UPDATE doors SET retired_at_ms = 1 WHERE door_id = 'front'`); err != nil {
 		t.Fatal(err)
 	}
-	render("archived member, revoked module, retired door")
+	render("archived credential, revoked module, retired door")
 }
 
 func intp(n int) *int { return &n }

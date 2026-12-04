@@ -17,7 +17,7 @@ type dashFixture struct {
 	svc   *service.DashboardService
 	hb    *sqlitestore.HeartbeatStore
 	ev    *sqlitestore.AccessEventStore
-	mem   *sqlitestore.MemberAccessStore
+	mem   *sqlitestore.CredentialStore
 	auths *service.DeviceAuthMonitor
 }
 
@@ -28,11 +28,11 @@ func newDashFixture(t *testing.T) dashFixture {
 		conn:  conn,
 		hb:    sqlitestore.NewHeartbeatStore(conn, w),
 		ev:    sqlitestore.NewAccessEventStore(conn, w),
-		mem:   sqlitestore.NewMemberAccessStore(conn, w),
+		mem:   sqlitestore.NewCredentialStore(conn, w),
 		auths: service.NewDeviceAuthMonitor(nil),
 	}
 	svc, err := service.NewDashboardService(service.DashboardDeps{
-		Modules: sqlitestore.NewModuleAdminStore(conn, w), Health: f.hb, Events: f.ev, Members: f.mem, AuthFailures: f.auths,
+		Modules: sqlitestore.NewModuleAdminStore(conn, w), Health: f.hb, Events: f.ev, Credentials: f.mem, AuthFailures: f.auths,
 	}, 120*time.Second)
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +172,7 @@ func TestDashboard_DenialsAndPending(t *testing.T) {
 	}{
 		{30 * time.Hour, false, "credential_not_found"},
 		{2 * time.Hour, true, "credential_allowed"},
-		{time.Hour, false, "member_suspended"},
+		{time.Hour, false, "credential_suspended"},
 		{time.Minute, false, "credential_not_authorized"},
 	} {
 		at := now.Add(-e.ago)
@@ -189,15 +189,15 @@ func TestDashboard_DenialsAndPending(t *testing.T) {
 		t.Errorf("PendingCount with none = %d", n)
 	}
 	for _, id := range []string{"eeeeeeee-0000-4000-8000-000000000001", "eeeeeeee-0000-4000-8000-000000000002"} {
-		if err := f.mem.CreateMember(ctx, id, "", testHash(id), nil, nil); err != nil {
+		if err := f.mem.CreateCredential(ctx, id, "", testHash(id), nil, nil); err != nil {
 			t.Fatal(err)
 		}
 	}
-	// An archived member is not waiting for anything.
-	if err := f.mem.CreateMember(ctx, "eeeeeeee-0000-4000-8000-000000000003", "", testHash("eeeeeeee-0000-4000-8000-000000000003"), nil, nil); err != nil {
+	// An archived credential is not waiting for anything.
+	if err := f.mem.CreateCredential(ctx, "eeeeeeee-0000-4000-8000-000000000003", "", testHash("eeeeeeee-0000-4000-8000-000000000003"), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.mem.ArchiveMember(ctx, "eeeeeeee-0000-4000-8000-000000000003", ""); err != nil {
+	if _, err := f.mem.ArchiveCredential(ctx, "eeeeeeee-0000-4000-8000-000000000003", ""); err != nil {
 		t.Fatal(err)
 	}
 	if n, err := f.svc.PendingCount(ctx); err != nil || n != 2 {
@@ -209,7 +209,7 @@ func TestNewDashboardService_Validates(t *testing.T) {
 	conn, w := openSvcTestDB(t)
 	full := service.DashboardDeps{
 		Modules: sqlitestore.NewModuleAdminStore(conn, w), Health: sqlitestore.NewHeartbeatStore(conn, w),
-		Events: sqlitestore.NewAccessEventStore(conn, w), Members: sqlitestore.NewMemberAccessStore(conn, w),
+		Events: sqlitestore.NewAccessEventStore(conn, w), Credentials: sqlitestore.NewCredentialStore(conn, w),
 	}
 	if _, err := service.NewDashboardService(full, time.Minute); err != nil {
 		t.Errorf("full deps without an auth monitor: %v", err)

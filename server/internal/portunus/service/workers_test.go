@@ -112,7 +112,7 @@ func TestHeartbeatPruner_LogsStoreErrors(t *testing.T) {
 // expiryStub fails the hard-deadline step and counts how often later steps
 // run.
 type expiryStub struct {
-	store.MemberAccessStore
+	store.CredentialStore
 	inactivityCalls, archiveCalls, staleCalls atomic.Int32
 	archived                                  int64
 }
@@ -141,7 +141,7 @@ type failingAuditStore struct{ store.AuditStore }
 func (failingAuditStore) RecordAuditEntry(context.Context, store.AuditEntry) error { return errBoom }
 
 // One failing step must not stop the others: an inactivity sweep that never
-// runs leaves members active past their policy.
+// runs leaves credentials active past their policy.
 func TestExpiryWorker_FailedStepDoesNotSkipTheRest(t *testing.T) {
 	stub := &expiryStub{archived: 2}
 	logs := &syncBuffer{}
@@ -155,7 +155,7 @@ func TestExpiryWorker_FailedStepDoesNotSkipTheRest(t *testing.T) {
 			stub.inactivityCalls.Load(), stub.archiveCalls.Load(), stub.staleCalls.Load())
 	}
 	out := logs.String()
-	for _, want := range []string{"hard-deadline sweep error: boom", "archived 2 member(s) that never got a door", "audit write error: boom"} {
+	for _, want := range []string{"hard-deadline sweep error: boom", "archived 2 credential(s) that never got a door", "audit write error: boom"} {
 		if !strings.Contains(out, want) {
 			t.Errorf("log missing %q:\n%s", want, out)
 		}

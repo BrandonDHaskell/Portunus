@@ -60,13 +60,13 @@
 
 <!-- ── Door access ───────────────────────────────────────────────────────── -->
 <div class="card">
-  <h2 class="mt-0">Member Access</h2>
+  <h2 class="mt-0">Door Access</h2>
 
   {{if .Authorizations}}
   <table class="mb-2">
     <thead>
       <tr>
-        <th>Member</th>
+        <th>Credential</th>
         <th>Granted</th>
         <th>Granted By</th>
         <th>Expires</th>
@@ -77,7 +77,7 @@
     <tbody>
     {{range .Authorizations}}
       <tr>
-        <td><a class="font-mono text-xs" href="/admin/ui/members/{{.MemberUUID}}">{{.MemberUUID}}</a></td>
+        <td><a class="font-mono text-xs" href="/admin/ui/credentials/{{.CredentialID}}">{{.CredentialID}}</a></td>
         <td class="text-muted text-sm">{{.GrantedAt}}</td>
         <td class="font-mono text-muted text-xs">
           {{if .GrantedByUUID}}{{.GrantedByUUID}}{{else}}<em>system</em>{{end}}
@@ -86,9 +86,9 @@
         <td>{{if .RevokedAt}}<span class="badge badge-red">Revoked</span>{{else}}<span class="badge badge-green">Active</span>{{end}}</td>
         <td>
           {{if not .RevokedAt}}
-          <form method="POST" action="/admin/ui/doors/{{$.Door.DoorID}}/authorizations/{{.MemberUUID}}/revoke">
+          <form method="POST" action="/admin/ui/doors/{{$.Door.DoorID}}/grants/{{.CredentialID}}/revoke">
             <button class="btn btn-danger btn-sm" type="submit"
-              data-confirm="Revoke door access for this member?">Revoke</button>
+              data-confirm="Revoke door access for this credential?">Revoke</button>
           </form>
           {{end}}
         </td>
@@ -97,20 +97,20 @@
     </tbody>
   </table>
   {{else}}
-  <p class="text-muted">No member has access to this door yet.</p>
+  <p class="text-muted">No credential has access to this door yet.</p>
   {{end}}
 
-  {{if and .Members .Door}}{{if not .Door.Retired}}
+  {{if and .Credentials .Door}}{{if not .Door.Retired}}
   <details class="mt-2">
     <summary class="btn btn-secondary">+ Grant Access</summary>
-    <form class="form-row mt-2" method="POST" action="/admin/ui/doors/{{.Door.DoorID}}/authorizations">
+    <form class="form-row mt-2" method="POST" action="/admin/ui/doors/{{.Door.DoorID}}/grants">
       <div class="form-group m-0">
-        <label for="member_uuid">Member</label>
-        <select id="member_uuid" name="member_uuid" required>
-          <option value="">— Select member —</option>
-          {{range .Members}}
+        <label for="credential_id">Credential</label>
+        <select id="credential_id" name="credential_id" required>
+          <option value="">— Select credential —</option>
+          {{range .Credentials}}
           {{if or (eq .State "created") (eq .State "pending_permission_assignment") (eq .State "active")}}
-          <option value="{{.UUID}}">{{.UUID}}</option>
+          <option value="{{.CredentialID}}">{{.CredentialID}}</option>
           {{end}}
           {{end}}
         </select>

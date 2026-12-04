@@ -17,11 +17,11 @@ import (
 // keeps its door and type, revoke and retire cannot be undone, nothing is
 // deleted, and an ID is never handed out twice.
 
-func newLifecycleStores(t *testing.T) (*sql.DB, *sqlitestore.ModuleAdminStore, *sqlitestore.DoorAuthorizationStore) {
+func newLifecycleStores(t *testing.T) (*sql.DB, *sqlitestore.ModuleAdminStore, *sqlitestore.DoorGrantStore) {
 	t.Helper()
 	conn := openTestDB(t)
 	w := newTestWriter(t, conn)
-	return conn, sqlitestore.NewModuleAdminStore(conn, w), sqlitestore.NewDoorAuthorizationStore(conn, w)
+	return conn, sqlitestore.NewModuleAdminStore(conn, w), sqlitestore.NewDoorGrantStore(conn, w)
 }
 
 func TestModuleLifecycle_CommissionOnlyDiscovered(t *testing.T) {
@@ -118,8 +118,8 @@ func TestDoorLifecycle_RetireRevokesGrantsAndNeedsNoActiveModule(t *testing.T) {
 	ctx := context.Background()
 	conn, ms, das := newLifecycleStores(t)
 	seedDoor(t, conn, "door-r")
-	seedMember(t, conn, "m-r1")
-	seedMember(t, conn, "m-r2")
+	seedCredential(t, conn, "m-r1")
+	seedCredential(t, conn, "m-r2")
 	seedModule(t, conn, "acu-r")
 	if err := ms.CommissionModule(ctx, "acu-r", "door-r", store.ModuleDetails{}, store.ModuleTypeACU); err != nil {
 		t.Fatalf("commission: %v", err)
@@ -140,14 +140,14 @@ func TestDoorLifecycle_RetireRevokesGrantsAndNeedsNoActiveModule(t *testing.T) {
 	if err != nil || n != 2 {
 		t.Fatalf("RetireDoor = %d, %v; want 2 grants revoked", n, err)
 	}
-	// Both members held only this door and had not scanned yet, so they go
+	// Both credentials held only this door and had not scanned yet, so they go
 	// back to waiting for a door.
 	if !slices.Equal(demoted, []string{"m-r1", "m-r2"}) {
 		t.Errorf("demoted = %v, want [m-r1 m-r2]", demoted)
 	}
 	var state, reason string
-	if err := conn.QueryRow(`SELECT m.lifecycle_state, a.revoked_reason FROM member_access m
-		JOIN door_authorizations a ON a.member_uuid = m.uuid WHERE m.uuid = 'm-r1'`).Scan(&state, &reason); err != nil ||
+	if err := conn.QueryRow(`SELECT m.lifecycle_state, a.revoked_reason FROM credentials m
+		JOIN door_grants a ON a.credential_id = m.credential_id WHERE m.credential_id = 'm-r1'`).Scan(&state, &reason); err != nil ||
 		state != "created" || reason != "door_retired" {
 		t.Errorf("m-r1 after retire: state %q, grant reason %q, %v", state, reason, err)
 	}
@@ -163,7 +163,7 @@ func TestDoorLifecycle_RetireRevokesGrantsAndNeedsNoActiveModule(t *testing.T) {
 	}
 }
 
-func TestDoorAuth_ResolveModuleDoor(t *testing.T) {
+func TestDoorGrant_ResolveModuleDoor(t *testing.T) {
 	ctx := context.Background()
 	conn, ms, das := newLifecycleStores(t)
 	seedDoor(t, conn, "door-b")

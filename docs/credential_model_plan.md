@@ -90,7 +90,7 @@ A unique partial index keeps one active grant per credential and door. Changing 
 
 ### 4.2 Lifecycle
 
-States and transitions are those of the [member lifecycle plan](member_lifecycle_plan.md#41-states) with "member" read as "credential". Audit actions are renamed `credential.*` (`credential.sponsor_enroll`, `credential.reactivate`, ...). `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` becomes `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS`.
+States and transitions are those of the [member lifecycle plan](member_lifecycle_plan.md#41-states) with "member" read as "credential". Audit actions are renamed `credential.*` (`credential.sponsor_enroll`, `credential.reactivate`, ...). `the member archive setting is now `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS`.
 
 One change: a sponsored enrollment can now come with doors (§4.6), so it can go straight to `pending_permission_assignment` instead of `created`.
 

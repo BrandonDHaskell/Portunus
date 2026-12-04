@@ -5,21 +5,21 @@ package service
 // holds the code to that, and AuditActions lists them all for the audit log
 // viewer, which must have readable text for each.
 const (
-	// Members
-	ActionMemberCreate            = "member.create"
-	ActionMemberPolicyUpdate      = "member.policy_update"
-	ActionMemberDisable           = "member.disable"
-	ActionMemberEnable            = "member.enable"
-	ActionMemberArchive           = "member.archive"
-	ActionMemberCapture           = "member.capture"            // a PEU captured a new card
-	ActionMemberExpire            = "member.expire"             // system: hard deadline or inactivity
-	ActionMemberState             = "member.state"              // a lifecycle state change with no action of its own
-	ActionMemberReactivate        = "member.reactivate"         // an inactive member back, by an account
-	ActionMemberRestore           = "member.restore"            // an archived member back, by an account
-	ActionMemberActivate          = "member.activate"           // a pending member made active by an account
-	ActionMemberSponsorEnroll     = "member.sponsor_enroll"     // a member enrolled a new card at a PEU
-	ActionMemberSponsorReactivate = "member.sponsor_reactivate" // a member brought back an inactive one at a PEU
-	ActionArchiveStalePending     = "archive_stale_pending"     // system: unapproved captures past their TTL
+	// Credentials
+	ActionCredentialCreate            = "credential.create"             //nolint:gosec // G101: an audit action name, not a secret
+	ActionCredentialPolicyUpdate      = "credential.policy_update"      //nolint:gosec // G101: an audit action name, not a secret
+	ActionCredentialDisable           = "credential.disable"            //nolint:gosec // G101: an audit action name, not a secret
+	ActionCredentialEnable            = "credential.enable"             //nolint:gosec // G101: an audit action name, not a secret
+	ActionCredentialArchive           = "credential.archive"            //nolint:gosec // G101: an audit action name, not a secret
+	ActionCredentialCapture           = "credential.capture"            //nolint:gosec // G101: an audit action name, not a secret; a PEU captured a new card
+	ActionCredentialExpire            = "credential.expire"             //nolint:gosec // G101: an audit action name, not a secret; system: hard deadline or inactivity
+	ActionCredentialState             = "credential.state"              //nolint:gosec // G101: an audit action name, not a secret; a lifecycle state change with no action of its own
+	ActionCredentialReactivate        = "credential.reactivate"         //nolint:gosec // G101: an audit action name, not a secret; an inactive credential back, by an account
+	ActionCredentialRestore           = "credential.restore"            //nolint:gosec // G101: an audit action name, not a secret; an archived credential back, by an account
+	ActionCredentialActivate          = "credential.activate"           //nolint:gosec // G101: an audit action name, not a secret; a pending credential made active by an account
+	ActionCredentialSponsorEnroll     = "credential.sponsor_enroll"     //nolint:gosec // G101: an audit action name, not a secret; a credential enrolled a new card at a PEU
+	ActionCredentialSponsorReactivate = "credential.sponsor_reactivate" //nolint:gosec // G101: an audit action name, not a secret; a credential brought back an inactive one at a PEU
+	ActionArchiveStalePending         = "archive_stale_pending"         // system: unapproved captures past their TTL
 
 	// Modules and doors
 	ActionModuleCommission    = "module.commission"
@@ -30,8 +30,8 @@ const (
 	ActionDoorRetire          = "door.retire"
 
 	// Door access
-	ActionDoorAuthGranted = "door_auth.granted"
-	ActionDoorAuthRevoked = "door_auth.revoked"
+	ActionDoorGrantGranted = "door_grant.granted"
+	ActionDoorGrantRevoked = "door_grant.revoked"
 
 	// Roles
 	ActionRoleCreate         = "role.create"
@@ -55,14 +55,14 @@ const (
 // AuditActions returns every action the services can record.
 func AuditActions() []string {
 	return []string{
-		ActionMemberCreate,
-		ActionMemberPolicyUpdate, ActionMemberDisable,
-		ActionMemberEnable, ActionMemberArchive, ActionMemberCapture,
-		ActionMemberExpire, ActionMemberState, ActionMemberReactivate, ActionMemberRestore, ActionMemberActivate,
-		ActionMemberSponsorEnroll, ActionMemberSponsorReactivate, ActionArchiveStalePending,
+		ActionCredentialCreate,
+		ActionCredentialPolicyUpdate, ActionCredentialDisable,
+		ActionCredentialEnable, ActionCredentialArchive, ActionCredentialCapture,
+		ActionCredentialExpire, ActionCredentialState, ActionCredentialReactivate, ActionCredentialRestore, ActionCredentialActivate,
+		ActionCredentialSponsorEnroll, ActionCredentialSponsorReactivate, ActionArchiveStalePending,
 		ActionModuleCommission, ActionModuleUpdateDetails, ActionModuleRevoke, ActionModuleReplace,
 		ActionDoorRegister, ActionDoorRetire,
-		ActionDoorAuthGranted, ActionDoorAuthRevoked,
+		ActionDoorGrantGranted, ActionDoorGrantRevoked,
 		ActionRoleCreate, ActionRoleUpdate, ActionRoleDelete, ActionRoleArchive, ActionRoleRestore, ActionRolePermissionsSet,
 		ActionAdminUserCreated, ActionAdminUserRoleAssigned, ActionAdminUserEnabled,
 		ActionAdminUserDisabled, ActionAdminUserExpirySet,

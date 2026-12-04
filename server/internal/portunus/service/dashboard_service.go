@@ -16,13 +16,13 @@ import (
 // wrong right now?". It only reads. The dashboard's list of recent denials
 // comes from AccessLogService, like every other list of door decisions.
 type DashboardService struct {
-	modules    store.ModuleAdminStore
-	health     store.HeartbeatHealthReader
-	events     store.AccessEventReader
-	members    store.MemberAccessStore
-	authFails  *DeviceAuthMonitor
-	staleAfter time.Duration
-	now        func() time.Time
+	modules     store.ModuleAdminStore
+	health      store.HeartbeatHealthReader
+	events      store.AccessEventReader
+	credentials store.CredentialStore
+	authFails   *DeviceAuthMonitor
+	staleAfter  time.Duration
+	now         func() time.Time
 }
 
 // DashboardDeps are the DashboardService's stores. AuthFailures may be nil
@@ -31,21 +31,21 @@ type DashboardDeps struct {
 	Modules      store.ModuleAdminStore
 	Health       store.HeartbeatHealthReader
 	Events       store.AccessEventReader
-	Members      store.MemberAccessStore
+	Credentials  store.CredentialStore
 	AuthFailures *DeviceAuthMonitor
 }
 
 // NewDashboardService returns a DashboardService that shows a module as
 // stale once staleAfter has passed since its last contact.
 func NewDashboardService(d DashboardDeps, staleAfter time.Duration) (*DashboardService, error) {
-	if d.Modules == nil || d.Health == nil || d.Events == nil || d.Members == nil {
-		return nil, errors.New("dashboard service: modules, health, events and members stores are required")
+	if d.Modules == nil || d.Health == nil || d.Events == nil || d.Credentials == nil {
+		return nil, errors.New("dashboard service: modules, health, events and credentials stores are required")
 	}
 	if staleAfter <= 0 {
 		return nil, fmt.Errorf("dashboard service: stale threshold must be positive, got %v", staleAfter)
 	}
 	return &DashboardService{
-		modules: d.Modules, health: d.Health, events: d.Events, members: d.Members,
+		modules: d.Modules, health: d.Health, events: d.Events, credentials: d.Credentials,
 		authFails: d.AuthFailures, staleAfter: staleAfter, now: time.Now,
 	}, nil
 }
@@ -135,11 +135,11 @@ func (s *DashboardService) moduleState(m types.ModuleHealth, failure *DeviceAuth
 
 func isFalse(b *bool) bool { return b != nil && !*b }
 
-// PendingCount is the number of members waiting for a door (state created).
+// PendingCount is the number of credentials waiting for a door (state created).
 func (s *DashboardService) PendingCount(ctx context.Context) (int, error) {
-	recs, err := s.members.ListCreated(ctx)
+	recs, err := s.credentials.ListCreated(ctx)
 	if err != nil {
-		return 0, fmt.Errorf("list members waiting for a door: %w", err)
+		return 0, fmt.Errorf("list credentials waiting for a door: %w", err)
 	}
 	return len(recs), nil
 }

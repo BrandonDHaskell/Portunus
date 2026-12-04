@@ -73,8 +73,8 @@ func main() {
 	adminUserStore := sqlitestore.NewAdminUserStore(dbConn, writer)
 	sessionStore := sqlitestore.NewSessionStore(dbConn, writer)
 	roleStore := sqlitestore.NewRoleStore(dbConn, writer)
-	memberAccessStore := sqlitestore.NewMemberAccessStore(dbConn, writer)
-	doorAuthStore := sqlitestore.NewDoorAuthorizationStore(dbConn, writer)
+	credentialStore := sqlitestore.NewCredentialStore(dbConn, writer)
+	doorGrantStore := sqlitestore.NewDoorGrantStore(dbConn, writer)
 	auditStore := sqlitestore.NewAuditStore(dbConn, writer)
 
 	// Services
@@ -108,28 +108,28 @@ func main() {
 	accessSvc.SetLogger(logger)
 	accessSvc.SetAuditStore(auditStore)
 
-	// Member access + module authorization services.
-	memberAccessSvc := service.NewMemberAccessService(memberAccessStore, auditStore)
-	doorAuthSvc := service.NewDoorAuthorizationService(doorAuthStore, memberAccessStore, auditStore)
+	// Credential access + module authorization services.
+	credentialSvc := service.NewCredentialService(credentialStore, auditStore)
+	doorGrantSvc := service.NewDoorGrantService(doorGrantStore, credentialStore, auditStore)
 
-	// Enable member_access + module_authorizations path in the access service.
-	accessSvc.SetMemberAccessStore(memberAccessStore)
-	accessSvc.SetDoorAuthStore(doorAuthStore)
+	// Enable credentials + module_authorizations path in the access service.
+	accessSvc.SetCredentialStore(credentialStore)
+	accessSvc.SetDoorGrantStore(doorGrantStore)
 	if err := accessSvc.Validate(); err != nil {
 		logger.Fatalf("access service wiring error: %v", err)
 	}
 
-	// Expiry worker: transitions member records to 'expired' on a scheduled interval.
-	expiryWorker := service.NewExpiryWorker(memberAccessStore, auditStore, service.ExpiryWorkerConfig{
+	// Expiry worker: transitions credential records to 'expired' on a scheduled interval.
+	expiryWorker := service.NewExpiryWorker(credentialStore, auditStore, service.ExpiryWorkerConfig{
 		IntervalMinutes:  cfg.ExpiryWorkerIntervalMinutes,
 		PendingTTLDays:   cfg.PendingTTLDays,
-		ArchiveAfterDays: cfg.MemberArchiveAfterDays,
+		ArchiveAfterDays: cfg.CredentialArchiveAfterDays,
 	}, logger)
 	expiryWorker.Start(ctx)
 	defer expiryWorker.Stop()
 
 	// Provisioning service: handles device-initiated provisioning from PROVISIONING_CONSOLE modules.
-	provisionSvc := service.NewProvisionService(registry, memberAccessStore, accessEventStore, credentialHashSecret, auditStore)
+	provisionSvc := service.NewProvisionService(registry, credentialStore, accessEventStore, credentialHashSecret, auditStore)
 
 	// Admin service for module and door management via REST API.
 	adminSvc := service.NewAdminService(moduleAdminStore, credentialHashSecret, auditStore)
@@ -172,7 +172,7 @@ func main() {
 		Modules:      moduleAdminStore,
 		Health:       heartbeatStore,
 		Events:       accessEventStore,
-		Members:      memberAccessStore,
+		Credentials:  credentialStore,
 		AuthFailures: deviceAuthMonitor,
 	}, time.Duration(cfg.ModuleStaleAfterSeconds)*time.Second)
 	if err != nil {
@@ -219,8 +219,8 @@ func main() {
 		AuthService:          authSvc,
 		AdminUserService:     adminUserSvc,
 		RoleService:          roleSvc,
-		MemberAccessService:  memberAccessSvc,
-		DoorAuthService:      doorAuthSvc,
+		CredentialService:    credentialSvc,
+		DoorGrantService:     doorGrantSvc,
 		DashboardService:     dashboardSvc,
 		AccessLogService:     accessLogSvc,
 		AuditLogService:      auditLogSvc,

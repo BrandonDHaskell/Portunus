@@ -95,7 +95,7 @@ type ModuleAdminStore interface {
 
 	// RetireDoor permanently retires a door and revokes every active grant on
 	// it (revoked_reason door_retired), in one transaction, returning how many
-	// grants were revoked and the pending_permission_assignment members it
+	// grants were revoked and the pending_permission_assignment credentials it
 	// left with no door, who move back to created (sorted). Returns
 	// ErrNotFound, ErrDoorRetired, or ErrDoorHasActiveModules while a
 	// commissioned, unrevoked module is bound to it.

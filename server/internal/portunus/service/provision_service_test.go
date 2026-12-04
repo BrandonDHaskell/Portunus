@@ -18,7 +18,7 @@ var testSecret = []byte("test-secret-key-32-bytes-padding!!")
 
 const testModuleID = "prov-module-001"
 
-// sponsorReq is a PEU request: the sponsor's card, then the member's.
+// sponsorReq is a PEU request: the sponsor's card, then the credential's.
 func sponsorReq(sponsorUID, credUID []byte) types.ProvisionCredentialRequest {
 	return types.ProvisionCredentialRequest{
 		ModuleID:      testModuleID,
@@ -44,7 +44,7 @@ VALUES ('acu-module', 1, ?, ?, ?)`, now, now, now); err != nil {
 		t.Fatalf("insert acu-module: %v", err)
 	}
 
-	maStore := sqlitestore.NewMemberAccessStore(conn, writer)
+	maStore := sqlitestore.NewCredentialStore(conn, writer)
 	eventStore := memory.NewAccessEventStore()
 	deviceStore := sqlitestore.NewDeviceStore(conn, writer)
 	registry := service.NewDeviceRegistry(deviceStore)

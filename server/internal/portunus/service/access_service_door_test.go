@@ -19,36 +19,36 @@ import (
 
 var doorSecret = []byte("door-test-secret")
 
-const doorMember = "dddddddd-0000-4000-8000-000000000001"
+const doorCredential = "dddddddd-0000-4000-8000-000000000001"
 
 type doorFixture struct {
 	conn   *sql.DB
 	w      *db.Worker
 	admin  *service.AdminService
-	auth   *service.DoorAuthorizationService
+	auth   *service.DoorGrantService
 	access *service.AccessService
 }
 
-// newDoorFixture creates door "front", an approved member enrolled as
+// newDoorFixture creates door "front", an approved credential enrolled as
 // 04:DD:EE:01 and granted on "front", and an access service with allow-all off.
 func newDoorFixture(t *testing.T) doorFixture {
 	t.Helper()
 	ctx := context.Background()
 	conn, w := openSvcTestDB(t)
-	members := sqlitestore.NewMemberAccessStore(conn, w)
-	doorAuth := sqlitestore.NewDoorAuthorizationStore(conn, w)
+	credentials := sqlitestore.NewCredentialStore(conn, w)
+	doorGrant := sqlitestore.NewDoorGrantStore(conn, w)
 
 	f := doorFixture{
 		conn:  conn,
 		w:     w,
 		admin: service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), doorSecret, nil),
-		auth:  service.NewDoorAuthorizationService(doorAuth, members, nil),
+		auth:  service.NewDoorGrantService(doorGrant, credentials, nil),
 	}
 	f.access = service.NewAccessService(
 		service.NewDeviceRegistry(sqlitestore.NewDeviceStore(conn, w)),
 		service.AccessPolicy{}, memory.NewAccessEventStore())
-	f.access.SetMemberAccessStore(members)
-	f.access.SetDoorAuthStore(doorAuth)
+	f.access.SetCredentialStore(credentials)
+	f.access.SetDoorGrantStore(doorGrant)
 	f.access.SetCredentialHashSecret(doorSecret)
 	if err := f.access.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
@@ -57,10 +57,10 @@ func newDoorFixture(t *testing.T) doorFixture {
 	if _, err := f.admin.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "front", Name: "Front"}, "adm"); err != nil {
 		t.Fatal(err)
 	}
-	if err := members.CreateMember(ctx, doorMember, "", service.HashCardUID([]byte{0x04, 0xDD, 0xEE, 0x01}, doorSecret), nil, nil); err != nil {
+	if err := credentials.CreateCredential(ctx, doorCredential, "", service.HashCardUID([]byte{0x04, 0xDD, 0xEE, 0x01}, doorSecret), nil, nil); err != nil {
 		t.Fatal(err)
 	}
-	if err := f.auth.GrantAuthorization(ctx, grantActor(), doorMember, "front", nil); err != nil {
+	if err := f.auth.GrantAuthorization(ctx, grantActor(), doorCredential, "front", nil); err != nil {
 		t.Fatalf("grant door: %v", err)
 	}
 	return f
@@ -183,8 +183,8 @@ func withRegistry(t *testing.T, f doorFixture, trusted ...string) *service.Acces
 	t.Helper()
 	svc := service.NewAccessService(service.NewDeviceRegistry(memory.NewDeviceStore(trusted)),
 		service.AccessPolicy{}, memory.NewAccessEventStore())
-	svc.SetMemberAccessStore(sqlitestore.NewMemberAccessStore(f.conn, f.w))
-	svc.SetDoorAuthStore(sqlitestore.NewDoorAuthorizationStore(f.conn, f.w))
+	svc.SetCredentialStore(sqlitestore.NewCredentialStore(f.conn, f.w))
+	svc.SetDoorGrantStore(sqlitestore.NewDoorGrantStore(f.conn, f.w))
 	svc.SetCredentialHashSecret(doorSecret)
 	if err := svc.Validate(); err != nil {
 		t.Fatalf("Validate: %v", err)
@@ -193,7 +193,7 @@ func withRegistry(t *testing.T, f doorFixture, trusted ...string) *service.Acces
 }
 
 // failingResolveStore fails the module-to-door lookup with a database error.
-type failingResolveStore struct{ store.DoorAuthorizationStore }
+type failingResolveStore struct{ store.DoorGrantStore }
 
 func (failingResolveStore) ResolveModuleDoor(context.Context, string) (store.ModuleDoorBinding, error) {
 	return store.ModuleDoorBinding{}, errBoom
@@ -209,8 +209,8 @@ func TestDoorAccess_DoorLookupErrorFailsClosed(t *testing.T) {
 	events := memory.NewAccessEventStore()
 	svc := service.NewAccessService(service.NewDeviceRegistry(sqlitestore.NewDeviceStore(f.conn, f.w)),
 		service.AccessPolicy{}, events)
-	svc.SetMemberAccessStore(sqlitestore.NewMemberAccessStore(f.conn, f.w))
-	svc.SetDoorAuthStore(failingResolveStore{sqlitestore.NewDoorAuthorizationStore(f.conn, f.w)})
+	svc.SetCredentialStore(sqlitestore.NewCredentialStore(f.conn, f.w))
+	svc.SetDoorGrantStore(failingResolveStore{sqlitestore.NewDoorGrantStore(f.conn, f.w)})
 	svc.SetCredentialHashSecret(doorSecret)
 
 	resp, err := svc.Decide(context.Background(), types.AccessRequest{ModuleID: "ac-0000000000f8", CardUID: "04:DD:EE:01"})

@@ -44,11 +44,11 @@ type UIPageData struct {
 	TempPassword string
 	MustChange   bool
 
-	// Member management pages.
-	Members        []types.MemberInfo
-	Member         *types.MemberInfo
-	Authorizations []types.DoorAuthorizationInfo
-	// ActiveGrantDoors are the doors a member holds an active grant on:
+	// Credential management pages.
+	Credentials    []types.CredentialInfo
+	Credential     *types.CredentialInfo
+	Authorizations []types.DoorGrantInfo
+	// ActiveGrantDoors are the doors a credential holds an active grant on:
 	// what archiving them would revoke.
 	ActiveGrantDoors []string
 	// RetireBlockers are a door's active modules, which must be revoked (or
@@ -76,8 +76,8 @@ type UIPageData struct {
 	DeviceAuthFailure *service.DeviceAuthFailure
 	Doors             []types.DoorInfo
 	Door              *types.DoorInfo
-	// PendingBadge is the pending-enrollment count shown on the Members nav
-	// link; 0 hides it (or the session may not list members).
+	// PendingBadge is the pending-enrollment count shown on the Credentials nav
+	// link; 0 hides it (or the session may not list credentials).
 	PendingBadge int
 	// List is a filtered, paged list page's state.
 	List *UIList
@@ -179,8 +179,8 @@ func permGroups() []PermGroup {
 		{"Door Management", []string{"door."}},
 		{"Admin User Management", []string{"admin_user."}},
 		{"Role Management", []string{"role."}},
-		{"Member Management", []string{"member."}},
-		{"Door Access", []string{"door_auth."}},
+		{"Credential Management", []string{"credential."}},
+		{"Door Access", []string{"door_grant."}},
 		{"Logs", []string{"audit_log.", "access_log."}},
 	}
 

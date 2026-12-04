@@ -30,29 +30,29 @@ const (
 	RoleArchive          = "role.archive" // archive and restore; roles are never deleted
 	RoleAssignPermission = "role.assign_permissions"
 
-	// Member access management
-	MemberEnroll  = "member.enroll"
-	MemberList    = "member.list"
-	MemberView    = "member.view"
-	MemberEdit    = "member.edit"
-	MemberDisable = "member.disable"
-	MemberArchive = "member.archive"
-	// MemberReactivate brings an inactive member back to
+	// Credential access management
+	CredentialEnroll  = "credential.enroll"  //nolint:gosec // G101: a permission name, not a secret
+	CredentialList    = "credential.list"    //nolint:gosec // G101: a permission name, not a secret
+	CredentialView    = "credential.view"    //nolint:gosec // G101: a permission name, not a secret
+	CredentialEdit    = "credential.edit"    //nolint:gosec // G101: a permission name, not a secret
+	CredentialDisable = "credential.disable" //nolint:gosec // G101: a permission name, not a secret
+	CredentialArchive = "credential.archive" //nolint:gosec // G101: a permission name, not a secret
+	// CredentialReactivate brings an inactive credential back to
 	// pending_permission_assignment with its doors; after a hard expiry it
 	// also sets a new expiry.
-	MemberReactivate = "member.reactivate"
-	// MemberRestore brings an archived member back with the doors its last
+	CredentialReactivate = "credential.reactivate" //nolint:gosec // G101: a permission name, not a secret
+	// CredentialRestore brings an archived credential back with the doors its last
 	// archiving revoked.
-	MemberRestore = "member.restore"
-	// MemberActivate makes a pending_permission_assignment member that holds
+	CredentialRestore = "credential.restore" //nolint:gosec // G101: a permission name, not a secret
+	// CredentialActivate makes a pending_permission_assignment credential that holds
 	// a door active without waiting for its first scan, so it can sponsor.
-	MemberActivate = "member.activate"
+	CredentialActivate = "credential.activate" //nolint:gosec // G101: a permission name, not a secret
 
 	// Door authorization management. Accounts hold no credentials, so a
 	// grant is never scoped to doors the account itself can open.
-	DoorAuthGrant  = "door_auth.grant"
-	DoorAuthRevoke = "door_auth.revoke"
-	DoorAuthList   = "door_auth.list"
+	DoorGrantGrant  = "door_grant.grant"
+	DoorGrantRevoke = "door_grant.revoke"
+	DoorGrantList   = "door_grant.list"
 
 	// Audit log
 	AuditLogList = "audit_log.list"
@@ -70,9 +70,9 @@ func All() []string {
 		DoorList, DoorRegister, DoorRetire,
 		AdminUserCreate, AdminUserList, AdminUserEdit, AdminUserDisable,
 		RoleList, RoleCreate, RoleEdit, RoleArchive, RoleAssignPermission,
-		MemberEnroll, MemberList, MemberView, MemberEdit, MemberDisable, MemberArchive,
-		MemberReactivate, MemberRestore, MemberActivate,
-		DoorAuthGrant, DoorAuthRevoke, DoorAuthList,
+		CredentialEnroll, CredentialList, CredentialView, CredentialEdit, CredentialDisable, CredentialArchive,
+		CredentialReactivate, CredentialRestore, CredentialActivate,
+		DoorGrantGrant, DoorGrantRevoke, DoorGrantList,
 		AuditLogList, AccessLogList,
 	}
 }

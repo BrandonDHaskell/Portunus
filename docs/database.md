@@ -39,14 +39,14 @@ Today the database is responsible for nine main concerns:
 1. **Inventory of doors and modules**
 2. **Current module snapshot data** such as last seen time, last firmware version, and last RSSI
 3. **Append-only heartbeat history**
-4. **Member credential hashes** stored as HMAC-SHA256 values in `member_access`
+4. **Credential credential hashes** stored as HMAC-SHA256 values in `credentials`
 5. **Append-only access audit events** for grant and deny decisions
 6. **RBAC roles and permissions** defining what actions admin console users are authorized to perform
-7. **Member lifecycle state** including enrollment status, expiry, activation, and door authorization grants
+7. **Credential lifecycle state** including enrollment status, expiry, activation, and door authorization grants
 8. **Accounts and server-side sessions** for the session-cookie-based admin API
 9. **Admin action audit log** recording every state-changing action performed through the admin API
 
-It is also used by the admin API for module, door, credential, member, and authorization management.
+It is also used by the admin API for module, door, credential, credential, and authorization management.
 
 ---
 
@@ -58,13 +58,13 @@ Portunus does not delete records. What looks like removal in the console keeps t
 |---|---|---|
 | Modules | Revoked: the module is never trusted again and its ID can never be commissioned again | No, permanent |
 | Doors | Retired: the door's active grants are revoked in the same transaction | No, permanent |
-| Members | Archived: `lifecycle_state = 'archived'`, with who and when, and the member's active door grants revoked (marked `member_archived`). The expiry worker also archives members inactive past `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS` and members never given a door | Yes: restored by an account with `member.restore`, with the doors its archiving revoked |
+| Credentials | Archived: `lifecycle_state = 'archived'`, with who and when, and the credential's active door grants revoked (marked `credential_archived`). The expiry worker also archives credentials inactive past `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS` and credentials never given a door | Yes: restored by an account with `credential.restore`, with the doors its archiving revoked |
 | Roles | Archived: the role keeps its name and permissions and cannot be given to an account | Yes, restored from the console |
-| Door grants (`door_authorizations`) | Revoked: `revoked_at_ms` and `revoked_by_uuid` are set and the row is kept | No; grant the door again, which adds a new row |
+| Door grants (`door_grants`) | Revoked: `revoked_at_ms` and `revoked_by_uuid` are set and the row is kept | No; grant the door again, which adds a new row |
 | Accounts (`admin_users`) | Disabled or expired; never deleted | Yes, re-enabled |
 | Access events and audit entries | Kept in the main database forever (until [log archiving](log_archive_plan.md) ships) | Not applicable |
 
-Database triggers enforce this for modules, doors and roles (migrations `0030` and `0037`); for members, grants and accounts no code path issues a `DELETE`.
+Database triggers enforce this for modules, doors and roles (migrations `0030` and `0037`); for credentials, grants and accounts no code path issues a `DELETE`.
 
 **The one exception is heartbeats.** `module_heartbeats` is telemetry, and `HeartbeatPruner` removes rows older than `PORTUNUS_HEARTBEAT_RETENTION_DAYS` (see [Heartbeat pruning](#heartbeat-pruning)).
 
@@ -79,7 +79,7 @@ Database triggers enforce this for modules, doors and roles (migrations `0030` a
 
 ### `doors`
 
-Represents physical door locations, the thing members are granted access to. A door can exist even if no module is assigned to it yet. Doors are permanent: a door is retired, never deleted, and its ID is never reused (a `BEFORE DELETE` trigger aborts any delete; migration `0030`).
+Represents physical door locations, the thing credentials are granted access to. A door can exist even if no module is assigned to it yet. Doors are permanent: a door is retired, never deleted, and its ID is never reused (a `BEFORE DELETE` trigger aborts any delete; migration `0030`).
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
@@ -204,7 +204,7 @@ So the schema is slightly ahead of the data actually being written.
 
 ### `roles`
 
-Defines named RBAC roles for admin console users. Physical access policy is expressed exclusively through `door_authorizations`, not through roles. Added in migration `0005`; shrunk to console-only in migration `0024`.
+Defines named RBAC roles for admin console users. Physical access policy is expressed exclusively through `door_grants`, not through roles. Added in migration `0005`; shrunk to console-only in migration `0024`.
 
 Roles are never deleted (migration `0037`). A role that is no longer wanted is archived: it keeps its name and permissions, no account may be given it, and it cannot be changed until it is restored. Triggers enforce this in the database: `trg_roles_no_delete` aborts any `DELETE`; `trg_roles_archive_guard` refuses archiving a system role or one an account holds; `trg_admin_users_role_not_archived_insert` and `_update` refuse giving an account an archived role. Names stay reserved while archived, and the service compares them case-insensitively.
 
@@ -221,7 +221,7 @@ Roles are never deleted (migration `0037`). A role that is no longer wanted is a
 | `restored_at_ms` | INTEGER | nullable | When the role was last restored |
 | `restored_by_uuid` | TEXT | nullable | Account that last restored the role |
 
-Three system roles are seeded by migrations `0008` and `0024`: `admin`, `operator`, `viewer`. The `member` and `guest` roles seeded by `0008` were removed by `0024` when members became roleless.
+Three system roles are seeded by migrations `0008` and `0024`: `admin`, `operator`, `viewer`. The `credential` and `guest` roles seeded by `0008` were removed by `0024` when credentials became roleless.
 
 ---
 
@@ -241,93 +241,93 @@ Saving a role's permissions replaces its rows: `SetRolePermissions` deletes the 
 
 ---
 
-### `member_access`
+### `credentials`
 
-Identity table for members. Members are roleless: what a member can open is expressed exclusively through `door_authorizations` grants. Added in migration `0006`; `role_id` removed and `activated_at_ms` added in migration `0023`; the lifecycle state columns added in migration `0038`.
+Identity table for credentials. Credentials are roleless: what a credential can open is expressed exclusively through `door_grants` grants. Added in migration `0006`; `role_id` removed and `activated_at_ms` added in migration `0023`; the lifecycle state columns added in migration `0038`.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
-| `uuid` | TEXT | PRIMARY KEY | Stable member identifier |
-| `credential_hash` | BLOB | nullable UNIQUE, CHECK null or length=32 | HMAC-SHA256 of the enrolled credential; null until physical enrollment |
-| `lifecycle_state` | TEXT | NOT NULL default `created`, CHECK in `created`, `pending_permission_assignment`, `active`, `inactive`, `archived` | The member's state (see [Member lifecycle states](#member-lifecycle-states)). Added in migration `0038` |
-| `inactive_reason` | TEXT | nullable, CHECK null or in `hard_expiry`, `inactivity` | Why the member became inactive; set only while `inactive`. Added in migration `0038` |
-| `state_changed_at_ms` | INTEGER | NOT NULL default `0` | When the member entered its current state: the inactivity clock and the archive and stale sweeps count from it. Added in migration `0038` |
-| `sponsored_by_uuid` | TEXT | nullable | The member who sponsored this one at a PEU (set when it was enrolled there). Added in migration `0038` |
-| `enrolled_at_module_id` | TEXT | nullable | The PEU where the member was enrolled by its sponsor. Added in migration `0038` |
+| `credential_id` | TEXT | PRIMARY KEY | The opaque credential ID (a v4 UUID): the key an external system joins on. Never the card UID or its hash |
+| `credential_hash` | BLOB | NOT NULL UNIQUE, CHECK length=32 | `HashCardUID`: HMAC-SHA256 of the card's raw UID. A credential never exists without its card. Never leaves the server |
+| `lifecycle_state` | TEXT | NOT NULL default `created`, CHECK in `created`, `pending_permission_assignment`, `active`, `inactive`, `archived` | The credential's state (see [Credential lifecycle states](#credential-lifecycle-states)). Added in migration `0038` |
+| `inactive_reason` | TEXT | nullable, CHECK null or in `hard_expiry`, `inactivity` | Why the credential became inactive; set only while `inactive`. Added in migration `0038` |
+| `state_changed_at_ms` | INTEGER | NOT NULL default `0` | When the credential entered its current state: the inactivity clock and the archive and stale sweeps count from it. Added in migration `0038` |
+| `sponsored_by_credential_id` | TEXT | nullable | The credential who sponsored this one at a PEU (set when it was enrolled there). Added in migration `0038` |
+| `enrolled_at_module_id` | TEXT | nullable | The PEU where the credential was enrolled by its sponsor. Added in migration `0038` |
 | `status` | TEXT | NOT NULL default `active`, CHECK in `active`, `suspended`, `expired`, `archived` | **Retired by migration `0038`**: keeps the value it held then, and a trigger refuses any write. Read `lifecycle_state` |
-| `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Manual hold, independent of the state: a disabled member is denied everywhere |
+| `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Manual hold, independent of the state: a disabled credential is denied everywhere |
 | `expires_at_ms` | INTEGER | nullable | Hard expiry, set by an account; null means no expiry |
 | `inactivity_limit_days` | INTEGER | nullable, CHECK > 0 | Inactivity window, set by an account; null means no inactivity check (there is no default) |
-| `activated_at_ms` | INTEGER | nullable | The member's first successful scan (before migration `0038`: its approval) |
+| `activated_at_ms` | INTEGER | nullable | The credential's first successful scan (before migration `0038`: its approval) |
 | `last_access_at_ms` | INTEGER | nullable | Updated on every granted access event |
 | `created_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
-| `created_by_uuid` | TEXT | nullable | Admin UUID who created the member |
-| `promoted_from_uuid` | TEXT | nullable | Reserved; was used for guest-to-member promotion path |
+| `created_by_uuid` | TEXT | nullable | Admin UUID who created the credential |
+| `promoted_from_uuid` | TEXT | nullable | Reserved; was used for guest-to-credential promotion path |
 | `provisioning_status` | TEXT | NOT NULL default `active`, CHECK in `pending_authorization`, `active`, `incomplete` | **Retired by migration `0038`**, like `status` |
-| `archived_at_ms` | INTEGER | nullable | Set when the member is archived |
-| `archived_by_uuid` | TEXT | nullable | Account that archived the member; null when the system archived it |
-| `restored_at_ms` | INTEGER | nullable | When an account last restored the member from archived. Added in migration `0039` |
-| `restored_by_uuid` | TEXT | nullable | Account that last restored the member. Added in migration `0039` |
-| `label` | TEXT | nullable, 1 to 100 characters | Operator's optional name for the member (a name, a badge number). Personal data: archiving can clear it, and the audit log records only that it changed, never its text. Added in migration `0033` |
+| `archived_at_ms` | INTEGER | nullable | Set when the credential is archived |
+| `archived_by_uuid` | TEXT | nullable | Account that archived the credential; null when the system archived it |
+| `restored_at_ms` | INTEGER | nullable | When an account last restored the credential from archived. Added in migration `0039` |
+| `restored_by_uuid` | TEXT | nullable | Account that last restored the credential. Added in migration `0039` |
+| `label` | TEXT | nullable, 1 to 100 characters | Operator's optional name for the credential (a name, a badge number). Personal data: archiving can clear it, and the audit log records only that it changed, never its text. Added in migration `0033` |
 
-#### Member lifecycle states
+#### Credential lifecycle states
 
 | State | Meaning | Opens doors it holds? |
 |---|---|---|
-| `created` | Recorded (at a PEU, or by an account), with no active door grant | No: `member_created` |
+| `created` | Recorded (at a PEU, or by an account), with no active door grant | No: `credential_created` |
 | `pending_permission_assignment` | Has a door and has not scanned successfully since it got it | Yes |
 | `active` | Has scanned successfully | Yes |
-| `inactive` | Its hard expiry or inactivity limit passed. Its grants are kept | No: `member_inactive` |
-| `archived` | Inactive past `PORTUNUS_MEMBER_ARCHIVE_AFTER_DAYS`, never given a door within `PORTUNUS_PENDING_TTL_DAYS`, or archived by an account. Its grants were revoked (`revoked_reason = 'member_archived'`) | No: `member_archived` |
+| `inactive` | Its hard expiry or inactivity limit passed. Its grants are kept | No: `credential_inactive` |
+| `archived` | Inactive past `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS`, never given a door within `PORTUNUS_PENDING_TTL_DAYS`, or archived by an account. Its grants were revoked (`revoked_reason = 'credential_archived'`) | No: `credential_archived` |
 
-How a member moves between states:
+How a credential moves between states:
 
 - **Created to pending:** the first door grant, in the same write as the grant.
-- **Pending back to created:** revoking a pending member's last door (by an account, or by retiring the door).
-- **Pending to active:** the member's first successful scan, written after the decision; or an account with `member.activate` activating it, which needs at least one active, unexpired door grant. Either way `activated_at_ms` keeps the first activation and the inactivity clock starts again. This is how a new database gets its first sponsor without a scan at a door.
+- **Pending back to created:** revoking a pending credential's last door (by an account, or by retiring the door).
+- **Pending to active:** the credential's first successful scan, written after the decision; or an account with `credential.activate` activating it, which needs at least one active, unexpired door grant. Either way `activated_at_ms` keeps the first activation and the inactivity clock starts again. This is how a new database gets its first sponsor without a scan at a door.
 - **Active or pending to inactive:** the expiry worker, when the hard expiry or the inactivity limit passes. The inactivity limit counts from the later of the last scan and entering the state.
 - **Inactive to archived:** the expiry worker, after the archive threshold.
 - **Created to archived:** the expiry worker, after the stale threshold.
-- **Any state to archived:** an account archiving the member.
-- **Inactive to pending:** an account with `member.reactivate` reactivating the member. Its grants were kept while it was inactive, and the inactivity clock starts again. If its expiry has passed (always after a hard expiry), the account must choose a new future expiry date, or no expiry.
-- **Archived to pending, or to created:** an account with `member.restore` restoring the member. This grants again, as new rows, the doors its most recent archiving revoked: grants with `revoked_reason = 'member_archived'` whose `revoked_at_ms` equals the member's `archived_at_ms`. Retired doors, grants past their own expiry and doors it already holds are skipped. With no door given back, the member returns to `created`. A label cleared at archiving is not recovered.
+- **Any state to archived:** an account archiving the credential.
+- **Inactive to pending:** an account with `credential.reactivate` reactivating the credential. Its grants were kept while it was inactive, and the inactivity clock starts again. If its expiry has passed (always after a hard expiry), the account must choose a new future expiry date, or no expiry.
+- **Archived to pending, or to created:** an account with `credential.restore` restoring the credential. This grants again, as new rows, the doors its most recent archiving revoked: grants with `revoked_reason = 'credential_archived'` whose `revoked_at_ms` equals the credential's `archived_at_ms`. Retired doors, grants past their own expiry and doors it already holds are skipped. With no door given back, the credential returns to `created`. A label cleared at archiving is not recovered.
 
-Each change is in the audit log: `member.state`, `member.expire`, `member.archive`, `member.activate`, `member.reactivate` or `member.restore`, and a `door_auth.granted` entry per door a restore gives back. An inactive or archived member cannot be given a door; it is reactivated or restored first. At a PEU, an `active` member can also sponsor: enrolling a new card (to `created`), or bringing back a member inactive from no recent scans (to `pending_permission_assignment`), audited as `member.sponsor_enroll` or `member.sponsor_reactivate` (see [API: provision_credential](api.md#post-v1provision_credential)).
+Each change is in the audit log: `credential.state`, `credential.expire`, `credential.archive`, `credential.activate`, `credential.reactivate` or `credential.restore`, and a `door_grant.granted` entry per door a restore gives back. An inactive or archived credential cannot be given a door; it is reactivated or restored first. At a PEU, an `active` credential can also sponsor: enrolling a new card (to `created`), or bringing back a credential inactive from no recent scans (to `pending_permission_assignment`), audited as `credential.sponsor_enroll` or `credential.sponsor_reactivate` (see [API: provision_credential](api.md#post-v1provision_credential)).
 
-Migration `0038` mapped existing members:
+Migration `0038` mapped existing credentials:
 - `archived` stayed `archived`;
 - `expired` became `inactive` (`hard_expiry` if `expires_at_ms` had passed, otherwise `inactivity`);
-- approved members became `active` if they held a door and had scanned, `pending_permission_assignment` if they held a door and had never scanned, and `created` without a door;
+- approved credentials became `active` if they held a door and had scanned, `pending_permission_assignment` if they held a door and had never scanned, and `created` without a door;
 - unapproved and incomplete captures became `created`;
-- `suspended` members (no code ever set that status) kept their mapping with `enabled = 0`.
+- `suspended` credentials (no code ever set that status) kept their mapping with `enabled = 0`.
 
 ---
 
-### `door_authorizations`
+### `door_grants`
 
-Records which members may open which physical doors. Access is granted to the door, never to a module, so replacing or revoking the module on a door leaves its grants untouched. Default-deny: no row means no access regardless of member status. Added in migration `0030`, which replaced `module_authorizations` (migration `0007`).
+Records which credentials may open which physical doors. Access is granted to the door, never to a module, so replacing or revoking the module on a door leaves its grants untouched. Default-deny: no row means no access regardless of credential status. Added in migration `0030`, which replaced `module_authorizations` (migration `0007`).
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
-| `authorization_id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Row ID |
-| `member_uuid` | TEXT | NOT NULL, FK → `member_access(uuid)` ON DELETE CASCADE | Authorized member |
+| `grant_id` | INTEGER | PRIMARY KEY AUTOINCREMENT | Row ID |
+| `credential_id` | TEXT | NOT NULL, FK → `credentials(uuid)` ON DELETE CASCADE | Authorized credential |
 | `door_id` | TEXT | NOT NULL, FK → `doors(door_id)` | Target door (doors are never deleted) |
 | `granted_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `granted_by_uuid` | TEXT | nullable | Admin UUID who created the grant |
 | `expires_at_ms` | INTEGER | nullable | Authorization-level expiry; null means no expiry |
 | `revoked_at_ms` | INTEGER | nullable | Set on revocation; null means active |
 | `revoked_by_uuid` | TEXT | nullable | Admin UUID who revoked the grant |
-| `revoked_reason` | TEXT | nullable, CHECK null or in `account`, `member_archived`, `door_retired` | Why the grant was revoked, so a restore can give back exactly the doors archiving took. Null for grants revoked before migration `0038` |
+| `revoked_reason` | TEXT | nullable, CHECK null or in `account`, `credential_archived`, `door_retired` | Why the grant was revoked, so a restore can give back exactly the doors archiving took. Null for grants revoked before migration `0038` |
 
-Revoking a grant sets `revoked_at_ms` and keeps the row for audit history. A partial UNIQUE index on `(member_uuid, door_id) WHERE revoked_at_ms IS NULL` enforces one active grant per member per door while allowing historical revoked rows to accumulate. Retiring a door revokes all of its active grants in the same transaction.
+Revoking a grant sets `revoked_at_ms` and keeps the row for audit history. A partial UNIQUE index on `(credential_id, door_id) WHERE revoked_at_ms IS NULL` enforces one active grant per credential per door while allowing historical revoked rows to accumulate. Retiring a door revokes all of its active grants in the same transaction.
 
-The old `time_restriction` column was never enforced, so it was not carried over. Migration `0030` moved each `module_authorizations` row to its module's door, kept one active grant per member and door (no expiry first, then the latest expiry), and recorded active grants that carried a `time_restriction` as revoked so none became unrestricted. Grants on modules without a door were dropped.
+The old `time_restriction` column was never enforced, so it was not carried over. Migration `0030` moved each `module_authorizations` row to its module's door, kept one active grant per credential and door (no expiry first, then the latest expiry), and recorded active grants that carried a `time_restriction` as revoked so none became unrestricted. Grants on modules without a door were dropped.
 
 ---
 
 ### `admin_users`
 
-Server operator accounts. Passwords are bcrypt-hashed. Added in migration `0009`; `role_id` and `enabled` added in migration `0011`; `expires_at_ms` and `member_uuid` added in migration `0025`.
+Server operator accounts. Passwords are bcrypt-hashed. Added in migration `0009`; `role_id` and `enabled` added in migration `0011`; `expires_at_ms` and `credential_id` added in migration `0025`.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
@@ -338,7 +338,7 @@ Server operator accounts. Passwords are bcrypt-hashed. Added in migration `0009`
 | `role_id` | TEXT | nullable, FK → `roles(role_id)` | RBAC role; existing users default to `admin` role on upgrade |
 | `enabled` | INTEGER | NOT NULL default `1`, CHECK 0/1 | Disabled accounts cannot log in |
 | `expires_at_ms` | INTEGER | nullable | Account hard expiry; null means no expiry. Enforced at login and per-request session resolution. The last non-expired admin account is protected from expiry. |
-| `member_uuid` | TEXT | nullable, FK → `member_access(uuid)` ON DELETE SET NULL, UNIQUE | Links the account to its holder's own member identity. Used to resolve grant scope for `door_auth.grant_held`. |
+| `credential_id` | TEXT | nullable, FK → `credentials(uuid)` ON DELETE SET NULL, UNIQUE | Links the account to its holder's own credential identity. Used to resolve grant scope for `door_grant.grant_held`. |
 | `created_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `updated_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `last_login_at_ms` | INTEGER | nullable | Updated on successful login |
@@ -362,16 +362,16 @@ Session rows are deleted on logout, when an account's password is changed or res
 
 ### `audit_log`
 
-Records every state-changing action performed through the admin API or by system workers. Added in migration `0013`; rebuilt in migration `0021` to support admin, member, and system actors.
+Records every state-changing action performed through the admin API or by system workers. Added in migration `0013`; rebuilt in migration `0021` to support admin, credential, and system actors.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
 | `id` | TEXT | PRIMARY KEY | Opaque event identifier |
 | `occurred_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
-| `actor_uuid` | TEXT | nullable | UUID of the actor; no FK constraint (actors may be admins, members, or system) |
-| `actor_type` | TEXT | NOT NULL default `system`, CHECK in `admin`, `member`, `system`, `cli` | Actor category. `cli` (migration `0036`) is a host command such as `portunus-server admin reset-password`, with the OS user and host in `details` |
+| `actor_uuid` | TEXT | nullable | UUID of the actor; no FK constraint (actors may be admins, credentials, or system) |
+| `actor_type` | TEXT | NOT NULL default `system`, CHECK in `admin`, `credential`, `system`, `cli` | Actor category. `cli` (migration `0036`) is a host command such as `portunus-server admin reset-password`, with the OS user and host in `details` |
 | `action` | TEXT | NOT NULL | Name of the action performed |
-| `resource_type` | TEXT | nullable | Category of the affected resource (e.g. `member`, `module`) |
+| `resource_type` | TEXT | nullable | Category of the affected resource (e.g. `credential`, `module`) |
 | `resource_id` | TEXT | nullable | Identifier of the affected resource |
 | `details` | TEXT | nullable | JSON blob with action-specific context such as changed fields or previous values |
 | `ip_address` | TEXT | nullable | Client IP address when available |
@@ -388,7 +388,7 @@ The audit log viewer pages newest first on `(occurred_at_ms, id)`. New entries g
 | `idx_audit_log_action_time` | `action, occurred_at_ms, id` |
 | `idx_audit_log_resource_time` | `resource_type, resource_id, occurred_at_ms, id` |
 
-Members appear under two resource types: `member` (admin actions, PEU sponsor events, and the expiry worker's per-member `member.expire` entries) and `member_access` (the stale-capture sweep, and `member.expire` entries written before expiries were recorded per member, which hold a count and no member). A door grant (`door_auth.*`) is recorded with `resource_type = 'door_authorization'` and the door as `resource_id`; the member is in `details.member_uuid`.
+Credentials appear under two resource types: `credential` (admin actions, PEU sponsor events, and the expiry worker's per-credential `credential.expire` entries) and `credentials` (the stale-capture sweep, and `credential.expire` entries written before expiries were recorded per credential, which hold a count and no credential). A door grant (`door_grant.*`) is recorded with `resource_type = 'door_grant'` and the door as `resource_id`; the credential is in `details.credential_id`.
 
 ---
 
@@ -409,7 +409,7 @@ Append-only audit log of access decisions.
 | `decision_reason` | TEXT | NOT NULL | Reason string from the decision path |
 | `policy_version` | INTEGER | nullable | Present in schema but not currently written by `AccessEventStore` |
 | `decided_at_ms` | INTEGER | NOT NULL | Server-side decision time |
-| `member_uuid` | TEXT | nullable, FK → `member_access(uuid)` ON DELETE SET NULL | The member whose credential matched, on grants and denials alike; NULL when no member matched (unknown card, unreadable card, unknown module). Added in migration `0034`. Rows recorded before `0034` were backfilled best effort: see the migration table |
+| `credential_id` | TEXT | nullable, FK → `credentials(uuid)` ON DELETE SET NULL | The credential whose credential matched, on grants and denials alike; NULL when no credential matched (unknown card, unreadable card, unknown module). Added in migration `0034`. Rows recorded before `0034` were backfilled best effort: see the migration table |
 
 #### What the current access path records
 
@@ -423,13 +423,13 @@ Append-only audit log of access decisions.
 - `decision_granted`
 - `decision_reason`
 - `decided_at_ms`
-- `member_uuid` when the credential matched a member, granted or denied
+- `credential_id` when the credential matched a credential, granted or denied
 
 `AccessEventStore.RecordEvent()` resolves `door_id` from the module’s current assignment in the `modules` table at insert time.
 
 #### Current decision reasons seen in code
 
-The reason string is produced by `AccessService.Decide()` and `AccessService.decideMemberAccess()`, which take every reason from the constants in `service/decision_reasons.go` (`service.DecisionReasons()` lists them all):
+The reason string is produced by `AccessService.Decide()` and `AccessService.decideCredential()`, which take every reason from the constants in `service/decision_reasons.go` (`service.DecisionReasons()` lists them all):
 
 | Reason | Condition |
 |---|---|
@@ -439,20 +439,20 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 | `door_retired` | The module's door is retired |
 | `allow_all` | `AllowAll=true` dev override |
 | `invalid_credential_format` | Credential ID did not parse as a colon-hex UID |
-| `credential_not_found` | No `member_access` row has this credential hash |
-| `member_created` | Member has no door yet (`lifecycle_state = 'created'`) |
-| `member_inactive` | Member is inactive: its hard expiry or inactivity limit passed |
-| `member_archived` | Member is archived |
-| `member_disabled` | Member `enabled=0` |
-| `credential_not_authorized` | No `door_authorizations` row for this member + the module's door |
+| `credential_not_found` | No `credentials` row has this credential hash |
+| `credential_created` | Credential has no door yet (`lifecycle_state = 'created'`) |
+| `credential_inactive` | Credential is inactive: its hard expiry or inactivity limit passed |
+| `credential_archived` | Credential is archived |
+| `credential_disabled` | Credential `enabled=0` |
+| `credential_not_authorized` | No `door_grants` row for this credential + the module's door |
 | `authorization_revoked` | Authorization row exists but `revoked_at_ms` is set |
 | `authorization_expired` | Authorization `expires_at_ms` is in the past |
-| `credential_allowed` | Access granted: member `pending_permission_assignment` or `active`, enabled, authorized on the module's door. A pending member's first grant makes it `active` |
-| `member_lookup_error`, `module_lookup_error` | Database error during the member or module lookup; the request fails with an error instead of a decision |
+| `credential_allowed` | Access granted: credential `pending_permission_assignment` or `active`, enabled, authorized on the module's door. A pending credential's first grant makes it `active` |
+| `credential_lookup_error`, `module_lookup_error` | Database error during the credential or module lookup; the request fails with an error instead of a decision |
 | `service_misconfigured` | `AccessService` not fully wired; `Validate()` was not called before serving traffic |
-| `denied` | Defensive default: recorded for a member state the code does not know, and by any path added later without its own reason |
+| `denied` | Defensive default: recorded for a credential state the code does not know, and by any path added later without its own reason |
 
-Rows recorded before migration `0038` may also hold `member_pending` (not yet approved), `member_not_provisioned`, `member_suspended` and `member_expired`, which the decision no longer produces.
+Rows recorded before migration `0038` may also hold `credential_pending` (not yet approved), `credential_not_provisioned`, `credential_suspended` and `credential_expired`, which the decision no longer produces.
 
 ---
 
@@ -473,9 +473,9 @@ This table is created by `db.Migrate()` before versioned migrations are applied.
 
 Current foreign key behavior in the schema:
 
-- `modules` and `doors` rows are never deleted (`BEFORE DELETE` triggers abort it, migration `0030`), so their `ON DELETE` actions never fire: `module_heartbeats`, `access_events` and `door_authorizations` history is kept
+- `modules` and `doors` rows are never deleted (`BEFORE DELETE` triggers abort it, migration `0030`), so their `ON DELETE` actions never fire: `module_heartbeats`, `access_events` and `door_grants` history is kept
 - `roles` rows are never deleted (`trg_roles_no_delete`, migration `0037`), so the cascade to `role_permissions` never fires
-- `member_access` and `admin_users` rows are never deleted (no code path issues the `DELETE`), so the `ON DELETE CASCADE` to `door_authorizations` and `sessions` and the `ON DELETE SET NULL` on `admin_users.member_uuid`, `access_events.member_uuid` are declared but never fire. A member leaving is an archive (see [Records are kept](#records-are-kept)); the actions are kept in the schema only because SQLite cannot change a foreign key without rebuilding the table
+- `credentials` and `admin_users` rows are never deleted (no code path issues the `DELETE`), so the `ON DELETE CASCADE` to `door_grants` and `sessions` and the `ON DELETE SET NULL` on `admin_users.credential_id`, `access_events.credential_id` are declared but never fire. A credential leaving is an archive (see [Records are kept](#records-are-kept)); the actions are kept in the schema only because SQLite cannot change a foreign key without rebuilding the table
 
 ---
 
@@ -489,22 +489,22 @@ Current foreign key behavior in the schema:
 | `idx_access_credential_time` | `access_events` | none | `credential_hash, received_at_ms` | Per-credential access history |
 | `idx_access_events_received` | `access_events` | none | `received_at_ms` | Time-range queries: the dashboard's denials in the last 24 hours and the access log |
 | `idx_access_events_door` | `access_events` | none | `door_id` | Access log filtered by door; a door's recent activity |
-| `idx_access_events_member` | `access_events` | none | `member_uuid` | Access log filtered by member; a member's recent activity |
+| `idx_access_events_credential` | `access_events` | none | `credential_id` | Access log filtered by credential; a credential's recent activity |
 | `idx_access_events_module` | `access_events` | none | `module_id` | Access log filtered by module; a module's recent activity |
 | `idx_role_permissions_role` | `role_permissions` | none | `role_id` | Role permission lookups |
-| `idx_member_access_state` | `member_access` | none | `lifecycle_state, state_changed_at_ms` | The expiry worker's sweeps, the list of members waiting for a door, and the state filter on the members list |
-| `idx_member_access_state_expires` | `member_access` | `lifecycle_state IN ('active', 'pending_permission_assignment') AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Hard-expiry sweep |
-| `uidx_door_auth_active_grant` | `door_authorizations` | `revoked_at_ms IS NULL` | `member_uuid, door_id` | One active grant per member per door (UNIQUE) |
-| `idx_door_auth_active` | `door_authorizations` | `revoked_at_ms IS NULL` | `door_id, member_uuid` | Fast access-check path: door + member, non-revoked only |
-| `idx_door_auth_expires` | `door_authorizations` | `revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Authorization expiry sweep |
+| `idx_credential_access_state` | `credentials` | none | `lifecycle_state, state_changed_at_ms` | The expiry worker's sweeps, the list of credentials waiting for a door, and the state filter on the credentials list |
+| `idx_credential_access_state_expires` | `credentials` | `lifecycle_state IN ('active', 'pending_permission_assignment') AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Hard-expiry sweep |
+| `uidx_door_grant_active_grant` | `door_grants` | `revoked_at_ms IS NULL` | `credential_id, door_id` | One active grant per credential per door (UNIQUE) |
+| `idx_door_grant_active` | `door_grants` | `revoked_at_ms IS NULL` | `door_id, credential_id` | Fast access-check path: door + credential, non-revoked only |
+| `idx_door_grant_expires` | `door_grants` | `revoked_at_ms IS NULL AND expires_at_ms IS NOT NULL` | `expires_at_ms` | Authorization expiry sweep |
 | `idx_sessions_admin_uuid` | `sessions` | none | `admin_uuid` | Sessions for a given account |
 | `idx_sessions_expires` | `sessions` | none | `expires_at_ms` | Session expiry cleanup |
-| `uidx_admin_users_member_uuid` | `admin_users` | `member_uuid IS NOT NULL` | `member_uuid` | One account per linked member (UNIQUE) |
+| `uidx_admin_users_credential_uuid` | `admin_users` | `credential_id IS NOT NULL` | `credential_id` | One account per linked credential (UNIQUE) |
 | `idx_audit_log_*` | `audit_log` | none | `(column, occurred_at_ms, id)` | The audit log viewer's filtered pages, read in order without sorting |
 
 The access log pages newest first by `access_event_id`, the rowid, which SQLite stores as the last column of every index. A single-column index on a filter therefore returns its rows already in page order, without sorting the matches.
 
-The credential lookup uses the `UNIQUE` index on `member_access.credential_hash`.
+The credential lookup uses the `UNIQUE` index on `credentials.credential_hash`.
 
 ---
 
@@ -557,7 +557,7 @@ This is the current pattern used by:
 - `AccessEventStore.RecordEvent()`
 - `ModuleAdminStore` write methods
 - `DeviceStore.MarkSeen()`
-- `MemberAccessStore` write methods
+- `CredentialStore` write methods
 - `ModuleAuthorizationStore` write methods
 - `AdminUserStore` write methods
 - `SessionStore` write methods
@@ -809,17 +809,17 @@ ORDER BY received_at_ms DESC;
 
 ```sql
 SELECT
-  m.uuid AS member_uuid,
+  m.uuid AS credential_id,
   hex(m.credential_hash) AS credential_hash,
   m.lifecycle_state,
   datetime(m.created_at_ms / 1000, 'unixepoch') AS created_at,
   datetime(m.last_access_at_ms / 1000, 'unixepoch') AS last_access
-FROM member_access m
+FROM credentials m
 WHERE m.credential_hash IS NOT NULL
 ORDER BY m.created_at_ms DESC;
 ```
 
-### All members with credential and state
+### All credentials with credential and state
 
 ```sql
 SELECT
@@ -831,32 +831,32 @@ SELECT
   datetime(m.activated_at_ms / 1000, 'unixepoch') AS activated_at,
   datetime(m.last_access_at_ms / 1000, 'unixepoch') AS last_access,
   datetime(m.expires_at_ms / 1000, 'unixepoch') AS expires_at
-FROM member_access m
+FROM credentials m
 ORDER BY m.created_at_ms DESC;
 ```
 
-### Active module authorizations for a member
+### Active module authorizations for a credential
 
 ```sql
 SELECT
-  ma.authorization_id,
+  ma.grant_id,
   ma.module_id,
   datetime(ma.granted_at_ms / 1000, 'unixepoch') AS granted_at,
   datetime(ma.expires_at_ms / 1000, 'unixepoch') AS expires_at
 FROM module_authorizations ma
-WHERE ma.member_uuid = '<member-uuid>'
+WHERE ma.credential_id = '<credential-uuid>'
   AND ma.revoked_at_ms IS NULL
 ORDER BY ma.granted_at_ms DESC;
 ```
 
-### Members waiting for a door
+### Credentials waiting for a door
 
 ```sql
 SELECT
   uuid,
   datetime(state_changed_at_ms / 1000, 'unixepoch') AS waiting_since,
   hex(credential_hash) AS credential_hash
-FROM member_access
+FROM credentials
 WHERE lifecycle_state = 'created'
 ORDER BY created_at_ms ASC;
 ```
@@ -901,7 +901,7 @@ UNION ALL SELECT 'module_heartbeats', COUNT(*) FROM module_heartbeats
 UNION ALL SELECT 'access_events', COUNT(*) FROM access_events
 UNION ALL SELECT 'roles', COUNT(*) FROM roles
 UNION ALL SELECT 'role_permissions', COUNT(*) FROM role_permissions
-UNION ALL SELECT 'member_access', COUNT(*) FROM member_access
+UNION ALL SELECT 'credentials', COUNT(*) FROM credentials
 UNION ALL SELECT 'module_authorizations', COUNT(*) FROM module_authorizations
 UNION ALL SELECT 'admin_users', COUNT(*) FROM admin_users
 UNION ALL SELECT 'sessions', COUNT(*) FROM sessions

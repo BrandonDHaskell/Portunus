@@ -31,7 +31,7 @@ func FuzzHMACProjection(f *testing.F) {
 		if err != nil {
 			t.Fatalf("heartbeat projection: %v", err)
 		}
-		// The sponsor's UID is the member's reversed: a second, independent
+		// The sponsor's UID is the credential's reversed: a second, independent
 		// byte string without changing the fuzz signature (and its corpus).
 		sponsor := slices.Clone(uid)
 		slices.Reverse(sponsor)

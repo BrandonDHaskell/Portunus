@@ -1,7 +1,7 @@
 package service_test
 
-// Decide branches not covered by the member-path tests: store failures,
-// malformed input, remaining member statuses, and the availability-first audit
+// Decide branches not covered by the credential-path tests: store failures,
+// malformed input, remaining credential statuses, and the availability-first audit
 // contract. All run with allow-all OFF and a non-empty hash secret.
 
 import (
@@ -27,15 +27,15 @@ type errDeviceStore struct{ store.DeviceStore }
 
 func (errDeviceStore) IsKnown(context.Context, string) (bool, error) { return false, errBoom }
 
-type errMemberStore struct{ store.MemberAccessStore }
+type errCredentialStore struct{ store.CredentialStore }
 
-func (errMemberStore) GetMemberByCredential(context.Context, []byte) (*store.MemberAccessRecord, error) {
+func (errCredentialStore) GetCredentialByHash(context.Context, []byte) (*store.CredentialRecord, error) {
 	return nil, errBoom
 }
 
-type errAuthStore struct{ store.DoorAuthorizationStore }
+type errAuthStore struct{ store.DoorGrantStore }
 
-func (errAuthStore) GetAuthorization(context.Context, string, string) (*store.DoorAuthorizationRecord, error) {
+func (errAuthStore) GetAuthorization(context.Context, string, string) (*store.DoorGrantRecord, error) {
 	return nil, errBoom
 }
 
@@ -68,13 +68,13 @@ func (s *switchableEventStore) setFail(v bool) {
 
 var branchSecret = []byte("branch-test-secret")
 
-// branchFixture is a member-path AccessService over migrated SQLite with one
-// active, enabled member enrolled as 04:AA:BB:CC and authorized on door-1.
+// branchFixture is a credential-path AccessService over migrated SQLite with one
+// active, enabled credential enrolled as 04:AA:BB:CC and authorized on door-1.
 type branchFixture struct {
-	ma     store.MemberAccessStore
-	mo     store.DoorAuthorizationStore
-	audit  store.AuditStore
-	member string
+	ma         store.CredentialStore
+	mo         store.DoorGrantStore
+	audit      store.AuditStore
+	credential string
 }
 
 func newBranchFixture(t *testing.T) branchFixture {
@@ -82,22 +82,22 @@ func newBranchFixture(t *testing.T) branchFixture {
 	ctx := context.Background()
 	conn, w := openSvcTestDB(t)
 	f := branchFixture{
-		ma:     sqlitestore.NewMemberAccessStore(conn, w),
-		mo:     sqlitestore.NewDoorAuthorizationStore(conn, w),
-		audit:  sqlitestore.NewAuditStore(conn, w),
-		member: "abababab-0000-4000-8000-000000000001",
+		ma:         sqlitestore.NewCredentialStore(conn, w),
+		mo:         sqlitestore.NewDoorGrantStore(conn, w),
+		audit:      sqlitestore.NewAuditStore(conn, w),
+		credential: "abababab-0000-4000-8000-000000000001",
 	}
 	seedModule(t, conn, "door-1")
-	if err := f.ma.CreateMember(ctx, f.member, "", service.HashCardUID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret), nil, nil); err != nil {
-		t.Fatalf("CreateMember: %v", err)
+	if err := f.ma.CreateCredential(ctx, f.credential, "", service.HashCardUID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret), nil, nil); err != nil {
+		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := f.mo.GrantAuthorization(ctx, f.member, "door-1", "", nil); err != nil {
+	if _, err := f.mo.GrantAuthorization(ctx, f.credential, "door-1", "", nil); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	return f
 }
 
-func (f branchFixture) svc(devices store.DeviceStore, ma store.MemberAccessStore, mo store.DoorAuthorizationStore, events store.AccessEventStore) *service.AccessService {
+func (f branchFixture) svc(devices store.DeviceStore, ma store.CredentialStore, mo store.DoorGrantStore, events store.AccessEventStore) *service.AccessService {
 	if devices == nil {
 		devices = memory.NewDeviceStore([]string{"door-1"})
 	}
@@ -108,8 +108,8 @@ func (f branchFixture) svc(devices store.DeviceStore, ma store.MemberAccessStore
 		mo = f.mo
 	}
 	s := service.NewAccessService(service.NewDeviceRegistry(devices), service.AccessPolicy{}, events)
-	s.SetMemberAccessStore(ma)
-	s.SetDoorAuthStore(mo)
+	s.SetCredentialStore(ma)
+	s.SetDoorGrantStore(mo)
 	s.SetCredentialHashSecret(branchSecret)
 	return s
 }
@@ -146,13 +146,13 @@ func TestDecide_StoreErrors_NeverGrant(t *testing.T) {
 	cases := []struct {
 		name        string
 		devices     store.DeviceStore
-		ma          store.MemberAccessStore
-		mo          store.DoorAuthorizationStore
+		ma          store.CredentialStore
+		mo          store.DoorGrantStore
 		wantEventRs string
 	}{
 		{"device registry error", errDeviceStore{}, nil, nil, "module_lookup_error"},
-		{"member lookup error", nil, errMemberStore{f.ma}, nil, "member_lookup_error"},
-		{"authorization lookup error", nil, nil, errAuthStore{f.mo}, "member_lookup_error"},
+		{"credential lookup error", nil, errCredentialStore{f.ma}, nil, "credential_lookup_error"},
+		{"authorization lookup error", nil, nil, errAuthStore{f.mo}, "credential_lookup_error"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -172,55 +172,55 @@ func TestDecide_StoreErrors_NeverGrant(t *testing.T) {
 	}
 }
 
-// moveTo puts the fixture's member, which starts in
+// moveTo puts the fixture's credential, which starts in
 // pending_permission_assignment with door-1, into state through the real
-// transitions: there is no way to set a member's state directly.
-func (f branchFixture) moveTo(t *testing.T, state store.MemberState) {
+// transitions: there is no way to set a credential's state directly.
+func (f branchFixture) moveTo(t *testing.T, state store.CredentialState) {
 	t.Helper()
 	ctx := context.Background()
 	switch state {
-	case store.MemberStatePendingPermission:
-	case store.MemberStateActive:
-		if _, err := f.ma.RecordGrantedAccess(ctx, f.member, time.Now()); err != nil {
+	case store.CredentialStatePendingPermission:
+	case store.CredentialStateActive:
+		if _, err := f.ma.RecordGrantedAccess(ctx, f.credential, time.Now()); err != nil {
 			t.Fatal(err)
 		}
-	case store.MemberStateCreated:
-		if _, err := f.mo.RevokeAuthorization(ctx, f.member, "door-1", ""); err != nil {
+	case store.CredentialStateCreated:
+		if _, err := f.mo.RevokeAuthorization(ctx, f.credential, "door-1", ""); err != nil {
 			t.Fatal(err)
 		}
-	case store.MemberStateInactive:
+	case store.CredentialStateInactive:
 		past := time.Now().Add(-time.Hour)
-		if err := f.ma.UpdateMemberPolicy(ctx, f.member, &past, nil); err != nil {
+		if err := f.ma.UpdateCredentialPolicy(ctx, f.credential, &past, nil); err != nil {
 			t.Fatal(err)
 		}
 		if got, err := f.ma.InactivateByHardDeadline(ctx, time.Now()); err != nil || len(got) != 1 {
 			t.Fatalf("inactivate: %v, %v", got, err)
 		}
-	case store.MemberStateArchived:
-		if _, err := f.ma.ArchiveMember(ctx, f.member, ""); err != nil {
+	case store.CredentialStateArchived:
+		if _, err := f.ma.ArchiveCredential(ctx, f.credential, ""); err != nil {
 			t.Fatal(err)
 		}
 	default:
 		t.Fatalf("moveTo %s: unknown state", state)
 	}
-	if rec, err := f.ma.GetMember(ctx, f.member); err != nil || rec.State != state {
-		t.Fatalf("member is %v (%v), want %s", rec, err, state)
+	if rec, err := f.ma.GetCredential(ctx, f.credential); err != nil || rec.State != state {
+		t.Fatalf("credential is %v (%v), want %s", rec, err, state)
 	}
 }
 
 // Every state decides as plan §4.4 says: pending_permission_assignment and
 // active go on to the door checks and are granted; every other state is
-// denied with its own reason, whatever grants the member still holds.
-func TestDecide_EveryMemberState(t *testing.T) {
+// denied with its own reason, whatever grants the credential still holds.
+func TestDecide_EveryCredentialState(t *testing.T) {
 	for _, tt := range []struct {
-		state      store.MemberState
+		state      store.CredentialState
 		wantReason string
 	}{
-		{store.MemberStateCreated, "member_created"},
-		{store.MemberStatePendingPermission, service.ReasonCredentialAllowed},
-		{store.MemberStateActive, service.ReasonCredentialAllowed},
-		{store.MemberStateInactive, "member_inactive"},
-		{store.MemberStateArchived, "member_archived"},
+		{store.CredentialStateCreated, "credential_created"},
+		{store.CredentialStatePendingPermission, service.ReasonCredentialAllowed},
+		{store.CredentialStateActive, service.ReasonCredentialAllowed},
+		{store.CredentialStateInactive, "credential_inactive"},
+		{store.CredentialStateArchived, "credential_archived"},
 	} {
 		t.Run(string(tt.state), func(t *testing.T) {
 			f := newBranchFixture(t)
@@ -235,8 +235,8 @@ func TestDecide_EveryMemberState(t *testing.T) {
 			}
 		})
 	}
-	if len(store.MemberStates()) != 5 {
-		t.Errorf("a member state was added: decide it here")
+	if len(store.CredentialStates()) != 5 {
+		t.Errorf("a credential state was added: decide it here")
 	}
 }
 
@@ -327,15 +327,15 @@ func TestParseCredentialUID(t *testing.T) {
 }
 
 // failingGrantedAccessStore fails the write that follows a grant.
-type failingGrantedAccessStore struct{ store.MemberAccessStore }
+type failingGrantedAccessStore struct{ store.CredentialStore }
 
 func (failingGrantedAccessStore) RecordGrantedAccess(context.Context, string, time.Time) (bool, error) {
 	return false, errBoom
 }
 
 // The write after a grant (last access, and pending to active) happens after
-// the decision: when it fails, the member is still let in, the event is
-// still recorded, and the member simply stays pending until a later scan.
+// the decision: when it fails, the credential is still let in, the event is
+// still recorded, and the credential simply stays pending until a later scan.
 func TestDecide_GrantedAccessWriteFailure_StillGrants(t *testing.T) {
 	f := newBranchFixture(t)
 	events := memory.NewAccessEventStore()
@@ -349,7 +349,7 @@ func TestDecide_GrantedAccessWriteFailure_StillGrants(t *testing.T) {
 	if got := events.Events(); len(got) != 1 || !got[0].Granted {
 		t.Fatalf("events = %+v, want the grant recorded", got)
 	}
-	if rec, _ := f.ma.GetMember(context.Background(), f.member); rec.State != store.MemberStatePendingPermission {
+	if rec, _ := f.ma.GetCredential(context.Background(), f.credential); rec.State != store.CredentialStatePendingPermission {
 		t.Errorf("state = %s, want pending_permission_assignment (the write failed)", rec.State)
 	}
 }

@@ -22,42 +22,42 @@ const historyPanelRows = 20
 // TestAuditActionTexts fails when an action in service.AuditActions has no
 // entry, so a new action cannot reach the viewer as a bare code.
 var auditActionTexts = map[string]string{
-	service.ActionMemberCreate:            "Created member",
-	service.ActionMemberPolicyUpdate:      "Changed access policy",
-	service.ActionMemberDisable:           "Disabled member",
-	service.ActionMemberEnable:            "Enabled member",
-	service.ActionMemberArchive:           "Archived member",
-	service.ActionMemberCapture:           "Card captured at a PEU",
-	service.ActionMemberExpire:            "Member became inactive automatically",
-	service.ActionMemberState:             "Member state changed",
-	service.ActionMemberReactivate:        "Reactivated member",
-	service.ActionMemberActivate:          "Activated member",
-	service.ActionMemberRestore:           "Restored member",
-	service.ActionMemberSponsorEnroll:     "Enrolled at a PEU by a sponsor",
-	service.ActionMemberSponsorReactivate: "Reactivated at a PEU by a sponsor",
-	service.ActionArchiveStalePending:     "Members that never got a door archived automatically",
-	service.ActionModuleCommission:        "Commissioned module",
-	service.ActionModuleUpdateDetails:     "Changed module name or location",
-	service.ActionModuleRevoke:            "Revoked module",
-	service.ActionModuleReplace:           "Replaced module hardware",
-	service.ActionDoorRegister:            "Registered door",
-	service.ActionDoorRetire:              "Retired door",
-	service.ActionDoorAuthGranted:         "Granted door access",
-	service.ActionDoorAuthRevoked:         "Revoked door access",
-	service.ActionRoleCreate:              "Created role",
-	service.ActionRoleUpdate:              "Renamed role or changed its description",
-	service.ActionRoleDelete:              "Deleted role",
-	service.ActionRoleArchive:             "Archived role",
-	service.ActionRoleRestore:             "Restored role",
-	service.ActionRolePermissionsSet:      "Changed role permissions",
-	service.ActionAdminUserCreated:        "Created console account",
-	service.ActionAdminUserRoleAssigned:   "Changed console account role",
-	service.ActionAdminUserEnabled:        "Enabled console account",
-	service.ActionAdminUserDisabled:       "Disabled console account",
-	service.ActionAdminUserExpirySet:      "Changed console account expiry",
-	service.ActionAdminUserPasswordChange: "Changed password",
-	service.ActionAdminUserPasswordReset:  "Reset password",
-	service.ActionAdminUserLogout:         "Signed out",
+	service.ActionCredentialCreate:            "Created credential",
+	service.ActionCredentialPolicyUpdate:      "Changed access policy",
+	service.ActionCredentialDisable:           "Disabled credential",
+	service.ActionCredentialEnable:            "Enabled credential",
+	service.ActionCredentialArchive:           "Archived credential",
+	service.ActionCredentialCapture:           "Card captured at a PEU",
+	service.ActionCredentialExpire:            "Credential became inactive automatically",
+	service.ActionCredentialState:             "Credential state changed",
+	service.ActionCredentialReactivate:        "Reactivated credential",
+	service.ActionCredentialActivate:          "Activated credential",
+	service.ActionCredentialRestore:           "Restored credential",
+	service.ActionCredentialSponsorEnroll:     "Enrolled at a PEU by a sponsor",
+	service.ActionCredentialSponsorReactivate: "Reactivated at a PEU by a sponsor",
+	service.ActionArchiveStalePending:         "Credentials that never got a door archived automatically",
+	service.ActionModuleCommission:            "Commissioned module",
+	service.ActionModuleUpdateDetails:         "Changed module name or location",
+	service.ActionModuleRevoke:                "Revoked module",
+	service.ActionModuleReplace:               "Replaced module hardware",
+	service.ActionDoorRegister:                "Registered door",
+	service.ActionDoorRetire:                  "Retired door",
+	service.ActionDoorGrantGranted:            "Granted door access",
+	service.ActionDoorGrantRevoked:            "Revoked door access",
+	service.ActionRoleCreate:                  "Created role",
+	service.ActionRoleUpdate:                  "Renamed role or changed its description",
+	service.ActionRoleDelete:                  "Deleted role",
+	service.ActionRoleArchive:                 "Archived role",
+	service.ActionRoleRestore:                 "Restored role",
+	service.ActionRolePermissionsSet:          "Changed role permissions",
+	service.ActionAdminUserCreated:            "Created console account",
+	service.ActionAdminUserRoleAssigned:       "Changed console account role",
+	service.ActionAdminUserEnabled:            "Enabled console account",
+	service.ActionAdminUserDisabled:           "Disabled console account",
+	service.ActionAdminUserExpirySet:          "Changed console account expiry",
+	service.ActionAdminUserPasswordChange:     "Changed password",
+	service.ActionAdminUserPasswordReset:      "Reset password",
+	service.ActionAdminUserLogout:             "Signed out",
 }
 
 func auditActionText(action string) string {
@@ -70,7 +70,7 @@ func auditActionText(action string) string {
 // auditResourceTypes are the resource types the log can be filtered by, with
 // how a reader would name them.
 var auditResourceTypes = []UIOption{
-	{"member", "Member"}, {"door", "Door"}, {"door_authorization", "Door access grant"},
+	{"credential", "Credential"}, {"door", "Door"}, {"door_grant", "Door access grant"},
 	{"module", "Module"}, {"admin_user", "Console account"}, {"role", "Role"},
 }
 
@@ -79,11 +79,11 @@ type UIOption struct{ Value, Text string }
 
 // UIAuditDetail is one field of an entry's details, laid out to read.
 type UIAuditDetail struct {
-	Key        string
-	Value      string
-	Old        string // set, with Changed, when the entry recorded a previous value
-	Changed    bool
-	MemberUUID string // the value is a member UUID worth linking
+	Key          string
+	Value        string
+	Old          string // set, with Changed, when the entry recorded a previous value
+	Changed      bool
+	CredentialID string // the value is a credential UUID worth linking
 }
 
 // UIAuditRow is one entry as the viewer shows it.
@@ -124,9 +124,10 @@ type UIAuditLog struct {
 	Error         string
 }
 
+//nolint:gosec // G101: console paths, not a secret
 var resourcePaths = map[string]string{
-	"member": "/admin/ui/members/", "member_access": "/admin/ui/members/",
-	"door": "/admin/ui/doors/", "door_authorization": "/admin/ui/doors/",
+	"credential": "/admin/ui/credentials/",
+	"door":       "/admin/ui/doors/", "door_grant": "/admin/ui/doors/",
 	"module": "/admin/ui/modules/", "admin_user": "/admin/ui/users/", "role": "/admin/ui/roles/",
 }
 
@@ -192,8 +193,8 @@ func auditDetailFields(e types.AuditLogEntry) ([]UIAuditDetail, string) {
 				continue // recorded but not changed; the raw details keep it
 			}
 		}
-		if k == "member_uuid" {
-			f.MemberUUID = f.Value
+		if k == "credential_id" {
+			f.CredentialID = f.Value
 		}
 		if k == "reason" {
 			f.Value = humanizeKey(f.Value)
@@ -205,7 +206,7 @@ func auditDetailFields(e types.AuditLogEntry) ([]UIAuditDetail, string) {
 
 // detailKeyNames are details keys that read better as a noun than spelled
 // out; others are humanized ("revoked_grants" becomes "Revoked grants").
-var detailKeyNames = map[string]string{"member_uuid": "Member", "door_id": "Door"}
+var detailKeyNames = map[string]string{"credential_id": "Credential", "door_id": "Door"}
 
 func humanizeKey(k string) string {
 	if n, ok := detailKeyNames[k]; ok {
@@ -298,7 +299,7 @@ func parseAuditQuery(q url.Values) (types.AuditLogQuery, error) {
 
 // subjectFilters maps a History panel's subject kind to a reader's word.
 var subjectFilters = map[string]string{
-	"member": "member", "door": "door", "module": "module", "admin_user": "console account", "role": "role",
+	"credential": "credential", "door": "door", "module": "module", "admin_user": "console account", "role": "role",
 }
 
 // handleUIAuditLog serves GET /admin/ui/audit.
@@ -392,7 +393,7 @@ func (s *Server) history(ctx context.Context, r *http.Request, kind, id string) 
 		return nil
 	}
 	h := &UIHistory{
-		Table:  UIAuditTable{HideResource: kind != "member" && kind != "door"},
+		Table:  UIAuditTable{HideResource: kind != "credential" && kind != "door"},
 		LogURL: "/admin/ui/audit?" + url.Values{"subject": {kind}, "subject_id": {id}}.Encode(),
 	}
 	page, err := s.auditLogService.List(ctx, types.AuditLogQuery{SubjectKind: kind, SubjectID: id, Limit: historyPanelRows})

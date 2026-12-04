@@ -55,22 +55,22 @@ func listLimit(n int) int {
 	return n
 }
 
-// ListMembersPage returns members matching f, newest first.
-func (s *MemberAccessStore) ListMembersPage(ctx context.Context, f store.MemberListFilter) ([]store.MemberAccessRecord, error) {
+// ListCredentialsPage returns credentials matching f, newest first.
+func (s *CredentialStore) ListCredentialsPage(ctx context.Context, f store.CredentialListFilter) ([]store.CredentialRecord, error) {
 	var c conds
 	if f.Search != "" {
-		c.add(`uuid LIKE ? ESCAPE '\'`, likePrefix(strings.ToLower(f.Search)))
+		c.add(`credential_id LIKE ? ESCAPE '\'`, likePrefix(strings.ToLower(f.Search)))
 	}
 	if f.State != "" {
 		c.add("lifecycle_state = ?", string(f.State))
 	}
-	c.cursor("uuid", f.Before)
-	query := memberAccessSelectSQL + c.where() + ` ORDER BY created_at_ms DESC, uuid DESC LIMIT ?` //nolint:gosec // G202: conditions are fixed text; values are bound
+	c.cursor("credential_id", f.Before)
+	query := credentialSelectSQL + c.where() + ` ORDER BY created_at_ms DESC, credential_id DESC LIMIT ?` //nolint:gosec // G202: conditions are fixed text; values are bound
 	rows, err := s.db.QueryContext(ctx, query, append(c.args, listLimit(f.Limit))...)
 	if err != nil {
-		return nil, fmt.Errorf("ListMembersPage: %w", err)
+		return nil, fmt.Errorf("ListCredentialsPage: %w", err)
 	}
-	return scanMemberAccessRows(rows)
+	return scanCredentialRows(rows)
 }
 
 // ListModulesPage returns modules matching f, newest first.

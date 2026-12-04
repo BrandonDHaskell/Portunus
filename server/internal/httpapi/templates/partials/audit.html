@@ -18,7 +18,7 @@
     <td class="text-sm">
       {{range .Fields}}<div><span class="text-muted">{{.Key}}:</span>
         {{if .Changed}}{{.Old}} → {{.Value}}
-        {{else if .MemberUUID}}<a href="/admin/ui/members/{{.MemberUUID}}"><span class="font-mono text-xs">{{.MemberUUID}}</span></a>
+        {{else if .CredentialID}}<a href="/admin/ui/credentials/{{.CredentialID}}"><span class="font-mono text-xs">{{.CredentialID}}</span></a>
         {{else}}{{.Value}}{{end}}</div>{{end}}
       {{if .PlainDetails}}<div>{{.PlainDetails}}</div>{{end}}
       {{if or .Details .IP}}<details class="text-xs"><summary class="text-muted">raw</summary>
