@@ -65,6 +65,7 @@
 #include "nvs_flash.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
 
@@ -92,6 +93,41 @@ static_assert(kFsmSubscriptions + kCommSubscriptions < MAX_EVENT_SUBSCRIBERS,
 
 static const char *TAG = "portunus";
 
+/* ── Halting ───────────────────────────────────────────────────────────────── */
+
+/* Boot failures in a row, kept across software resets in RTC memory (a power
+ * cycle clears it; the magic tells a kept value from power-on garbage). */
+static constexpr uint32_t kBootFailMagic = 0x504F4254u;   /* "POBT" */
+RTC_NOINIT_ATTR static uint32_t s_boot_fail_magic;
+RTC_NOINIT_ATTR static uint32_t s_boot_failures;
+
+static uint32_t boot_failures(void)
+{
+    return s_boot_fail_magic == kBootFailMagic ? s_boot_failures : 0;
+}
+
+/* Restart after a boot failure instead of idling forever (FW-AV-01). Many
+ * causes are transient (Wi-Fi, a brown-out during init), so retry, waiting
+ * longer after each failure in a row, up to 5 minutes, so a lasting fault
+ * does not spin. The strike was locked first thing in app_main and its pad
+ * is held, so the door stays locked through the wait and the restart. */
+[[noreturn]] static void halt_and_restart(const char *why)
+{
+    const uint32_t failures = boot_failures() + 1;
+    s_boot_failures   = failures;
+    s_boot_fail_magic = kBootFailMagic;
+
+    const uint32_t shift    = failures > 6 ? 6 : failures - 1;   /* 5 s .. 320 s */
+    uint32_t       delay_ms = 5000u << shift;
+    if (delay_ms > 300000u) {
+        delay_ms = 300000u;
+    }
+    ESP_LOGE(TAG, "System halted: %s (boot failure %" PRIu32 " in a row); restarting in %" PRIu32 " s",
+             why, failures, delay_ms / 1000);
+    vTaskDelay(pdMS_TO_TICKS(delay_ms));
+    esp_restart();
+}
+
 /* ── Initialisation helpers ────────────────────────────────────────────────── */
 
 /**
@@ -104,9 +140,17 @@ static portunus_err_t init_nvs(void)
 {
     esp_err_t ret = nvs_flash_init();
     if (ret == ESP_ERR_NVS_NO_FREE_PAGES || ret == ESP_ERR_NVS_NEW_VERSION_FOUND) {
+#ifdef CONFIG_PORTUNUS_ENV_DEV
         ESP_LOGW(TAG, "NVS partition truncated or version mismatch — erasing");
         ESP_ERROR_CHECK(nvs_flash_erase());
         ret = nvs_flash_init();
+#else
+        /* Erasing would wipe the provisioned secret and server address and
+         * halt anyway: keep the data for an operator to recover (FW-AV-01). */
+        ESP_LOGE(TAG, "NVS partition truncated or version mismatch (%s): not erasing in prod; "
+                 "re-provision with 'task firmware:nvs:flash'", esp_err_to_name(ret));
+        return PORTUNUS_FAIL;
+#endif
     }
     if (ret != ESP_OK) {
         ESP_LOGE(TAG, "NVS init failed: %s", esp_err_to_name(ret));
@@ -169,11 +213,13 @@ extern "C" void app_main(void)
         ESP_LOGE(TAG, "Strike could not be driven locked early; the FSM retries at init");
     }
 #endif
+    if (boot_failures() > 0) {
+        ESP_LOGW(TAG, "Previous boot failed (%" PRIu32 " in a row)", boot_failures());
+    }
 
     /* ── 1. NVS flash ────────────────────────────────────────────────────── */
     if (init_nvs() != PORTUNUS_OK) {
-        ESP_LOGE(TAG, "System halted: NVS init failure");
-        return;
+        halt_and_restart("NVS init failure");
     }
 
     /* ── 2. Load device configuration from NVS ──────────────────────────── */
@@ -195,11 +241,11 @@ extern "C" void app_main(void)
             s_device_cfg.hmac_secret[0] = '\0';  /* HMAC disabled in dev */
 #else
             ESP_LOGE(TAG,
-                     "System halted: NVS config missing (%s). "
+                     "NVS config missing (%s). "
                      "Run 'task firmware:nvs:gen && task firmware:nvs:flash' "
                      "to provision this device.",
                      esp_err_to_name(nvs_err));
-            return;
+            halt_and_restart("NVS config missing");
 #endif
         }
 
@@ -207,24 +253,21 @@ extern "C" void app_main(void)
          * Kconfig: unique per chip, so replacement hardware is a new module
          * on the server and a revoked chip stays revoked. */
         if (portunus_module_id(s_device_cfg.module_id, sizeof(s_device_cfg.module_id)) != ESP_OK) {
-            ESP_LOGE(TAG, "System halted: cannot read the chip's base MAC for the module ID");
-            return;
+            halt_and_restart("cannot read the chip's base MAC for the module ID");
         }
         ESP_LOGI(TAG, "Module ID: %s", s_device_cfg.module_id);
     }
 
     /* ── 3. WiFi connection ──────────────────────────────────────────────── */
     if (wifi_mgr_init(&s_device_cfg) != PORTUNUS_OK) {
-        ESP_LOGE(TAG, "System halted: WiFi init failure");
-        return;
+        halt_and_restart("WiFi init failure");
     }
 
     portunus_err_t wifi_err = wifi_mgr_start();
     if (wifi_err == PORTUNUS_ERR_TIMEOUT) {
         ESP_LOGW(TAG, "WiFi not connected yet — continuing startup");
     } else if (wifi_err != PORTUNUS_OK) {
-        ESP_LOGE(TAG, "System halted: WiFi start failure");
-        return;
+        halt_and_restart("WiFi start failure");
     }
 #else
     ESP_LOGW(TAG, "WiFi disabled — skipping NVS config load and running offline");
@@ -232,8 +275,7 @@ extern "C" void app_main(void)
 
     /* ── 4. Event bus ────────────────────────────────────────────────────── */
     if (event_bus_init() != PORTUNUS_OK) {
-        ESP_LOGE(TAG, "System halted: event bus init failure");
-        return;
+        halt_and_restart("event bus init failure");
     }
 
     /* ── 5. Construct module instances ───────────────────────────────────── */
@@ -296,8 +338,7 @@ extern "C" void app_main(void)
 #endif
 
     if (fsm.init() != PORTUNUS_OK) {
-        ESP_LOGE(TAG, "System halted: FSM init failure");
-        return;
+        halt_and_restart("FSM init failure");
     }
 
     /* ── 7. Start independent services ───────────────────────────────────── */
@@ -320,10 +361,10 @@ extern "C" void app_main(void)
 
     /* ── 8. Start FSM ────────────────────────────────────────────────────── */
     if (fsm.start() != PORTUNUS_OK) {
-        ESP_LOGE(TAG, "System halted: FSM start failure");
-        return;
+        halt_and_restart("FSM start failure");
     }
 
+    s_boot_failures = 0;   /* a clean boot resets the backoff */
     ESP_LOGI(TAG, "System operational — FSM running");
     ESP_LOGI(TAG, "Free heap: %" PRIu32 " bytes", esp_get_free_heap_size());
 
