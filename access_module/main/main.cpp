@@ -163,6 +163,13 @@ extern "C" void app_main(void)
     ESP_LOGI(TAG, "========================================");
     log_build_security_profile();
 
+    /* ── 0. Lock the door before anything else can fail or block ─────────── */
+#if defined(CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT) && defined(CONFIG_PORTUNUS_ENABLE_DOOR_STRIKE)
+    if (AccessPointGpio::lockEarly() != PORTUNUS_OK) {
+        ESP_LOGE(TAG, "Strike could not be driven locked early; the FSM retries at init");
+    }
+#endif
+
     /* ── 1. NVS flash ────────────────────────────────────────────────────── */
     if (init_nvs() != PORTUNUS_OK) {
         ESP_LOGE(TAG, "System halted: NVS init failure");

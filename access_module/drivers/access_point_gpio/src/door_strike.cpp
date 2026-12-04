@@ -32,10 +32,22 @@ static constexpr int STRIKE_LEVEL_INACTIVE = strike_level(DOOR_STRIKE_ACTIVE_LOW
 
 /* ── Public API ───────────────────────────────────────────────────────────── */
 
+/* While the strike is locked its pad is held (gpio_hold_en), so the locked
+ * level survives a panic, watchdog or software reset until the next boot
+ * configures the pin again (FW-HAL-01). The hold is released only to unlock. */
+static void hold_locked_level(void)
+{
+    esp_err_t err = gpio_hold_en(static_cast<gpio_num_t>(PIN_DOOR_STRIKE));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Pad hold failed (%s): a reset leaves the pin to the external pull",
+                 esp_err_to_name(err));
+    }
+}
+
 portunus_err_t door_strike_init(void)
 {
     if (s_initialized) {
-        ESP_LOGW(TAG, "Already initialised");
+        /* Already driven locked early in boot (AccessPointGpio::lockEarly). */
         return PORTUNUS_OK;
     }
 
@@ -61,6 +73,16 @@ portunus_err_t door_strike_init(void)
         ESP_LOGE(TAG, "GPIO config failed: %s", esp_err_to_name(err));
         return PORTUNUS_ERR_GPIO_INIT;
     }
+    /* After a reset the pad may still be held from the last boot, and the
+     * held level is only right if that image had the same polarity. The
+     * output is now configured at this image's locked level, so releasing
+     * the old hold moves the pad there (or leaves it, if it already was),
+     * never to the unlocked level; then hold the correct level. */
+    err = gpio_hold_dis(static_cast<gpio_num_t>(PIN_DOOR_STRIKE));
+    if (err != ESP_OK) {
+        ESP_LOGW(TAG, "Pad hold release at init failed: %s", esp_err_to_name(err));
+    }
+    hold_locked_level();
     s_energized   = false;
     s_initialized = true;
 
@@ -71,9 +93,17 @@ portunus_err_t door_strike_init(void)
 
 portunus_err_t door_strike_energize(void)
 {
-    esp_err_t err = gpio_set_level(static_cast<gpio_num_t>(PIN_DOOR_STRIKE), STRIKE_LEVEL_ACTIVE);
+    /* A held pad ignores level writes: release it to unlock. */
+    esp_err_t err = gpio_hold_dis(static_cast<gpio_num_t>(PIN_DOOR_STRIKE));
+    if (err != ESP_OK) {
+        ESP_LOGE(TAG, "Strike pad hold release failed: %s; unlock signal not sent", esp_err_to_name(err));
+        return PORTUNUS_ERR_GPIO_INIT;
+    }
+    err = gpio_set_level(static_cast<gpio_num_t>(PIN_DOOR_STRIKE), STRIKE_LEVEL_ACTIVE);
     if (err != ESP_OK) {
         ESP_LOGE(TAG, "Strike energize gpio_set_level failed: %s", esp_err_to_name(err));
+        gpio_set_level(static_cast<gpio_num_t>(PIN_DOOR_STRIKE), STRIKE_LEVEL_INACTIVE);
+        hold_locked_level();
         return PORTUNUS_ERR_GPIO_INIT;
     }
     /* Read the pad back: if it did not reach the active level, the unlock
@@ -85,6 +115,7 @@ portunus_err_t door_strike_energize(void)
         ESP_LOGE(TAG, "Strike energize readback mismatch: expected %d got %d; unlock signal not sent",
                  STRIKE_LEVEL_ACTIVE, readback);
         gpio_set_level(static_cast<gpio_num_t>(PIN_DOOR_STRIKE), STRIKE_LEVEL_INACTIVE);
+        hold_locked_level();
         s_energized = false;
         return PORTUNUS_ERR_GPIO_INIT;
     }
@@ -108,6 +139,7 @@ portunus_err_t door_strike_deenergize(void)
         s_energized = true; /* reflect actual hardware state */
         return PORTUNUS_ERR_GPIO_INIT;
     }
+    hold_locked_level();
     s_energized = false;
     ESP_LOGI(TAG, "Strike DE-ENERGIZED (locked)");
     return PORTUNUS_OK;

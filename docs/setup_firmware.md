@@ -461,6 +461,8 @@ These are the default GPIO assignments from `main/Kconfig.projbuild`; change the
 
 Default polarities: the strike is active-high (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=n`), the reed switch is normally open (`PORTUNUS_REED_SWITCH_NC=n`), the LED is active-high, and the arm button is active-low with the internal pull-up (`PORTUNUS_ARM_BUTTON_ACTIVE_LOW=y`).
 
+**Strike wiring must hold the door locked on its own.** The firmware drives the strike pin to its locked level first thing at boot and holds the pad there across resets, but between power-on and that first instruction the pin is in its reset state, with no pull. Fit an external resistor that pulls the relay or MOSFET input to the locked level: a pull-down for an active-high strike, a pull-up for an active-low one (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=y`). Without it, an active-low strike can open while the module powers up.
+
 ---
 
 ## TLS certificate setup
