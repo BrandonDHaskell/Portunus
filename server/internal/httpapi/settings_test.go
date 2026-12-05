@@ -5,6 +5,7 @@ import (
 	"net/url"
 	"strings"
 	"testing"
+	"time"
 )
 
 // The Settings page shows the nightly start time; an admin changes it from
@@ -50,5 +51,37 @@ func TestSettings_NightlyStartTime(t *testing.T) {
 	_, page = h.getPage("/admin/ui/settings", viewer)
 	if strings.Contains(page, `name="nightly_start_time"`) || !strings.Contains(page, "04:00 UTC") {
 		t.Errorf("viewer page should show the time read-only:\n%s", page)
+	}
+}
+
+// The Settings page, health and the log pages show what the log archive
+// does: its thresholds, how many rows wait to move, and that older records
+// are not on the live pages.
+func TestSettings_LogArchiveShown(t *testing.T) {
+	h := newHarness(t, harnessOptions{})
+	old := time.Now().AddDate(0, 0, -200).UnixMilli()
+	h.seedKnownModule("front")
+	if _, err := h.Conn.Exec(`INSERT INTO access_events(module_id, door_id, received_at_ms, decision_granted, decision_reason, decided_at_ms)
+		VALUES (?, 'front', ?, 0, 'credential_not_found', ?)`, chipID("front"), old, old); err != nil {
+		t.Fatal(err)
+	}
+
+	_, page := h.getPage("/admin/ui/settings", h.Admin)
+	if !strings.Contains(page, `id="log-archive"`) || !strings.Contains(page, `<td id="access-backlog">1</td>`) {
+		t.Errorf("settings page lacks the archive backlog:\n%s", page)
+	}
+	_, page = h.getPage("/admin/ui/access-events", h.Admin)
+	if !strings.Contains(page, `id="archive-notice"`) || !strings.Contains(page, "older than 90 days") {
+		t.Error("access log lacks the archive notice")
+	}
+	var health struct {
+		LogArchive struct {
+			AccessLogAfterDays int   `json:"access_log_after_days"`
+			AccessLogBacklog   int64 `json:"access_log_backlog"`
+		} `json:"log_archive"`
+	}
+	decodeJSON(t, h.rest(http.MethodGet, "/admin/v1/health", nil, h.Admin), &health)
+	if health.LogArchive.AccessLogAfterDays != 90 || health.LogArchive.AccessLogBacklog != 1 {
+		t.Errorf("health log_archive = %+v", health.LogArchive)
 	}
 }

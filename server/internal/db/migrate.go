@@ -18,6 +18,21 @@ import (
 //go:embed migrations/*.sql
 var migrationsFS embed.FS
 
+//go:embed archive_migrations/*.sql
+var archiveMigrationsFS embed.FS
+
+// migrationSet is one database kind's embedded migrations: the main
+// database, or a yearly log archive file.
+type migrationSet struct {
+	fs  embed.FS
+	dir string
+}
+
+var (
+	mainMigrations    = migrationSet{migrationsFS, "migrations"}
+	archiveMigrations = migrationSet{archiveMigrationsFS, "archive_migrations"}
+)
+
 type migration struct {
 	version int
 	name    string
@@ -55,7 +70,16 @@ func (s SchemaStatus) Current() bool {
 // CheckSchema reads which migrations a database has applied, without
 // changing anything.
 func CheckSchema(ctx context.Context, db *sql.DB) (SchemaStatus, error) {
-	ms, err := embeddedMigrations()
+	return checkSchema(ctx, db, mainMigrations)
+}
+
+// CheckArchiveSchema is CheckSchema for a log archive file.
+func CheckArchiveSchema(ctx context.Context, db *sql.DB) (SchemaStatus, error) {
+	return checkSchema(ctx, db, archiveMigrations)
+}
+
+func checkSchema(ctx context.Context, db *sql.DB, set migrationSet) (SchemaStatus, error) {
+	ms, err := set.load()
 	if err != nil {
 		return SchemaStatus{}, err
 	}
@@ -108,8 +132,18 @@ func Migrate(ctx context.Context, db *sql.DB) error {
 	return migrate(ctx, db, nil)
 }
 
+// MigrateArchive brings a log archive file to this binary's archive schema,
+// with the same refusals as Migrate.
+func MigrateArchive(ctx context.Context, db *sql.DB) error {
+	return migrateSet(ctx, db, archiveMigrations, nil)
+}
+
 func migrate(ctx context.Context, db *sql.DB, logger *log.Logger) error {
-	st, err := CheckSchema(ctx, db)
+	return migrateSet(ctx, db, mainMigrations, logger)
+}
+
+func migrateSet(ctx context.Context, db *sql.DB, set migrationSet, logger *log.Logger) error {
+	st, err := checkSchema(ctx, db, set)
 	if err != nil {
 		return err
 	}
@@ -127,7 +161,7 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 		return fmt.Errorf("ensure schema_migrations: %w", err)
 	}
 
-	ms, err := embeddedMigrations()
+	ms, err := set.load()
 	if err != nil {
 		return err
 	}
@@ -239,9 +273,12 @@ func verifyChecksums(ctx context.Context, db *sql.DB, ms []migration) error {
 	return nil
 }
 
-// embeddedMigrations returns this binary's migrations in version order.
-func embeddedMigrations() ([]migration, error) {
-	entries, err := migrationsFS.ReadDir("migrations")
+// embeddedMigrations returns this binary's main migrations in version order.
+func embeddedMigrations() ([]migration, error) { return mainMigrations.load() }
+
+// load returns the set's migrations in version order.
+func (set migrationSet) load() ([]migration, error) {
+	entries, err := set.fs.ReadDir(set.dir)
 	if err != nil {
 		return nil, fmt.Errorf("read migrations dir: %w", err)
 	}
@@ -254,7 +291,7 @@ func embeddedMigrations() ([]migration, error) {
 		if err != nil {
 			return nil, err
 		}
-		b, err := migrationsFS.ReadFile("migrations/" + e.Name())
+		b, err := set.fs.ReadFile(set.dir + "/" + e.Name())
 		if err != nil {
 			return nil, fmt.Errorf("read migration %s: %w", e.Name(), err)
 		}

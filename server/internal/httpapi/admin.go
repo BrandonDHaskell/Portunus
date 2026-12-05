@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http"
+	"time"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
@@ -250,7 +251,7 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 		failures = []service.DeviceAuthFailure{}
 	}
 	integrity := s.integrityMonitor.Snapshot()
-	writeJSON(w, http.StatusOK, map[string]any{
+	body := map[string]any{
 		// Any contradictory record since the server started is a fault that
 		// needs a look (audit Q6), so it holds ok false until a restart.
 		"ok":        audit.ConsecutiveFailures == 0 && integrity.Errors == 0,
@@ -259,5 +260,17 @@ func (s *Server) handleAdminHealth(w http.ResponseWriter, r *http.Request) {
 		// Modules whose requests failed HMAC verification, most recent
 		// first. Ids are as claimed by the (unauthenticated) requests.
 		"device_auth_failures": failures,
-	})
+	}
+	// The log archive's thresholds and backlog, and the last nightly run, so
+	// a run that keeps failing or a backlog that keeps growing shows here.
+	if v := s.logArchiveView(r); v != nil {
+		body["log_archive"] = v
+	}
+	if lr := s.lastRun(); lr != nil {
+		body["last_nightly_run"] = lastRunJSON{
+			Started: lr.Started.Format(time.RFC3339), Finished: lr.Finished.Format(time.RFC3339),
+			Incomplete: lr.Incomplete, Results: lr.Results,
+		}
+	}
+	writeJSON(w, http.StatusOK, body)
 }

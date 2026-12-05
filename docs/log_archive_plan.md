@@ -1,6 +1,6 @@
 # Portunus: Log Archiving Plan
 
-> **Status: in progress.** Phase 0 is done (the "Records are kept" section in `database.md`), and Phase 1 (the nightly runner and the Settings page) has shipped. Until Phase 2 ships, `access_events` and `audit_log` are kept in the main database forever, and heartbeats are the only records Portunus ever removes (see [Database: heartbeat pruning](database.md#heartbeat-pruning)).
+> **Status: in progress.** Phases 0, 1 (the nightly runner and the Settings page) and 2 (archive files and the archive job) are done; see [Database: log archive files](database.md#log-archive-files). Phase 3 (restore, the lock file, compaction) is next. The Phase 2 latency check on the Pi (S15) has not been run yet.
 >
 > **Changed by the audit remediation (Q8, 2026-12-04):** archiving is on by default, at **90 days** for both logs (S3 and §4.4 below said off). The start-time route is `PUT /admin/v1/settings/nightly-start-time` and its setting `nightly_start_time`, since the time starts every nightly job, not only archiving.
 

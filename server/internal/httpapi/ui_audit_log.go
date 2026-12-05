@@ -66,6 +66,7 @@ var auditActionTexts = map[string]string{
 	service.ActionRequestForbidden:            "Refused: permission not held",
 	service.ActionSystemStart:                 "Server started",
 	service.ActionSettingsUpdate:              "Changed a setting",
+	service.ActionLogArchive:                  "Moved old log records to the archive",
 }
 
 func auditActionText(action string) string {
@@ -315,6 +316,7 @@ var subjectFilters = map[string]string{
 func (s *Server) handleUIAuditLog(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	d := newUIPageData(r, "audit-log")
+	d.ArchiveNotice = s.archiveNotice()
 	view := &UIAuditLog{Filter: r.URL.Query(), ResourceTypes: auditResourceTypes}
 	d.AuditLog = view
 	for _, a := range service.AuditActions() {

@@ -117,8 +117,8 @@ CLAUDE.md hazards 2 and 3 change with the code in this phase.
 ### Phase 6: Log archive
 
 Build the [log archive plan](../log_archive_plan.md), with both thresholds defaulting to 90 days
-(Q8, DB-REC-02). One PR per phase of that plan: its phase 1 (nightly runner, Settings page) is
-done; phase 2 (archive files and the job) and phase 3 (restore, lock file, compaction) follow.
+(Q8, DB-REC-02). One PR per phase of that plan: its phases 1 (nightly runner, Settings page) and
+2 (archive files and the job) are done; phase 3 (restore, lock file, compaction) follows.
 
 ### Phase 7: Test infrastructure and firmware hygiene
 
@@ -177,7 +177,7 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | DB-INT-05 | partial | 5 | Migration 0007 refuses undefined permissions; the admin role is still guarded in Go only, and setting permissions still replaces rows (delete-path backlog) |
 | DB-INT-06 | fixed | 5 | `access_events.policy_version` dropped (migration 0007) |
 | DB-REC-01 | open | backlog | Q9 |
-| DB-REC-02 | open | 6 | |
+| DB-REC-02 | partial | 6 | Nightly archive to yearly files, 90-day default; restore from the command line is log archive plan phase 3 |
 | DB-REC-03 | fixed | 3 | Migration 0006: new details must be a JSON object; changes record previous values. Older plain-text entries stay as written |
 | DB-SEC-01 | fixed | 5 | Sessions keyed by SHA-256 of the token |
 | DB-SEC-02 | fixed | 4 | Non-chip module IDs are refused on every device path before anything is recorded |

@@ -99,6 +99,7 @@ func parseAccessLogQuery(q url.Values) (types.AccessLogQuery, error) {
 func (s *Server) handleUIAccessLog(w http.ResponseWriter, r *http.Request) {
 	ctx := r.Context()
 	d := newUIPageData(r, "access-log")
+	d.ArchiveNotice = s.archiveNotice()
 	view := &UIAccessLog{Filter: r.URL.Query()}
 	d.AccessLog = view
 

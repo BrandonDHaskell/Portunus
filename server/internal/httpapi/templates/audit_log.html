@@ -2,6 +2,7 @@
 {{define "content"}}
 {{with .AuditLog}}
 <div class="page-header"><h1>Audit log</h1></div>
+{{with $.ArchiveNotice}}{{if .AuditLogAfterDays}}<p class="text-muted text-sm" id="archive-notice">Audit entries older than {{.AuditLogAfterDays}} days move nightly to the yearly archive and are not shown here.</p>{{end}}{{end}}
 
 <div class="card">
   <form class="form-row" method="GET" action="/admin/ui/audit" id="audit-filters"

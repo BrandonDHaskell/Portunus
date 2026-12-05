@@ -1,6 +1,9 @@
 package service
 
-import "context"
+import (
+	"context"
+	"time"
+)
 
 // SwapCompareHash replaces the bcrypt comparison used by Login and returns a
 // function that restores it. Tests use it to observe whether every login path
@@ -23,3 +26,9 @@ var ClampDetail = clampDetail
 
 // SweepNow runs one expiry worker sweep synchronously.
 func SweepNow(ctx context.Context, w *ExpiryWorker) { w.sweep(ctx) }
+
+// SetLogArchiverClock sets the archiver's clock and its pause between
+// batches.
+func SetLogArchiverClock(a *LogArchiver, now func() time.Time, pause time.Duration) {
+	a.now, a.pause = now, pause
+}

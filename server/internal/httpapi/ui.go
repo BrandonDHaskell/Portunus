@@ -87,6 +87,9 @@ type UIPageData struct {
 	List *UIList
 	// Settings is the Settings page.
 	Settings *UISettings
+	// ArchiveNotice tells the log pages which records have moved to the
+	// yearly archive; nil when archiving is off.
+	ArchiveNotice *service.LogArchiveConfig
 }
 
 // HasPerm returns true if the given permission is in Role.Permissions.

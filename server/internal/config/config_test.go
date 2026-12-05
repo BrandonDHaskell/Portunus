@@ -111,3 +111,20 @@ func TestAuditSummary_NoSecrets(t *testing.T) {
 		t.Errorf("secret presence = %v, %v", s["hmac_secret_set"], s["credential_hash_secret_set"])
 	}
 }
+
+// A log archive threshold is 0 or at least 30 days, in every profile.
+func TestValidateLogArchiveThresholds(t *testing.T) {
+	for _, tc := range []struct {
+		days int
+		ok   bool
+	}{{0, true}, {30, true}, {90, true}, {29, false}, {1, false}, {-1, false}} {
+		err := (Config{Env: EnvLocal, AccessLogArchiveAfterDays: tc.days}).Validate()
+		if (err == nil) != tc.ok {
+			t.Errorf("access log %d days: %v, want ok=%v", tc.days, err, tc.ok)
+		}
+		err = (Config{Env: EnvLocal, AuditLogArchiveAfterDays: tc.days}).Validate()
+		if (err == nil) != tc.ok {
+			t.Errorf("audit log %d days: %v, want ok=%v", tc.days, err, tc.ok)
+		}
+	}
+}

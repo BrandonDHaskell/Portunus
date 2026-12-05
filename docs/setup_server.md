@@ -126,6 +126,9 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the background credential expiry sweep runs. |
 | `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a credential may wait for a door (state `created`) before it is archived. `0` disables. |
 | `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS` | `7` | Days a credential stays `inactive` (hard expiry or no recent scans) before it is archived and its door grants revoked. `0` disables. |
+| `PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS` | `90` | Door events older than this many days move each night from the main database to the yearly archive file. `0` keeps them all in the main database; otherwise at least `30`. |
+| `PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS` | `90` | The same for audit entries. |
+| `PORTUNUS_LOG_ARCHIVE_DIR` | `archive/` beside the database | Where the yearly archive files (`portunus-archive-YYYY.db`) are written. Created at startup if missing; startup fails if it is not writable. Unset with an in-memory database, which turns archiving off. |
 | `PORTUNUS_MODULE_STALE_AFTER_SECONDS` | `120` | Seconds after a module's last contact before the dashboard shows it as stale. Must be at least `1`. |
 
 ### Local quick-start (minimal)
@@ -173,6 +176,8 @@ Database pragmas applied per-connection: `foreign_keys=ON`, `journal_mode=WAL`, 
 All write operations are serialized through a single-goroutine worker to avoid SQLite's "database is locked" errors under concurrent access. Read operations run directly on the connection pool (pool size = 1 for SQLite safety).
 
 ### Backup
+
+Back up the archive directory (`/var/lib/portunus/archive/` by default) as well as the database: door events and audit entries older than 90 days live there.
 
 The database is a single file. To back up a running server, use SQLite's `.backup` command or simply copy the file while the server is stopped:
 
