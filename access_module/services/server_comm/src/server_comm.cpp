@@ -25,6 +25,7 @@
 #include "wifi_mgr.hpp"
 #include "portunus_types.hpp"
 #include "credential_types.h"
+#include "freertos/timers.h"
 
 /* Nanopb */
 #include "portunus/v1/portunus.pb.h"
@@ -222,6 +223,44 @@ static int s_idle_ticks = 0;
 #define GRPC_PING_INTERVAL_TICKS 30
 #define COMM_IDLE_TICK_MS        1000
 static int s_idle_tick_ms = COMM_IDLE_TICK_MS;
+
+/* Comm task liveness (audit FW-OPS-01). The task's loop advances s_alive at
+ * least once an idle tick (1 s); only an RPC holds it longer, and a burst of
+ * them (connect + request timeouts, a pre-access heartbeat then the access
+ * request) stays well under a minute. A software timer checks the counter
+ * every COMM_STALL_CHECK_MS; if it has not moved for COMM_STALL_RESTART_MS,
+ * the task is wedged (in TLS, HTTP/2 or a driver) and the door would deny
+ * forever, so the module restarts. The strike is driven locked first thing
+ * at boot. */
+static constexpr int COMM_STALL_CHECK_MS   = 10 * 1000;
+static constexpr int COMM_STALL_RESTART_MS = 120 * 1000;
+static std::atomic<uint32_t> s_alive{0};
+static uint32_t     s_alive_seen    = 0;
+static int          s_stalled_ms    = 0;
+static int          s_stall_limit_ms = COMM_STALL_RESTART_MS;
+static TimerHandle_t s_stall_timer  = NULL;
+
+static void restart_on_stall(void)
+{
+    ESP_LOGE(TAG, "Comm task stalled for %d s; restarting", s_stall_limit_ms / 1000);
+    esp_restart();
+}
+static void (*s_on_stall)(void) = restart_on_stall;
+
+static void stall_check(TimerHandle_t)
+{
+    const uint32_t now = s_alive.load();
+    if (now != s_alive_seen) {
+        s_alive_seen = now;
+        s_stalled_ms = 0;
+        return;
+    }
+    s_stalled_ms += COMM_STALL_CHECK_MS;
+    if (s_stalled_ms >= s_stall_limit_ms) {
+        s_stalled_ms = 0;
+        s_on_stall();
+    }
+}
 
 /* ── HMAC helper ───────────────────────────────────────────────────────────── */
 
@@ -913,6 +952,7 @@ static void comm_task(void *arg)
     ESP_LOGI(TAG, "Server comm task started");
 
     while (!s_stop_requested) {
+        s_alive.fetch_add(1);
         if (xQueueReceive(s_comm_queue, &event, pdMS_TO_TICKS(s_idle_tick_ms)) != pdTRUE) {
             if (++s_idle_ticks >= GRPC_PING_INTERVAL_TICKS) {
                 s_idle_ticks = 0;
@@ -1124,6 +1164,18 @@ portunus_err_t server_comm_init(const portunus_device_config_t *cfg)
         return PORTUNUS_ERR_TASK_CREATE;
     }
 
+    /* Watch the task from the timer service task. A missing watch is
+     * logged, not fatal: the door still works, it just cannot recover from
+     * a wedged comm task by itself. */
+    s_alive_seen = s_alive.load();
+    s_stalled_ms = 0;
+    if (s_stall_timer == NULL) {
+        s_stall_timer = xTimerCreate("comm_stall", pdMS_TO_TICKS(COMM_STALL_CHECK_MS), pdTRUE, NULL, stall_check);
+    }
+    if (s_stall_timer == NULL || xTimerStart(s_stall_timer, 0) != pdPASS) {
+        ESP_LOGE(TAG, "Comm task stall watch not started");
+    }
+
     s_initialized = true;
     ESP_LOGI(TAG, "Server comm initialised");
     return PORTUNUS_OK;
@@ -1159,6 +1211,11 @@ portunus_err_t server_comm_deinit(void)
     /* No new events once these return (unsubscribe waits out a delivery). */
     for (const auto &sub : s_subscriptions) {
         (void)event_bus_unsubscribe(sub.id, sub.handler, NULL);
+    }
+
+    /* A stopping task is not a stalled one. */
+    if (s_stall_timer != NULL) {
+        (void)xTimerStop(s_stall_timer, portMAX_DELAY);
     }
 
     s_stop_requested = true;
@@ -1200,6 +1257,8 @@ void server_comm_reset_for_test(void)
 {
     s_stop_timeout_ms = COMM_STOP_TIMEOUT_MS;
     s_idle_tick_ms    = COMM_IDLE_TICK_MS;
+    s_on_stall        = restart_on_stall;
+    s_stall_limit_ms  = COMM_STALL_RESTART_MS;
     if (server_comm_deinit() != PORTUNUS_OK) {
         /* Last resort for a wedged test: the forced path deinit avoids. */
         if (s_comm_task != NULL) {
@@ -1221,5 +1280,16 @@ void server_comm_reset_for_test(void)
 void server_comm_set_clock_setter_for_test(int (*set_time)(const struct timeval *tv))
 {
     s_test_set_time = set_time;
+}
+
+void server_comm_set_stall_handler_for_test(void (*on_stall)(void), int limit_ms)
+{
+    s_on_stall       = on_stall != NULL ? on_stall : restart_on_stall;
+    s_stall_limit_ms = limit_ms > 0 ? limit_ms : COMM_STALL_RESTART_MS;
+}
+
+void server_comm_check_stall_for_test(void)
+{
+    stall_check(NULL);
 }
 #endif

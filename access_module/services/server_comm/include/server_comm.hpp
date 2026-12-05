@@ -135,6 +135,15 @@ void server_comm_reset_for_test(void);
  * on the linux target never try to set the host clock.
  */
 void server_comm_set_clock_setter_for_test(int (*set_time)(const struct timeval *tv));
+
+/**
+ * @brief Replace what a comm task stall does (NULL restores the restart) and
+ * how long it must last (<= 0 restores 120 s). Reset by
+ * server_comm_reset_for_test().
+ */
+void server_comm_set_stall_handler_for_test(void (*on_stall)(void), int limit_ms);
+/** @brief Run one stall check now, as the 10 s timer would. */
+void server_comm_check_stall_for_test(void);
 #endif
 
 #ifdef __cplusplus
