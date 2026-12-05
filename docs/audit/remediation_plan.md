@@ -229,10 +229,10 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | FW-HAL-01 | fixed | 1 | Bench-checked, both strike polarities |
 | FW-AV-01 | fixed | 1 |  |
 | FW-LOG-02 | open | backlog | Q15 |
-| FW-SEC-02 | open | 7, backlog | Version in Phase 7, OTA in backlog |
-| FW-BLD-01 | open | 7 | |
-| FW-OPS-01 | open | 7 | |
-| FW-SEC-03 | open | 7 | |
+| FW-SEC-02 | partial | 7, backlog | Version from git (`0.1.0-<commit>`); OTA in backlog |
+| FW-BLD-01 | fixed | 7 | Tracked `access_module/boards/` overlays; prod builds need `BOARD`; CI compiles every board |
+| FW-OPS-01 | fixed | 7 | Comm task liveness counter, 120 s stall restarts the module |
+| FW-SEC-03 | fixed | 7 | Fingerprints keyed with a random per-boot key |
 | FW-SEC-04 | info | | |
 | FW-BLD-02 | fixed | | Removed with the credential rename |
 | FW-POS-01 | info | | |
@@ -243,7 +243,7 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 |---|---|---|---|
 | GRPC-LOG-01 | fixed | 1 |  |
 | GRPC-SEC-01 | fixed | 4 | 4 KiB messages, 4 streams a connection, 256 connections, unsigned calls refused before the read |
-| GRPC-TEST-01 | open | 7 | Worse: the runner also calls removed `/members` and `/authorizations` routes |
+| GRPC-TEST-01 | fixed | 7 | Current routes, an `ac-` module, the heartbeat challenge; `task test:hw:server` in `ci:server` runs the server setup and a grant without a board. Bench rerun pending |
 | GRPC-AUD-01 | partial | 4 | Firmware sends grpc-timeout and the server skips a gone caller; reporting whether a decision was acted on is still open |
 | GRPC-INT-01 | fixed | 4 | As SRV-DEV-04 |
 | GRPC-CON-01 | fixed | 1 |  |

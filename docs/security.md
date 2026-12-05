@@ -332,7 +332,7 @@ An administrative change and its audit entry are one database write (audit Q14):
 
 ### Device signature failures
 
-A device request whose HMAC signature is missing or does not verify (on either transport) is rejected and recorded against the `module_id` the request claims: a `WARN device auth failure module=… peer=… transport=… reason=…` log line, a per-module counter on `GET /admin/v1/health` (`device_auth_failures`), and a warning banner on that module's admin UI page. The usual cause is a module whose NVS `hmac_secret` no longer matches `PORTUNUS_HMAC_SECRET`; compare SHA-256 fingerprints and re-flash NVS. The claimed id is unauthenticated, so at most 256 ids are tracked (least recent evicted) and neither secret nor signature is ever logged.
+A device request whose HMAC signature is missing or does not verify (on either transport) is rejected and recorded against the `module_id` the request claims: a `WARN device auth failure module=… peer=… transport=… reason=…` log line, a per-module counter on `GET /admin/v1/health` (`device_auth_failures`), and a warning banner on that module's admin UI page. The usual cause is a module whose NVS `hmac_secret` no longer matches `PORTUNUS_HMAC_SECRET`; compare SHA-256 fingerprints and re-flash NVS. The claimed id is unauthenticated, so any id that is not chip-derived counts under one `unknown` entry, at most 256 ids are tracked (least recent evicted), the log line is written for an id's 1st, 2nd, 4th, 8th... failure, and neither secret nor signature is ever logged.
 
 ### Remaining limitation
 

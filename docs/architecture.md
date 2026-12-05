@@ -366,7 +366,7 @@ The server also serves the same protobuf messages over **HTTP/1.1** (`Content-Ty
 
 | RPC | Request | Response | Purpose |
 |---|---|---|---|
-| `SendHeartbeat` | `HeartbeatRequest` (module_id, firmware_version, uptime_s, door_closed, rssi_dbm, ip, free_heap_bytes, sequence, reader_ok, strike_ok, dropped_events) | `HeartbeatResponse` (ok, known, module_id, server_time) | Periodic health telemetry; `server_time` also sets the module clock |
+| `SendHeartbeat` | `HeartbeatRequest` (module_id, firmware_version, uptime_s, door_closed, rssi_dbm, ip, free_heap_bytes, sequence, reader_ok, strike_ok, dropped_events) | `HeartbeatResponse` (ok, known, module_id, server_time, challenge) | Periodic health telemetry; `server_time` also sets the module clock. `firmware_version` is the base version and the commit the image was built from (`0.1.0-0196f474`, `-dirty` for uncommitted changes) |
 | `RequestAccess` | `AccessRequest` (module_id, card_uid, door_closed, requested_at, nonce) | `AccessResponse` (ok, known, granted, reason, module_id, server_time) | Credential tap → access decision, signed and bound to the nonce |
 | `ProvisionCredential` | `ProvisionCredentialRequest` (module_id, sponsor_credential_uid, credential_uid, nonce, requested_at) | `ProvisionCredentialResponse` (credential_id, status, detail) | PEU capture → pending credential |
 

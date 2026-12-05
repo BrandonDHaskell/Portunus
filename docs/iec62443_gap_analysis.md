@@ -111,7 +111,7 @@ Status key: **Met**, **Partial**, **Gap**. Evidence is a file the claim was chec
 | CVE tracking | 4-1 DM-1..5 | Partial | `govulncheck` runs on every PR (`task vuln:server`). Firmware and ESP-IDF components are not scanned, and the IDF image is bumped by hand. |
 | SBOM | 4-1 SM-9 (and EO 14028 practice) | Gap | No SBOM is generated for the server or the firmware. |
 | Fuzzing | 4-1 SVV-3 | Gap | See 2.3. |
-| HIL and fault injection | 4-1 SVV-1/3 | Partial | A hardware tier exists for the bench ESP32-S3 (`scripts/hw_test.py`), and CI compile-checks it. It is run by hand, and there are no fault scenarios (power cut, packet drop, malformed frames). |
+| HIL and fault injection | 4-1 SVV-1/3 | Partial | A hardware tier exists for the bench ESP32-S3 (`scripts/hw_test.py`), and CI compile-checks it and runs its server setup without a board (`task test:hw:server`, which enrolls a card and checks a signed grant through the real binary). The board runs are by hand, and there are no fault scenarios (power cut, packet drop, malformed frames). |
 | Security requirements and threat model documented | 4-1 SR-2, SR-3 | Partial | `docs/security.md` has a threat model but is stale: it says application-layer replay protection is "not implemented" and that secrets live in build-time config. Both are wrong now (nonce and window checking exists; secrets moved to NVS). Its "Last updated" is June 2, 2026. |
 | Secure-by-default configuration | 4-1 SG-3, 4-2 CR 7.6 | Partial | Prod server `Validate()` requires secrets, and the firmware prod build is guarded by `assert_secure_build.sh`. But the server binary still starts plain HTTP when no certs are set, and HMAC is skipped when the secret is empty (`docs/security.md`, "Enforcement is configuration-dependent"). The server is protected only by profile validation. |
 | Host hardening (L3) | 4-2 HDR | Partial | The systemd unit in `docs/setup_server.md` is now hardened (`CapabilityBoundingSet=`, `RestrictAddressFamilies`, `SystemCallFilter`, `ProtectKernel*`, `MemoryDenyWriteExecute` and more) but has no `MemoryMax=`, and epiphany does not yet run it. A firewall allowlist restricting the device port to the device VLAN or subnet is documented, not enforced by Portunus. |
@@ -130,7 +130,7 @@ Status key: **Met**, **Partial**, **Gap**. Evidence is a file the claim was chec
 | G6 | Audit log mutable and on-host | Medium | A compromised L3 host can rewrite its own history. |
 | G7 | No SBOM, fuzzing or C++ static analysis | Medium | 4-1 practices required for an SL2 claim. |
 | G8 | Admin and device on one listener; no zone model | Medium | The admin UI cannot be firewalled to a management subnet without also blocking devices. |
-| G9 | Watchdog covers idle tasks only | Low-Medium | A hung FSM or comm task that still yields keeps the door unresponsive (it stays fail-secure, but it is down). |
+| G9 | Watchdog covers idle tasks only | Low-Medium | Mitigated: the FSM task is on the task watchdog, and a comm task stalled 120 s restarts the module (audit FW-OPS-01). The reader task is not watched. |
 | G10 | Replay store in memory; heartbeat sequence unchecked; clock sync TLS-only | Low | Narrow windows, and all are behind TLS. They matter more once G4 makes the module clock security-relevant for offline expiry. |
 | G11 | `docs/security.md` stale | Low | The threat model is the 4-1 input for every other decision. |
 | G12 | Prod server accepts plain HTTP or no HMAC when misconfigured | Low | Covered by `Validate()` in prod, but the binary itself is not secure-by-default. |
