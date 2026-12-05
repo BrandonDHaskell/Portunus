@@ -188,7 +188,8 @@ The projection is `"{type}|{module_id}|..."` and covers every field the request 
 |---|---|
 | `SendHeartbeat` | `heartbeat\|{module_id}\|{sequence}\|{uptime_s}\|{firmware_version}\|{ip}\|{door_closed}\|{rssi_dbm}\|{free_heap_bytes}\|{reader_ok}\|{strike_ok}\|{dropped_events}\|{hex(challenge)}` |
 | `RequestAccess` | `access\|{module_id}\|{card_uid}\|{nonce_hex}\|{requested_at}\|{door_closed}` |
-| `ProvisionCredential` | `provision\|{module_id}\|{hex(sponsor_credential_uid)}\|{hex(credential_uid)}\|{nonce_hex}\|{requested_at}` |
+| `ProvisionCredential` | `provision\|{module_id}\|{hex(sponsor_credential_uid)}\|{hex(credential_uid)}\|{nonce_hex}\|{requested_at}`, then `\|{door_mask}\|{hex(doors_digest)}` with a door pick |
+| `ListSponsorDoors` | `sponsor_doors\|{module_id}\|{hex(sponsor_credential_uid)}\|{nonce_hex}\|{requested_at}`; its reply is signed over `sponsor_doors_resp\|...` (see [API](api.md#post-v1sponsor_doors)) |
 
 This differs from the HTTP path, which signs the raw body bytes. The projection approach is used on the gRPC path to avoid spurious HMAC mismatches caused by wire-format differences between Nanopb (on the ESP32) and the Go protobuf library (on the server). Both use the same pre-shared secret.
 

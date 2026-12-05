@@ -160,11 +160,30 @@ The firmware sends `module_id`, **`sponsor_credential_uid`** (field 8) and **`cr
 | `SPONSOR_NOT_ACTIVE` | The sponsor card is unknown, not an `active` credential, or past its own expiry or inactivity limit |
 | `NOT_REACTIVATABLE` | The credential is `inactive`: only an account with `credential.reactivate` brings it back, never a sponsor at a PEU |
 | `DUPLICATE_PENDING`, `DUPLICATE_ACTIVE`, `DUPLICATE_INACTIVE` | The credential card already belongs to a credential that has not scanned yet, an active one, or an archived one |
-| `UNAUTHORIZED` | No sponsor was sent (firmware older than the sponsor flow), the sponsor and credential cards are the same, or the module is not a PEU |
+| `DOORS_CHANGED` | The request carried a door pick, but the sponsor's door list changed since the PEU showed it (a grant revoked or added, a door renamed or retired). Nothing is created; the PEU lists the doors again |
+| `UNAUTHORIZED` | No sponsor was sent (firmware older than the sponsor flow), the sponsor and credential cards are the same, the module is not a PEU, or a door pick chose no listed door |
 
 Every outcome, refusals included, is audited as `credential.sponsor_enroll` with the sponsor as the actor (`credential.sponsor_reactivate` appears only in older entries). `PENDING_CREATED` (7) is retired: the unsponsored capture path that returned it is gone.
 
+**Door pick** (audit Q12). A PEU with a door picker first lists the sponsor's doors ([`POST /v1/sponsor_doors`](#post-v1sponsor_doors)), and the sponsor ticks the ones to hand on. The request then carries **`door_mask`** (field 11; bit `i` picks row `i` of the list) and **`doors_digest`** (field 12; the list's digest). Inside the enrollment write the server rebuilds the sponsor's list: a different digest refuses with `DOORS_CHANGED`, and otherwise exactly the picked doors are copied, each with the same schedule and expiry cap as above. The audit entry records `picked: true`. Without `doors_digest`, every door is copied, as for a PEU without a picker. When set, both fields are in the signed projection.
+
 Fields 1, 3, 4, 6 and 7 (`operator_uuid`, `credential_hash`, `role_id`, `operator_credential_uid`, `provision_mode`) are reserved; they belonged to the retired two-scan flow.
+
+### POST /v1/sponsor_doors
+
+The doors a sponsor can hand on, for a PEU's door picker. The request carries `module_id`, `sponsor_credential_uid` (the sponsor's raw card UID), `nonce` and `requested_at`, checked as on provisioning. Only a commissioned PEU and an active sponsor (not lapsed) get a list:
+
+```json
+{
+  "known": true,
+  "status": "ok",
+  "door_names": ["Annex", "Front", "Workshop"],
+  "doors_digest": "ABEiM0RVZneImaq7zN3u/w==",
+  "truncated": false
+}
+```
+
+`status` is `ok`, `unauthorized` (not a PEU) or `sponsor_not_active`. Doors are listed by name, then door ID, at most 32 (`truncated` when the sponsor holds more), with only their names, cut to 32 bytes: the PEU picks rows by position and never sees a door ID. `doors_digest` is the first 16 bytes of a SHA-256 over the listed doors' full IDs and names, so any change to the list changes it. The reply is signed in `X-Portunus-Sig` (gRPC: the `x-portunus-sig` trailer) over `sponsor_doors_resp|{module_id}|{nonce_hex}|{status number}|{hex(digest)}|{truncated 0/1}|{name}|{name}...`, so the PEU shows only names the server sent. An unregistered module gets 403 `unknown_module`.
 
 ---
 
@@ -177,12 +196,13 @@ Current firmware uses this API, not the HTTP device endpoints. Enable it with `P
 | `SendHeartbeat` | `HeartbeatRequest` | `HeartbeatResponse` | `POST /v1/heartbeat` |
 | `RequestAccess` | `AccessRequest` | `AccessResponse` | `POST /v1/access_request` |
 | `ProvisionCredential` | `ProvisionCredentialRequest` | `ProvisionCredentialResponse` | `POST /v1/provision_credential` |
+| `ListSponsorDoors` | `SponsorDoorsRequest` | `SponsorDoorsResponse` | `POST /v1/sponsor_doors` |
 
 The messages carry the same fields as the HTTP bodies above; both transports call the same service layer, so decisions and reasons are identical.
 
-- **Request signing:** when HMAC is enabled, each call carries `x-portunus-sig` metadata: hex `HMAC-SHA256(secret, projection)`, where the projection is `heartbeat|{module_id}|{sequence}|{uptime_s}|{firmware_version}|{ip}|{door_closed}|{rssi_dbm}|{free_heap_bytes}|{reader_ok}|{strike_ok}|{dropped_events}|{hex(challenge)}`, `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}` or `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}`. Every field is signed; an optional bool is `1`, `0` or `-`, an optional number `-` when absent. The golden vectors in `proto/testdata/hmac_vectors.txt` pin these formats on both sides. Calls are limited to 4 KiB messages and 4 concurrent streams per connection, and with HMAC on a call with no `x-portunus-sig` is refused before its message is read. The firmware sends `grpc-timeout`; the server does not decide an access request whose caller has stopped waiting.
-- **Response signing:** `RequestAccess` returns the decision signature in the `x-portunus-sig` trailer, over the same `access_resp|...` projection as HTTP.
-- **Errors:** a missing or bad signature, a missing nonce or a replayed request returns `Unauthenticated`; a malformed `module_id`, `card_uid` or `credential_uid` returns `InvalidArgument`; `ProvisionCredential` from an unregistered module returns `NotFound`; store failures return `Internal`.
+- **Request signing:** when HMAC is enabled, each call carries `x-portunus-sig` metadata: hex `HMAC-SHA256(secret, projection)`, where the projection is `heartbeat|{module_id}|{sequence}|{uptime_s}|{firmware_version}|{ip}|{door_closed}|{rssi_dbm}|{free_heap_bytes}|{reader_ok}|{strike_ok}|{dropped_events}|{hex(challenge)}`, `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}` `provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}` (then `|{door_mask}|{hex(doors_digest)}` when a door pick is sent) or `sponsor_doors|{module_id}|{hex(sponsor_credential_uid)}|{nonce_hex}|{requested_at}`. Every field is signed; an optional bool is `1`, `0` or `-`, an optional number `-` when absent. The golden vectors in `proto/testdata/hmac_vectors.txt` pin these formats on both sides. Calls are limited to 4 KiB messages and 4 concurrent streams per connection, and with HMAC on a call with no `x-portunus-sig` is refused before its message is read. The firmware sends `grpc-timeout`; the server does not decide an access request whose caller has stopped waiting.
+- **Response signing:** `RequestAccess` returns the decision signature in the `x-portunus-sig` trailer, over the same `access_resp|...` projection as HTTP; `ListSponsorDoors` signs its list the same way (`sponsor_doors_resp|...`).
+- **Errors:** a missing or bad signature, a missing nonce or a replayed request returns `Unauthenticated`; a malformed `module_id`, `card_uid` or `credential_uid` returns `InvalidArgument`; `ProvisionCredential` or `ListSponsorDoors` from an unregistered module returns `NotFound`; store failures return `Internal`.
 - **Reflection** is enabled only outside the `prod` profile.
 
 ---
