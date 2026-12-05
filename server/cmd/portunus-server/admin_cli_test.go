@@ -215,28 +215,29 @@ func TestAdminCLI_Refusals(t *testing.T) {
 	}
 }
 
-// The command works while the server holds the database open, as the docs
-// promise: SQLite's WAL and busy timeout let the two take turns writing.
-func TestAdminCLI_WhileServerRuns(t *testing.T) {
+// The command refuses while the server runs, holding the database's lock
+// (log archive plan S16), and changes nothing; with the server stopped it
+// works.
+func TestAdminCLI_RefusesWhileServerRuns(t *testing.T) {
 	dbPath := newCLIDB(t)
-	server, err := db.Open(context.Background(), db.Config{Path: dbPath})
+	before, _ := cliState(t, dbPath)
+	release, err := db.Lock(dbPath) // what a running server holds
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer server.Close()
-	w := db.NewWorker(server)
-	defer w.Close()
-	sessions := sqlitestore.NewSessionStore(server, w)
-	if err := sessions.CreateSession(context.Background(), "s-1", "uuid-root", time.Now().UTC().Add(time.Hour)); err != nil {
-		t.Fatal(err)
+	out := filepath.Join(t.TempDir(), "pw")
+	code, _, stderr := runCLI("reset-password", "--db", dbPath, "--username", "root", "--out", out)
+	if code != exitError || !strings.Contains(stderr, "stop the server first") {
+		t.Fatalf("while the server runs: exit %d, %q", code, stderr)
 	}
-
-	code, _, stderr := runCLI("reset-password", "--db", dbPath, "--username", "root", "--out", filepath.Join(t.TempDir(), "pw"))
-	if code != exitOK {
-		t.Fatalf("exit %d while the server holds the database: %s", code, stderr)
+	if u, _ := cliState(t, dbPath); u.PasswordHash != before.PasswordHash {
+		t.Error("the account was changed while the server ran")
 	}
-	// The server's own connection sees the session gone.
-	if _, err := sessions.GetSession(context.Background(), "s-1"); err == nil {
-		t.Error("the running server still has the account's session")
+	if _, err := os.Stat(out); !os.IsNotExist(err) {
+		t.Error("an output file was left behind")
+	}
+	release()
+	if code, _, stderr := runCLI("reset-password", "--db", dbPath, "--username", "root", "--out", out); code != exitOK {
+		t.Fatalf("with the server stopped: exit %d, %s", code, stderr)
 	}
 }

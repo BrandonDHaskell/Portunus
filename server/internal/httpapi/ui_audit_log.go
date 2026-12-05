@@ -67,6 +67,7 @@ var auditActionTexts = map[string]string{
 	service.ActionSystemStart:                 "Server started",
 	service.ActionSettingsUpdate:              "Changed a setting",
 	service.ActionLogArchive:                  "Moved old log records to the archive",
+	service.ActionLogRestore:                  "Restored log records from the archive",
 }
 
 func auditActionText(action string) string {

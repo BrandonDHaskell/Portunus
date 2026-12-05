@@ -86,6 +86,34 @@ func (s *LogArchiveStore) CountLogRowsBefore(ctx context.Context, t store.LogTab
 	return n, nil
 }
 
+func (s *LogArchiveStore) RestoreLogRows(ctx context.Context, t store.LogTable, rows []store.LogRow) ([]store.LogRow, error) {
+	if err := knownLog(t); err != nil {
+		return nil, err
+	}
+	if len(rows) == 0 {
+		return nil, nil
+	}
+	cols := store.LogColumns(t)
+	//nolint:gosec // G201 -- table and column names come from store.LogTables and store.LogColumns, checked by knownLog; values are bound.
+	q := fmt.Sprintf(`INSERT OR IGNORE INTO %s (%s) VALUES (%s);`, t, strings.Join(cols, ", "), placeholders(len(cols)))
+	keys := make([]any, len(rows))
+	for i, r := range rows {
+		keys[i] = r.Key
+	}
+	var out []store.LogRow
+	err := s.writer.Do(ctx, func(ctx context.Context, tx *sql.Tx) error {
+		for _, r := range rows {
+			if _, err := tx.ExecContext(ctx, q, r.Values...); err != nil {
+				return fmt.Errorf("restore %s row: %w", t, err)
+			}
+		}
+		var err error
+		out, err = logRowsByKey(ctx, tx, t, keys)
+		return err
+	})
+	return out, err
+}
+
 // ArchiveFile is one year's archive file, open for one run.
 type ArchiveFile struct{ conn *sql.DB }
 
@@ -134,7 +162,36 @@ func (f *ArchiveFile) LogRows(ctx context.Context, t store.LogTable, keys []any)
 	return logRowsByKey(ctx, f.conn, t, keys)
 }
 
+func (f *ArchiveFile) LogRowsBetween(ctx context.Context, t store.LogTable, from, to time.Time, after store.LogPage, limit int) ([]store.LogRow, error) {
+	if err := knownLog(t); err != nil {
+		return nil, err
+	}
+	cols := store.LogColumns(t)
+	tc, key := store.LogTimeColumn(t), cols[0]
+	args := []any{from.UTC().UnixMilli(), to.UTC().UnixMilli()}
+	where := fmt.Sprintf("%s >= ? AND %s < ?", tc, tc)
+	if after.Key != nil {
+		where += fmt.Sprintf(" AND (%s > ? OR (%s = ? AND %s > ?))", tc, tc, key)
+		ms := after.At.UTC().UnixMilli()
+		args = append(args, ms, ms, after.Key)
+	}
+	//nolint:gosec // G201 -- table and column names come from store.LogTables and store.LogColumns, checked by knownLog; values are bound.
+	q := fmt.Sprintf(`SELECT %s FROM %s WHERE %s ORDER BY %s, %s LIMIT ?;`, strings.Join(cols, ", "), t, where, tc, key)
+	return queryLogRows(ctx, f.conn, t, q, append(args, limit)...)
+}
+
 func (f *ArchiveFile) Close() error { return f.conn.Close() }
+
+// OpenExistingArchiveFile opens an archive file for a host command: it must
+// exist and have exactly this binary's archive schema. It is never created
+// or migrated (log archive plan S12).
+func OpenExistingArchiveFile(ctx context.Context, path string) (store.LogArchiveFile, error) {
+	conn, err := dbpkg.OpenExistingArchive(ctx, path)
+	if err != nil {
+		return nil, err
+	}
+	return &ArchiveFile{conn: conn}, nil
+}
 
 // logRowsByKey reads the rows with keys, in the order of keys.
 func logRowsByKey(ctx context.Context, q dbpkg.Querier, t store.LogTable, keys []any) ([]store.LogRow, error) {

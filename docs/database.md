@@ -63,7 +63,7 @@ Portunus does not delete records. What looks like removal in the console keeps t
 | Roles | Archived: the role keeps its name and permissions and cannot be given to an account | Yes, restored from the console |
 | Door grants (`door_grants`) | Revoked: `revoked_at_ms` and `revoked_by_uuid` are set and the row is kept | No; grant the door again, which adds a new row |
 | Accounts (`admin_users`) | Archived (with who and when; it cannot sign in and its sessions end) or expired. The last active admin cannot be archived | Yes: restored by an account with `admin_user.archive` |
-| Access events and audit entries | Moved, never dropped: each night, rows older than `PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS` / `PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS` (default 90) move to one archive file per year, and leave the main database only after the archive holds a verified identical copy. See [Log archive files](#log-archive-files) | Restore from the command line comes with [log archive plan](log_archive_plan.md) phase 3 |
+| Access events and audit entries | Moved, never dropped: each night, rows older than `PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS` / `PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS` (default 90) move to one archive file per year, and leave the main database only after the archive holds a verified identical copy. See [Log archive files](#log-archive-files) | Yes: `portunus-server archive restore` puts a date range back (server stopped); the archive keeps its copy |
 
 Database triggers enforce this for every one of them: `trg_modules_no_delete`, `trg_doors_no_delete`, `trg_roles_no_delete`, and since migration `0003` `trg_credentials_no_delete`, `trg_admin_users_no_delete` and `trg_door_grants_no_delete`. `trg_door_grants_revoke_permanent` keeps a revoked grant revoked.
 
@@ -561,7 +561,7 @@ Current flow:
 
 If a migration fails, the transaction is rolled back and server startup fails.
 
-Offline tools (the `admin reset-password` command) open the database with `db.OpenExisting` instead: it never creates the file or its directory, opens SQLite without create (`mode=rw`), and refuses unless the schema is exactly the binary's latest, with no pending and no unknown versions.
+Offline tools (the `admin reset-password`, `admin compact` and `archive restore` commands) take the database's lock first (`portunus.db.lock`, an exclusive `flock` the server holds for as long as it runs), so they refuse while the server runs. They open the database with `db.OpenExisting`: it never creates the file or its directory, opens SQLite without create (`mode=rw`), and refuses unless the schema is exactly the binary's latest, with no pending and no unknown versions.
 
 ### Current migrations
 
@@ -682,6 +682,8 @@ Important details from the current implementation:
 The nightly job (`LogArchiver`, run by `NightlyJobs` at the start time on the Settings page) moves door events and audit entries past their threshold into `portunus-archive-YYYY.db` in `PORTUNUS_LOG_ARCHIVE_DIR`, one file per calendar year of each row's own time (UTC). Each file is a SQLite database with its own `schema_migrations` (archive migration `0001_archive.sql`, checksummed like the main database's) and two tables, `access_events` and `audit_log`: the main tables' columns, keyed by the original key, plus `archived_at_ms` and `archive_run`. No foreign keys, and triggers refuse any update or delete: an archive keeps what it receives.
 
 A run reads a batch of 500 of the oldest rows with an indexed query, copies it into the year's file (`INSERT OR IGNORE` on the original keys), reads it back and compares a SHA-256 of the rows' content, and only then deletes exactly those rows from the main table in one write that re-checks them. A crash between copy and delete leaves the rows in both files and the next night finishes the move. It pauses between batches so door decisions are never starved, stops at a 3-hour limit (recorded as `incomplete`), and writes one `log.archive` audit entry per run with what it moved. An archive file whose schema this server does not know stops the run and leaves the rows in place. The Settings page and `GET /admin/v1/health` show the thresholds and how many rows wait to move.
+
+Restore is a host command, `portunus-server archive restore`, run with the server stopped: it copies a date range back under the original keys, verifies it the same way, keeps the archive's copy, and records `log.restore` (actor `cli`). It opens the archive with `db.OpenExistingArchive`, which never creates or migrates a file. A restored row still past its threshold is archived again by the next run. `portunus-server admin compact` (server stopped) runs `VACUUM` to give back the space archived rows freed.
 
 ## Current backup guidance
 

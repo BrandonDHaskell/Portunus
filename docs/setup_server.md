@@ -610,13 +610,15 @@ Once the password is changed, `must_change_pw` is cleared and the admin API and 
 
 If one admin forgets their password, another admin with `admin_user.reset_password` (held by the `admin` role) resets it from the account's page in the admin UI (**Reset password**). The temporary password is shown once; the account's sessions end and it must choose a new password at sign-in. You cannot reset your own account this way (use Change Password), nor one holding permissions you do not.
 
-If no admin can sign in, reset an account on the server host with the break-glass command. Run it as the `portunus` user, against the database the server uses:
+If no admin can sign in, reset an account on the server host with the break-glass command. Run it as the `portunus` user, against the database the server uses, **with the server stopped**: it refuses while the server holds the database's lock (`portunus.db.lock`), so the two never write at once. Doors deny every card while the server is down, so keep the stop short:
 
 ```bash
+sudo systemctl stop portunus-server
 sudo -u portunus /opt/portunus/bin/portunus-server admin reset-password \
   --db /var/lib/portunus/portunus.db \
   --username admin \
   --out /var/lib/portunus/admin-reset.txt
+sudo systemctl start portunus-server
 sudo cat /var/lib/portunus/admin-reset.txt
 # Delete it once the password has been changed
 sudo rm /var/lib/portunus/admin-reset.txt
@@ -627,7 +629,22 @@ sudo rm /var/lib/portunus/admin-reset.txt
 - `--enable` also restores the account if it was archived and clears an account expiry that has passed.
 - The account must choose a new password at its next sign-in, and every session it had is ended. The reset appears in the audit log as a host command, with the OS user and host, never the password.
 
-The server can keep running while you do this.
+#### Restore archived log records, and compact the database
+
+Door events and audit entries older than their archive threshold (90 days by default) live in `/var/lib/portunus/archive/portunus-archive-YYYY.db`. To bring some back into the console, restore them with the server stopped:
+
+```bash
+sudo systemctl stop portunus-server
+sudo -u portunus /opt/portunus/bin/portunus-server archive restore \
+  --db /var/lib/portunus/portunus.db \
+  --archive /var/lib/portunus/archive/portunus-archive-2025.db \
+  --from 2025-06-01 --to 2025-06-30 [--table access_events|audit_log]
+sudo systemctl start portunus-server
+```
+
+The command copies the chosen days back under their original keys, checks they match the archive, and keeps the archive's copy; it is audited as `log.restore`. Neither file is created or migrated. **A restored record still older than its threshold moves back to the archive at the next nightly run**: raise the threshold (or set it to `0`) before restoring if the records must stay, and put it back afterwards.
+
+Archiving frees space inside the database file but does not shrink it. To give the space back, stop the server, back up, and run `portunus-server admin compact --db /var/lib/portunus/portunus.db` as the `portunus` user (or `task db:compact DB=...` on a development machine). It needs free disk about the size of the database.
 
 See [docs/api.md](api.md) for the full endpoint reference.
 
