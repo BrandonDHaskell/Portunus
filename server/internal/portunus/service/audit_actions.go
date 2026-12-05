@@ -80,6 +80,6 @@ func AuditActions() []string {
 		ActionAdminUserDisabled, ActionAdminUserArchived, ActionAdminUserRestored, ActionAdminUserExpirySet,
 		ActionAdminUserPasswordChange, ActionAdminUserPasswordReset, ActionAdminUserLogout,
 		ActionAdminUserLogin, ActionAdminUserLoginFailed,
-		ActionRequestForbidden, ActionSystemStart, ActionSettingsUpdate, ActionLogArchive,
+		ActionRequestForbidden, ActionSystemStart, ActionSettingsUpdate, ActionLogArchive, ActionLogRestore,
 	}
 }

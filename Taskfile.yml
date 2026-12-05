@@ -133,6 +133,17 @@ tasks:
     cmds:
       - go build -o bin/portunus-server ./cmd/portunus-server
 
+  # The server must be stopped: the command refuses while it holds the
+  # database's lock. Back up first; VACUUM needs free disk about the size of
+  # the database.
+  db:compact:
+    desc: "Give back space freed by archived and pruned records (VACUUM); server stopped. DB=path/to/portunus.db"
+    dir: "{{.SERVER_DIR}}"
+    requires:
+      vars: [DB]
+    cmds:
+      - go run ./cmd/portunus-server admin compact --db "{{.DB}}"
+
   build:server:arm64:
     desc: Cross-compile server binary for Raspberry Pi (arm64)
     dir: "{{.SERVER_DIR}}"

@@ -98,6 +98,17 @@ type LogArchiveSource interface {
 	RemoveLogRows(ctx context.Context, t LogTable, rows []LogRow) error
 	// CountLogRowsBefore counts the rows older than before.
 	CountLogRowsBefore(ctx context.Context, t LogTable, before time.Time) (int64, error)
+	// RestoreLogRows puts archived rows back under their original keys,
+	// keeping any the main database already holds, and returns what the
+	// main database now holds for those keys, in the order given.
+	RestoreLogRows(ctx context.Context, t LogTable, rows []LogRow) ([]LogRow, error)
+}
+
+// LogPage is where a paged read of an archive file stopped: the last row's
+// time and key. The zero value starts at the beginning.
+type LogPage struct {
+	At  time.Time
+	Key any
 }
 
 // LogArchiveFile is one year's archive file, open for one run.
@@ -108,5 +119,8 @@ type LogArchiveFile interface {
 	// LogRows reads back the rows with these keys, in the order given;
 	// a key the file lacks is left out.
 	LogRows(ctx context.Context, t LogTable, keys []any) ([]LogRow, error)
+	// LogRowsBetween returns up to limit rows with from <= time < to, after
+	// the page mark, in time and key order.
+	LogRowsBetween(ctx context.Context, t LogTable, from, to time.Time, after LogPage, limit int) ([]LogRow, error)
 	Close() error
 }

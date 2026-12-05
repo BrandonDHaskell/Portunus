@@ -174,3 +174,34 @@ func OpenArchive(ctx context.Context, dir string, year int) (*sql.DB, error) {
 	}
 	return conn, nil
 }
+
+// OpenExistingArchive opens a log archive file for a host command. It is
+// never created or migrated: it must exist with exactly this binary's
+// archive schema.
+func OpenExistingArchive(ctx context.Context, path string) (*sql.DB, error) {
+	info, err := os.Stat(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, fmt.Errorf("archive %s does not exist", path)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("archive %s: %w", path, err)
+	}
+	if !info.Mode().IsRegular() {
+		return nil, fmt.Errorf("archive %s is not a regular file", path)
+	}
+	conn, err := sql.Open("sqlite", fmt.Sprintf("file:%s?mode=rw&_pragma=busy_timeout(5000)", path))
+	if err != nil {
+		return nil, fmt.Errorf("open archive %s: %w", path, err)
+	}
+	conn.SetMaxOpenConns(1)
+	st, err := CheckArchiveSchema(ctx, conn)
+	if err == nil && !st.Current() {
+		err = fmt.Errorf("%w: archive %s is not at this binary's archive schema (pending %v, unknown %v)",
+			ErrSchemaNotCurrent, path, st.Pending, st.Unknown)
+	}
+	if err != nil {
+		_ = conn.Close()
+		return nil, err
+	}
+	return conn, nil
+}

@@ -40,6 +40,9 @@ func main() {
 	if len(os.Args) > 1 && os.Args[1] == "admin" {
 		os.Exit(runAdmin(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
 	}
+	if len(os.Args) > 1 && os.Args[1] == "archive" {
+		os.Exit(runArchive(context.Background(), os.Args[2:], os.Stdout, os.Stderr))
+	}
 
 	cfg, err := config.FromEnv()
 	logger := log.New(os.Stdout, "portunus-server ", log.LstdFlags|log.LUTC)
@@ -104,6 +107,20 @@ func main() {
 			logger.Fatalf("gRPC listen error: %v", err)
 		}
 		grpcLis = grpcapi.LimitListener(l)
+	}
+
+	// Hold the database's lock for as long as the server runs, so a host
+	// command that writes (archive restore, admin reset-password) cannot run
+	// beside it, and two servers cannot share one database.
+	if cfg.DBPath != ":memory:" && !strings.Contains(cfg.DBPath, "mode=memory") {
+		if err := os.MkdirAll(filepath.Dir(cfg.DBPath), 0o750); err != nil {
+			logger.Fatalf("database directory: %v", err)
+		}
+		release, err := db.Lock(cfg.DBPath)
+		if err != nil {
+			logger.Fatalf("database lock: %v", err)
+		}
+		defer release()
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)

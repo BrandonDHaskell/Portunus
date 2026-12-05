@@ -319,7 +319,7 @@ The reed switch is reporting that the door is already closed. Check:
 
 ### Locked out of the admin console
 
-If another admin can sign in, they reset your password from your account's page (**Reset password**, needs `admin_user.reset_password`). If no admin can, run `portunus-server admin reset-password` on the server host; see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account). Add `--enable` if the account was archived or has expired.
+If another admin can sign in, they reset your password from your account's page (**Reset password**, needs `admin_user.reset_password`). If no admin can, stop the server and run `portunus-server admin reset-password` on the server host; see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account). Add `--enable` if the account was archived or has expired.
 
 If the command says the schema is not current, the binary was upgraded but the server has not started since: start it once to apply the migrations, then retry.
 
@@ -354,3 +354,12 @@ Modules need it with TLS: set `PORTUNUS_TLS_CERT_FILE` and `PORTUNUS_TLS_KEY_FIL
 ### gRPC HMAC verification fails
 
 The gRPC path signs a canonical projection of the request fields (for example `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}`; every field is included), not the protobuf bytes, and sends the signature as `x-portunus-sig` metadata. The HTTP path signs the raw body instead. The same `PORTUNUS_HMAC_SECRET` is used for both HTTP and gRPC: confirm the values match on both sides (see [`missing_signature` / HTTP 401](#missing_signature--http-401-on-device-requests) above).
+
+## "the database is in use by a running server or another host command"
+
+A host command (`admin reset-password`, `admin compact`, `archive restore`) found the database's lock (`portunus.db.lock`, beside the database) held. Stop the server (`sudo systemctl stop portunus-server`) and retry. The server refuses to start with `database lock:` for the same reason while a host command runs, or a second server uses the same database. The lock is released when its process exits, so a leftover lock file is harmless.
+
+## Log archive: records older than 90 days are missing from the console
+
+They have moved to the yearly archive files in `PORTUNUS_LOG_ARCHIVE_DIR`; the log pages say so above the table. Restore the days you need with `portunus-server archive restore` (see [Restore archived log records](setup_server.md#restore-archived-log-records-and-compact-the-database)), or set the thresholds to `0` to stop archiving. A nightly run that fails is a `log.archive` failure entry in the audit log, with why, and the rows stay in the main database; the Settings page shows how many wait to move.
+

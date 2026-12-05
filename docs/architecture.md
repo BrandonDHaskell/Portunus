@@ -301,7 +301,7 @@ The server exposes two concurrent transport interfaces, both delegating to the s
 - **Access log** (`/admin/ui/access-events`) and **audit log** (`/admin/ui/audit`): filtered, keyset-paged lists of door decisions and of console and system actions. Each credential, door and module page has an Activity panel from the access log; each credential, door, module, console account and role page has a History panel from the audit log.
 - **Credentials, doors, modules, accounts and roles**: list pages with filters, plus the lifecycle flows: enroll a card, grant a credential doors and set each grant's schedule, disable and archive a credential; register and retire a door; commission, replace and revoke a module; create, disable, expire and reset the password of a console account; create, edit, archive and restore a role.
 
-A locked-out console can be recovered on the host with `portunus-server admin reset-password` (see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account)).
+A locked-out console can be recovered on the host, with the server stopped, by `portunus-server admin reset-password` (see [Recover a locked-out account](setup_server.md#recover-a-locked-out-account)).
 
 Both transports share one replay store, so a nonce cannot be replayed across them, and both sign access decisions through `internal/devicesig`.
 
