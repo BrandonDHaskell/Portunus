@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"path/filepath"
 	"strconv"
 	"strings"
 	"time"
@@ -94,6 +95,24 @@ type Config struct {
 	// which prod refuses so schedules never run on the wrong clock.
 	TimeZone     *time.Location
 	TimeZoneName string
+
+	// Log archive (docs/log_archive_plan.md): door events and audit entries
+	// older than these many days move nightly to one archive file per year
+	// in LogArchiveDir. 0 keeps a log in the main database; otherwise at
+	// least MinLogArchiveDays. Both default to 90 (audit Q8). LogArchiveDir
+	// defaults to archive/ beside the database, and is empty (archiving off)
+	// for an in-memory database.
+	AccessLogArchiveAfterDays int
+	AuditLogArchiveAfterDays  int
+	LogArchiveDir             string
+}
+
+// MinLogArchiveDays is the shortest non-zero log archive threshold.
+const MinLogArchiveDays = 30
+
+// LogArchiveEnabled reports whether the nightly archive job has work.
+func (c Config) LogArchiveEnabled() bool {
+	return c.LogArchiveDir != "" && (c.AccessLogArchiveAfterDays > 0 || c.AuditLogArchiveAfterDays > 0)
 }
 
 // Validate enforces per-profile invariants.
@@ -103,6 +122,9 @@ type Config struct {
 //     ci provides its own TLS cert in-process, so no secret material is required.
 //   - local: always valid.
 func (c Config) Validate() error {
+	if err := c.validateLogArchive(); err != nil {
+		return err
+	}
 	switch c.Env {
 	case EnvProd:
 		var errs []error
@@ -186,6 +208,12 @@ func FromEnv() (Config, error) {
 		AllowUnkeyedCredentialHash: p.bool("PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH"),
 	}
 	cfg.TimeZoneName, cfg.TimeZone = p.timeZone("PORTUNUS_TIMEZONE")
+	cfg.AccessLogArchiveAfterDays = p.int("PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS", 90)
+	cfg.AuditLogArchiveAfterDays = p.int("PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS", 90)
+	cfg.LogArchiveDir = strings.TrimSpace(os.Getenv("PORTUNUS_LOG_ARCHIVE_DIR"))
+	if cfg.LogArchiveDir == "" && cfg.DBPath != ":memory:" && !strings.Contains(cfg.DBPath, "mode=memory") {
+		cfg.LogArchiveDir = filepath.Join(filepath.Dir(cfg.DBPath), "archive")
+	}
 	if len(p.errs) > 0 {
 		return Config{}, errors.Join(p.errs...)
 	}
@@ -301,8 +329,26 @@ func (c Config) AuditSummary() map[string]any {
 		"expiry_worker_interval_minutes": c.ExpiryWorkerIntervalMinutes,
 		"pending_ttl_days":               c.PendingTTLDays,
 		"credential_archive_after_days":  c.CredentialArchiveAfterDays,
+		"access_log_archive_after_days":  c.AccessLogArchiveAfterDays,
+		"audit_log_archive_after_days":   c.AuditLogArchiveAfterDays,
+		"log_archive_dir":                c.LogArchiveDir,
 		"module_stale_after_seconds":     c.ModuleStaleAfterSeconds,
 	}
+}
+
+// validateLogArchive applies in every profile: a threshold under the
+// minimum would archive records still needed day to day.
+func (c Config) validateLogArchive() error {
+	var errs []error
+	for name, v := range map[string]int{
+		"PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS": c.AccessLogArchiveAfterDays,
+		"PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS":  c.AuditLogArchiveAfterDays,
+	} {
+		if v < 0 || (v > 0 && v < MinLogArchiveDays) {
+			errs = append(errs, fmt.Errorf("%s must be 0 (keep in the main database) or at least %d", name, MinLogArchiveDays))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 // MinSecretLen is the shortest prod secret accepted: openssl rand -hex 32

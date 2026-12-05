@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"crypto/tls"
+	"fmt"
 	"log"
 	"net"
 	"os"
@@ -30,6 +31,7 @@ import (
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/replay"
 
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 )
 
@@ -85,6 +87,12 @@ func main() {
 		logger.Printf("TLS: ephemeral self-signed cert (ci profile, in-memory)")
 	}
 
+	if cfg.LogArchiveEnabled() {
+		if err := ensureWritableDir(cfg.LogArchiveDir); err != nil {
+			logger.Fatalf("log archive directory: %v", err)
+		}
+	}
+
 	httpLis, err := net.Listen("tcp", cfg.HTTPAddr)
 	if err != nil {
 		logger.Fatalf("HTTP listen error: %v", err)
@@ -122,6 +130,7 @@ func main() {
 	doorGrantStore := sqlitestore.NewDoorGrantStore(dbConn, writer)
 	auditStore := sqlitestore.NewAuditStore(dbConn, writer)
 	settingsStore := sqlitestore.NewSettingsStore(dbConn, writer)
+	logArchiveStore := sqlitestore.NewLogArchiveStore(dbConn, writer)
 
 	// Services
 	registry := service.NewDeviceRegistry(deviceStore)
@@ -196,6 +205,25 @@ func main() {
 	settingsSvc := service.NewSettingsService(settingsStore, auditStore)
 	nightly := service.NewNightlyJobs(settingsSvc.NightlyStartTime, logger)
 	settingsSvc.OnStartTimeChange(nightly.Reschedule)
+
+	// The nightly log archive job (docs/log_archive_plan.md).
+	archiveCfg := service.LogArchiveConfig{}
+	if cfg.LogArchiveEnabled() {
+		archiveCfg = service.LogArchiveConfig{
+			AccessLogAfterDays: cfg.AccessLogArchiveAfterDays,
+			AuditLogAfterDays:  cfg.AuditLogArchiveAfterDays,
+		}
+	}
+	logArchiver := service.NewLogArchiver(logArchiveStore, func(ctx context.Context, year int) (store.LogArchiveFile, error) {
+		return sqlitestore.OpenArchiveFile(ctx, cfg.LogArchiveDir, year)
+	}, auditStore, archiveCfg, logger)
+	if logArchiver.Enabled() {
+		nightly.Add(service.NightlyJob{Name: "log_archive", Run: logArchiver.Run})
+		logger.Printf("log archive: door events after %dd, audit entries after %dd, into %s",
+			cfg.AccessLogArchiveAfterDays, cfg.AuditLogArchiveAfterDays, cfg.LogArchiveDir)
+	} else {
+		logger.Printf("log archive: off")
+	}
 
 	// Session sweeper: cleans up expired session rows hourly (F-11).
 	sessionSweeper := service.NewSessionSweeper(sessionStore, time.Hour, logger)
@@ -272,6 +300,7 @@ func main() {
 		IntegrityMonitor:  integrity,
 		SettingsService:   settingsSvc,
 		NightlyJobs:       nightly,
+		LogArchiver:       logArchiver,
 		TLSEnabled:        tlsEnabled,
 	})
 
@@ -387,4 +416,20 @@ func main() {
 			grpcServer.Stop()
 		}
 	}
+}
+
+// ensureWritableDir creates dir (mode 0750) if needed and checks the server
+// can write in it, so a bad archive directory stops startup rather than every
+// nightly run.
+func ensureWritableDir(dir string) error {
+	if err := os.MkdirAll(dir, 0o750); err != nil {
+		return err
+	}
+	f, err := os.CreateTemp(dir, ".write-check-*")
+	if err != nil {
+		return fmt.Errorf("%s is not writable: %w", dir, err)
+	}
+	name := f.Name()
+	_ = f.Close()
+	return os.Remove(name)
 }

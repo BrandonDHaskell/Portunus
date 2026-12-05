@@ -8,6 +8,7 @@ import (
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 )
 
 // UISettings is the Settings page.
@@ -15,13 +16,39 @@ type UISettings struct {
 	NightlyStartTime string // HH:MM, UTC
 	LastRun          *service.NightlyRun
 	CanEdit          bool
+	Archive          *logArchiveJSON
 }
 
 // settingsJSON is GET /admin/v1/settings.
 type settingsJSON struct {
-	NightlyStartTime string       `json:"nightly_start_time"` // HH:MM
-	TimeZone         string       `json:"time_zone"`          // always UTC
-	LastRun          *lastRunJSON `json:"last_run"`           // null before the first run since start
+	NightlyStartTime string          `json:"nightly_start_time"` // HH:MM
+	TimeZone         string          `json:"time_zone"`          // always UTC
+	LastRun          *lastRunJSON    `json:"last_run"`           // null before the first run since start
+	LogArchive       *logArchiveJSON `json:"log_archive"`        // null when not wired
+}
+
+// logArchiveJSON is the log archive's thresholds, set in the environment,
+// and how many rows are past them and still waiting to move.
+type logArchiveJSON struct {
+	AccessLogAfterDays int   `json:"access_log_after_days"` // 0: kept in the main database
+	AuditLogAfterDays  int   `json:"audit_log_after_days"`
+	AccessLogBacklog   int64 `json:"access_log_backlog"`
+	AuditLogBacklog    int64 `json:"audit_log_backlog"`
+}
+
+func (s *Server) logArchiveView(r *http.Request) *logArchiveJSON {
+	if s.logArchiver == nil {
+		return nil
+	}
+	cfg := s.logArchiver.Config()
+	v := &logArchiveJSON{AccessLogAfterDays: cfg.AccessLogAfterDays, AuditLogAfterDays: cfg.AuditLogAfterDays}
+	backlog, err := s.logArchiver.Backlog(r.Context())
+	if err != nil {
+		s.logger.Printf("log archive backlog: %v", err)
+		return v
+	}
+	v.AccessLogBacklog, v.AuditLogBacklog = backlog[store.LogAccessEvents], backlog[store.LogAudit]
+	return v
 }
 
 type lastRunJSON struct {
@@ -46,7 +73,7 @@ func (s *Server) handleAdminGetSettings(w http.ResponseWriter, r *http.Request) 
 		writeError(w, http.StatusInternalServerError, "internal_error", "could not read settings")
 		return
 	}
-	out := settingsJSON{NightlyStartTime: start, TimeZone: "UTC"}
+	out := settingsJSON{NightlyStartTime: start, TimeZone: "UTC", LogArchive: s.logArchiveView(r)}
 	if lr := s.lastRun(); lr != nil {
 		out.LastRun = &lastRunJSON{
 			Started: lr.Started.Format(time.RFC3339), Finished: lr.Finished.Format(time.RFC3339),
@@ -91,6 +118,7 @@ func (s *Server) handleUISettings(w http.ResponseWriter, r *http.Request) {
 		NightlyStartTime: start,
 		LastRun:          s.lastRun(),
 		CanEdit:          d.Session != nil && d.Session.HasPermission(permissions.SettingsEdit),
+		Archive:          s.logArchiveView(r),
 	}
 	render.render(w, "settings", d)
 }
@@ -123,4 +151,13 @@ func (s *Server) settingsRoutes(mux *http.ServeMux) {
 		requireUIPermission(permissions.SettingsView, s.handleUISettings))
 	mux.HandleFunc("POST /admin/ui/settings/nightly-start-time",
 		requireUIPermission(permissions.SettingsEdit, s.handleUISetNightlyStartTime))
+}
+
+// archiveNotice is what the log pages say has moved to the archive.
+func (s *Server) archiveNotice() *service.LogArchiveConfig {
+	if s.logArchiver == nil || !s.logArchiver.Enabled() {
+		return nil
+	}
+	cfg := s.logArchiver.Config()
+	return &cfg
 }

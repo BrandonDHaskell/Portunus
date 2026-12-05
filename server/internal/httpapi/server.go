@@ -52,6 +52,9 @@ type Dependencies struct {
 	// routes; both optional (no routes without SettingsService).
 	SettingsService *service.SettingsService
 	NightlyJobs     *service.NightlyJobs
+	// LogArchiver, when set, puts the archive thresholds and backlog on the
+	// Settings page and health.
+	LogArchiver *service.LogArchiver
 	// TLSEnabled controls whether the Secure cookie flag and HSTS header are set.
 	TLSEnabled bool
 }
@@ -74,6 +77,7 @@ type Server struct {
 	doorGrantService  *service.DoorGrantService
 	settingsService   *service.SettingsService
 	nightlyJobs       *service.NightlyJobs
+	logArchiver       *service.LogArchiver
 	hmacSecret        string
 	replayStore       *replay.Store
 	loginLimiter      *loginLimiter
@@ -102,6 +106,7 @@ func NewServer(d Dependencies) *Server {
 		doorGrantService:  d.DoorGrantService,
 		settingsService:   d.SettingsService,
 		nightlyJobs:       d.NightlyJobs,
+		logArchiver:       d.LogArchiver,
 		hmacSecret:        d.HMACSecret,
 		replayStore:       d.ReplayStore,
 		deviceAuthMonitor: d.DeviceAuthMonitor,

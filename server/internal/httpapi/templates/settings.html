@@ -27,5 +27,19 @@
   <p class="text-muted" id="last-run">No run since the server started.</p>
   {{end}}
 </div>
+
+{{with .Archive}}
+<div class="card maxw-520 mt-3" id="log-archive">
+  <h2 class="mt-0">Log archive</h2>
+  <p class="text-muted text-sm">Each night, records older than these ages move from the main database to one archive file per year. Nothing is lost: a record leaves only after the archive holds an identical copy. The ages are set on the server (<code>PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS</code>, <code>PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS</code>).</p>
+  <table class="table">
+    <thead><tr><th>Log</th><th>Moved after</th><th>Waiting to move</th></tr></thead>
+    <tbody>
+      <tr><td>Door events</td><td>{{if .AccessLogAfterDays}}{{.AccessLogAfterDays}} days{{else}}kept{{end}}</td><td id="access-backlog">{{.AccessLogBacklog}}</td></tr>
+      <tr><td>Audit entries</td><td>{{if .AuditLogAfterDays}}{{.AuditLogAfterDays}} days{{else}}kept{{end}}</td><td id="audit-backlog">{{.AuditLogBacklog}}</td></tr>
+    </tbody>
+  </table>
+</div>
+{{end}}
 {{end}}
 {{end}}

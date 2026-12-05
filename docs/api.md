@@ -838,6 +838,9 @@ A console account is a person with a username and password. It is never linked t
 | `PORTUNUS_EXPIRY_WORKER_INTERVAL_MINUTES` | `60` | How often the credential expiry worker runs |
 | `PORTUNUS_PENDING_TTL_DAYS` | `7` | Days a credential may wait for a door (state `created`) before it is archived (`0` disables) |
 | `PORTUNUS_CREDENTIAL_ARCHIVE_AFTER_DAYS` | `7` | Days a credential stays `inactive` before it is archived and its grants revoked (`0` disables) |
+| `PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS` | `90` | Door events older than this move nightly to the yearly archive (`0` keeps them; else at least `30`) |
+| `PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS` | `90` | The same for audit entries |
+| `PORTUNUS_LOG_ARCHIVE_DIR` | `archive/` beside the DB | Where the yearly archive files are written |
 | `PORTUNUS_MODULE_STALE_AFTER_SECONDS` | `120` | Seconds after a module's last contact before the admin dashboard shows it as stale. Firmware sends a heartbeat every 10 s by default. Must be at least `1` |
 | `PORTUNUS_GRPC_ADDR` | (empty — disabled) | gRPC listen address (e.g. `:50051`) |
 

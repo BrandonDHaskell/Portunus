@@ -23,6 +23,7 @@ import (
 	"github.com/BrandonDHaskell/Portunus/server/internal/httpapi"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/schedule"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
+	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/store"
 	sqlitestore "github.com/BrandonDHaskell/Portunus/server/internal/portunus/store/sqlite"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
 	"github.com/BrandonDHaskell/Portunus/server/internal/replay"
@@ -125,6 +126,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	heartbeatSvc := service.NewHeartbeatService(heartbeatStore, registry)
 	provisionSvc := service.NewProvisionService(registry, credentialStore, accessEventStore, testCredentialHashSecret, auditStore)
 
+	archiveDir := t.TempDir()
 	settings := service.NewSettingsService(sqlitestore.NewSettingsStore(conn, writer), auditStore)
 	srv := httpapi.NewServer(httpapi.Dependencies{
 		Logger:            logger,
@@ -148,6 +150,10 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		TLSEnabled:        opts.TLSEnabled,
 		SettingsService:   settings,
 		NightlyJobs:       service.NewNightlyJobs(settings.NightlyStartTime, logger),
+		LogArchiver: service.NewLogArchiver(sqlitestore.NewLogArchiveStore(conn, writer),
+			func(ctx context.Context, year int) (store.LogArchiveFile, error) {
+				return sqlitestore.OpenArchiveFile(ctx, archiveDir, year)
+			}, auditStore, service.LogArchiveConfig{AccessLogAfterDays: 90, AuditLogAfterDays: 90}, logger),
 	})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)

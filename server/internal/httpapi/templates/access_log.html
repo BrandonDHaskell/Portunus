@@ -2,6 +2,7 @@
 {{define "content"}}
 {{with .AccessLog}}
 <div class="page-header"><h1>Access log</h1></div>
+{{with $.ArchiveNotice}}{{if .AccessLogAfterDays}}<p class="text-muted text-sm" id="archive-notice">Door events older than {{.AccessLogAfterDays}} days move nightly to the yearly archive and are not shown here.</p>{{end}}{{end}}
 
 <div class="card">
   <form class="form-row" method="GET" action="/admin/ui/access-events" id="log-filters"

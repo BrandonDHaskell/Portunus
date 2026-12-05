@@ -142,3 +142,35 @@ func OpenExisting(ctx context.Context, path string) (*sql.DB, error) {
 	}
 	return db, nil
 }
+
+// ArchiveFileName is the yearly log archive file for year.
+func ArchiveFileName(year int) string { return fmt.Sprintf("portunus-archive-%04d.db", year) }
+
+// OpenArchive opens the year's log archive file in dir for the nightly job,
+// creating it (mode 0640) and migrating it to this binary's archive schema.
+// A file with migrations this binary does not know, or an edited one, is
+// refused, so the job stops and the rows stay in the main database.
+func OpenArchive(ctx context.Context, dir string, year int) (*sql.DB, error) {
+	path := filepath.Join(dir, ArchiveFileName(year))
+	if _, err := os.Stat(path); errors.Is(err, os.ErrNotExist) {
+		f, err := os.OpenFile(path, os.O_CREATE|os.O_EXCL|os.O_WRONLY, 0o640) //nolint:gosec // G302: 0640 like the database itself, so the portunus group can back it up
+		if err != nil {
+			return nil, fmt.Errorf("create archive %s: %w", path, err)
+		}
+		_ = f.Close()
+	}
+	dsn := fmt.Sprintf(
+		"file:%s?mode=rw&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=busy_timeout(5000)",
+		path,
+	)
+	conn, err := sql.Open("sqlite", dsn)
+	if err != nil {
+		return nil, fmt.Errorf("open archive %s: %w", path, err)
+	}
+	conn.SetMaxOpenConns(1)
+	if err := MigrateArchive(ctx, conn); err != nil {
+		_ = conn.Close()
+		return nil, fmt.Errorf("archive %s: %w", path, err)
+	}
+	return conn, nil
+}

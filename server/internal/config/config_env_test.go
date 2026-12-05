@@ -17,6 +17,7 @@ func clearEnv(t *testing.T) {
 		"PORTUNUS_PENDING_TTL_DAYS", "PORTUNUS_TLS_CERT_FILE", "PORTUNUS_TLS_KEY_FILE",
 		"PORTUNUS_MODULE_STALE_AFTER_SECONDS",
 		"PORTUNUS_HMAC_SECRET", "PORTUNUS_CREDENTIAL_HASH_SECRET", "PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH",
+		"PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS", "PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS", "PORTUNUS_LOG_ARCHIVE_DIR",
 	} {
 		t.Setenv(k, "")
 	}
@@ -33,6 +34,8 @@ func TestFromEnv_Defaults(t *testing.T) {
 		HeartbeatRetentionDays: 30, PruneIntervalHours: 6, ExpiryWorkerIntervalMinutes: 60, PendingTTLDays: 7, CredentialArchiveAfterDays: 7,
 		ModuleStaleAfterSeconds: 120,
 		TimeZone:                time.UTC, // PORTUNUS_TIMEZONE unset
+		// Archiving is on by default (audit Q8), beside the database.
+		AccessLogArchiveAfterDays: 90, AuditLogArchiveAfterDays: 90, LogArchiveDir: "data/archive",
 	}
 	if !reflect.DeepEqual(cfg, want) {
 		t.Fatalf("defaults:\n got %+v\nwant %+v", cfg, want)
