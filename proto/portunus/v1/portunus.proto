@@ -233,6 +233,16 @@ message ProvisionCredentialRequest {
   // projection.
   bytes  nonce                  = 9;
   string requested_at           = 10;
+
+  // Doors the sponsor chose on the PEU's door picker (audit Q12): bit i
+  // selects row i of the ListSponsorDoors reply whose digest is doors_digest.
+  // The server rebuilds the sponsor's list inside the enrollment write and
+  // refuses with DOORS_CHANGED if its digest differs, so the sponsor hands on
+  // exactly the doors they saw. Both are in the signed projection when
+  // doors_digest is set. Empty doors_digest (a PEU without a picker): every
+  // door the sponsor holds is copied, as before.
+  uint32 door_mask              = 11;
+  bytes  doors_digest           = 12;
 }
 
 // Returned by the server after processing a provisioning request.
@@ -278,6 +288,63 @@ enum ProvisionStatus {
   // after a hard expiry or with its expiry passed, archived, or disabled. An
   // account must reactivate or restore it.
   PROVISION_STATUS_NOT_REACTIVATABLE = 11;
+  // The sponsor's doors changed between the picker's list and the enrollment
+  // (a grant revoked or added, a door renamed): nothing was created; show the
+  // list again.
+  PROVISION_STATUS_DOORS_CHANGED = 12;
+}
+
+// ──────────────────────────────────────────────────────────────────────────
+// Sponsor door picker
+// ──────────────────────────────────────────────────────────────────────────
+
+// Sent by a PEU with a door picker after the sponsor's card is read, to show
+// the sponsor the doors they can hand on (audit Q12).
+//
+// Server Go equivalent: types.SponsorDoorsRequest
+message SponsorDoorsRequest {
+  string module_id              = 1;
+  // The sponsor's raw card UID (1-10 bytes), hashed as on provisioning.
+  bytes  sponsor_credential_uid = 2;
+  // Replay protection, as on ProvisionCredentialRequest; both signed.
+  bytes  nonce                  = 3;
+  string requested_at           = 4;
+}
+
+// One door the sponsor holds a live grant on. Only its name: the PEU never
+// needs a door ID, it picks rows by position (door_mask).
+message SponsorDoor {
+  // The door's name, cut to 32 bytes on a UTF-8 boundary.
+  string name = 1;
+}
+
+enum SponsorDoorsStatus {
+  SPONSOR_DOORS_STATUS_UNSPECIFIED        = 0;
+  SPONSOR_DOORS_STATUS_OK                 = 1;
+  // Not a commissioned PEU.
+  SPONSOR_DOORS_STATUS_UNAUTHORIZED       = 2;
+  // The sponsor card is unknown, lapsed, or not an active credential.
+  SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE = 3;
+}
+
+// The sponsor's doors, in a stable order (name, then door ID), at most 32.
+// The reply is signed (x-portunus-sig trailer on gRPC, X-Portunus-Sig header
+// on HTTP) over
+//   sponsor_doors_resp|{module_id}|{nonce_hex}|{status}|{digest_hex}|{truncated 0/1}|{name}|{name}...
+// so the PEU shows only names the server sent.
+//
+// Server Go equivalent: types.SponsorDoorsResponse
+message SponsorDoorsResponse {
+  bool               known        = 1;
+  SponsorDoorsStatus status       = 2;
+  repeated SponsorDoor doors      = 3;
+  // SHA-256 (first 16 bytes) over the listed doors' IDs and names, in order:
+  // echoed in ProvisionCredentialRequest.doors_digest.
+  bytes              doors_digest = 4;
+  // More than 32 doors: only the first 32 are listed and can be handed on.
+  bool               truncated    = 5;
+  // Short text for the screen when status is not OK.
+  string             detail       = 6;
 }
 
 // ──────────────────────────────────────────────────────────────────────────
@@ -307,4 +374,8 @@ service PortunusService {
   // ProvisionCredential processes a capture provisioning request from a
   // PROVISIONING_CONSOLE firmware variant.
   rpc ProvisionCredential(ProvisionCredentialRequest) returns (ProvisionCredentialResponse);
+
+  // ListSponsorDoors returns the doors a sponsor can hand on, for a PEU's
+  // door picker.
+  rpc ListSponsorDoors(SponsorDoorsRequest) returns (SponsorDoorsResponse);
 }

@@ -4,6 +4,8 @@ import (
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
+	"strconv"
 	"testing"
 
 	"github.com/BrandonDHaskell/Portunus/server/internal/devicesig"
@@ -93,5 +95,41 @@ func TestAccessResponseSig_EmptySecretOrNonce(t *testing.T) {
 	}
 	if got := devicesig.AccessResponseSig(testSecret, goldenModule, goldenCred, nil, true); got != "" {
 		t.Errorf("no nonce: sig = %q, want empty", got)
+	}
+}
+
+// The door-list signature is byte-identical to the shared golden vectors the
+// firmware also reads.
+func TestSponsorDoorsResponse_SharedGoldenVectors(t *testing.T) {
+	key, vectors, err := hmacvectors.Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	checked := 0
+	for _, v := range vectors {
+		if v.Kind != "sponsor_doors_resp" {
+			continue
+		}
+		f := v.Fields
+		nonce, err1 := hex.DecodeString(f[1])
+		status64, err2 := strconv.ParseInt(f[2], 10, 32)
+		status := int32(status64)
+		digest, err3 := hex.DecodeString(f[3])
+		count, err4 := strconv.Atoi(f[5])
+		if err := errors.Join(err1, err2, err3, err4); err != nil {
+			t.Fatalf("%s: %v", v.Projection, err)
+		}
+		names := f[6 : 6+count]
+		got := string(devicesig.SponsorDoorsResponseProjection(f[0], nonce, status, digest, f[4] == "1", names))
+		if got != v.Projection {
+			t.Errorf("projection = %q, want %q", got, v.Projection)
+		}
+		if sig := devicesig.SponsorDoorsResponseSig(key, f[0], nonce, status, digest, f[4] == "1", names); sig != v.HMAC {
+			t.Errorf("%s: sig = %s, want %s", v.Projection, sig, v.HMAC)
+		}
+		checked++
+	}
+	if checked == 0 {
+		t.Fatal("no sponsor_doors_resp vectors checked")
 	}
 }

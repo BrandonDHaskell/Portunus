@@ -210,3 +210,23 @@ func seedActiveSponsor(t *testing.T, conn *sql.DB, uid []byte) {
 		t.Fatalf("seed sponsor: %v", err)
 	}
 }
+
+// ListSponsorDoors over gRPC: the same service as HTTP, with gRPC status
+// codes for a malformed request and an unknown module.
+func TestListSponsorDoors(t *testing.T) {
+	srv, conn := newSQLiteServer(t)
+	seedModuleRow(t, conn, "pm-000000000001", "provisioning_enrollment_unit")
+	ctx := context.Background()
+
+	_, err := srv.ListSponsorDoors(ctx, &pb.SponsorDoorsRequest{ModuleId: "door-001", SponsorCredentialUid: []byte{4}})
+	assertCode(t, err, codes.InvalidArgument)
+	_, err = srv.ListSponsorDoors(ctx, &pb.SponsorDoorsRequest{ModuleId: "pm-0000000000ff", SponsorCredentialUid: []byte{4}})
+	assertCode(t, err, codes.NotFound)
+	resp, err := srv.ListSponsorDoors(ctx, &pb.SponsorDoorsRequest{ModuleId: "pm-000000000001", SponsorCredentialUid: []byte{4, 1, 2, 3}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if resp.GetStatus() != pb.SponsorDoorsStatus_SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE || len(resp.GetDoors()) != 0 {
+		t.Fatalf("unknown sponsor: %+v", resp)
+	}
+}

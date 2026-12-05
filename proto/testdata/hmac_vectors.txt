@@ -15,6 +15,9 @@
 #   access      module_id card_uid nonce_hex requested_at door_closed
 #   provision   module_id sponsor_uid_hex uid_hex nonce_hex requested_at
 #   access_resp module_id card_uid nonce_hex granted(0|1)
+#   provision_pick     module_id sponsor_uid_hex uid_hex nonce_hex requested_at door_mask doors_digest_hex
+#   sponsor_doors      module_id sponsor_uid_hex nonce_hex requested_at
+#   sponsor_doors_resp module_id nonce_hex status digest_hex truncated(0|1) count name... (names have no spaces here)
 key portunus-test-vector-key-not-a-secret
 heartbeat ac-000000000001 0 0 - - - - 0 - - 0 - heartbeat|ac-000000000001|0|0|||-|-|0|-|-|0| c98a0814042e16a83dceb710e7607c5fe724f650355fc3d481fc1184285aa1d1
 heartbeat ac-6d0f1c73aba8 4294967295 86400 0.4.0 192.168.1.50 1 -67 123456 1 0 3 000102030405060708090a0b0c0d0e0f heartbeat|ac-6d0f1c73aba8|4294967295|86400|0.4.0|192.168.1.50|1|-67|123456|1|0|3|000102030405060708090a0b0c0d0e0f 0dbe8926eecbbae2776a82f2c6e08b85e56530f908c2035173bcda8056ddaf96
@@ -29,3 +32,10 @@ access_resp door-001 04:A3:2B:1C 000102030405060708090a0b0c0d0e0f 1 access_resp|
 access_resp door-001 04:A3:2B:1C 000102030405060708090a0b0c0d0e0f 0 access_resp|door-001|04:A3:2B:1C|000102030405060708090a0b0c0d0e0f|0 8f7784c50077f4736a86ad0e51404452cc1dd9cf1f5c466010640313535f3336
 access_resp door-001 04:A3:2B:1C ffffffffffffffffffffffffffffffff 1 access_resp|door-001|04:A3:2B:1C|ffffffffffffffffffffffffffffffff|1 9575fc4346530ead14f06e59bf53d3ef38726be9adc486b50003987cda81186a
 access_resp mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm 00:11:22:33:44:55:66:77:88:99 ffffffffffffffffffffffffffffffff 1 access_resp|mmmmmmmmmmmmmmmmmmmmmmmmmmmmmmmm|00:11:22:33:44:55:66:77:88:99|ffffffffffffffffffffffffffffffff|1 3172eb8cfbaf4fe48a937940abaf0481a1e95a4e25de4406f0d12baffcb54116
+provision_pick pm-b34dc7f30643 04a1b2c3 04a32b1c 000102030405060708090a0b0c0d0e0f 2026-01-02T03:04:05.000006Z 5 00112233445566778899aabbccddeeff provision|pm-b34dc7f30643|04a1b2c3|04a32b1c|000102030405060708090a0b0c0d0e0f|2026-01-02T03:04:05.000006Z|5|00112233445566778899aabbccddeeff b0c45706805a93b01ba4dc1245355189291ee54cce019637c6963f9c0dd043ca
+provision_pick pm-b34dc7f30643 04a1b2c3 04a32b1c ffffffffffffffffffffffffffffffff 2026-12-31T23:59:59.999999Z 4294967295 ffeeddccbbaa99887766554433221100 provision|pm-b34dc7f30643|04a1b2c3|04a32b1c|ffffffffffffffffffffffffffffffff|2026-12-31T23:59:59.999999Z|4294967295|ffeeddccbbaa99887766554433221100 5178cb1267fb039279dfe96402b7ea886d00d33e2b7c80d5b10528ca96300bf9
+sponsor_doors pm-b34dc7f30643 04a1b2c3 000102030405060708090a0b0c0d0e0f 2026-01-02T03:04:05.000006Z sponsor_doors|pm-b34dc7f30643|04a1b2c3|000102030405060708090a0b0c0d0e0f|2026-01-02T03:04:05.000006Z 3789178e486fbe04c6d9e9308aafde9c9f96bf4f7163fdacd1b23ee5165d2f31
+sponsor_doors pm-b34dc7f30643 04ffeeddccbbaa998877 ffffffffffffffffffffffffffffffff - sponsor_doors|pm-b34dc7f30643|04ffeeddccbbaa998877|ffffffffffffffffffffffffffffffff| 347b4ccd5025a05431ff0726053119c43dd232f2b15e9599d2fefea63d49db77
+sponsor_doors_resp pm-b34dc7f30643 000102030405060708090a0b0c0d0e0f 1 00112233445566778899aabbccddeeff 0 3 Front Workshop Server-room sponsor_doors_resp|pm-b34dc7f30643|000102030405060708090a0b0c0d0e0f|1|00112233445566778899aabbccddeeff|0|Front|Workshop|Server-room 26286667966f2aa1746c4c723ae75547611162ed1885d17cf7fc7496232c9fa2
+sponsor_doors_resp pm-b34dc7f30643 ffffffffffffffffffffffffffffffff 1 ffeeddccbbaa99887766554433221100 1 1 Lab sponsor_doors_resp|pm-b34dc7f30643|ffffffffffffffffffffffffffffffff|1|ffeeddccbbaa99887766554433221100|1|Lab 53a5a8b786e7eeedf0d750dcfd96b06377e3bfa5416d16c561440309669c9d5f
+sponsor_doors_resp pm-b34dc7f30643 000102030405060708090a0b0c0d0e0f 3 - 0 0 sponsor_doors_resp|pm-b34dc7f30643|000102030405060708090a0b0c0d0e0f|3||0 00291a9953e027c5629d0ca88b38a0a9c778589173072b036935aadf7e4c8bfb

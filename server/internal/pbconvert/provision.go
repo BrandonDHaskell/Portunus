@@ -29,6 +29,8 @@ func DomainProvisionStatusToProto(s types.ProvisionStatus) pb.ProvisionStatus {
 		return pb.ProvisionStatus_PROVISION_STATUS_SPONSOR_NOT_ACTIVE
 	case types.ProvisionStatusNotReactivatable:
 		return pb.ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE
+	case types.ProvisionStatusDoorsChanged:
+		return pb.ProvisionStatus_PROVISION_STATUS_DOORS_CHANGED
 	default:
 		return pb.ProvisionStatus_PROVISION_STATUS_UNSPECIFIED
 	}
@@ -44,5 +46,39 @@ func ProvisionRequestFromProto(p *pb.ProvisionCredentialRequest) types.Provision
 		SponsorUID:    p.GetSponsorCredentialUid(),
 		Nonce:         p.GetNonce(),
 		RequestedAt:   p.GetRequestedAt(),
+		DoorMask:      p.GetDoorMask(),
+		DoorsDigest:   p.GetDoorsDigest(),
 	}
+}
+
+// SponsorDoorsRequestFromProto maps a SponsorDoorsRequest for both transports.
+func SponsorDoorsRequestFromProto(p *pb.SponsorDoorsRequest) types.SponsorDoorsRequest {
+	return types.SponsorDoorsRequest{
+		ModuleID:    p.GetModuleId(),
+		SponsorUID:  p.GetSponsorCredentialUid(),
+		Nonce:       p.GetNonce(),
+		RequestedAt: p.GetRequestedAt(),
+	}
+}
+
+// SponsorDoorsResponseToProto maps the reply for both transports.
+func SponsorDoorsResponseToProto(r types.SponsorDoorsResponse) *pb.SponsorDoorsResponse {
+	out := &pb.SponsorDoorsResponse{
+		Known:       r.Known,
+		DoorsDigest: r.DoorsDigest,
+		Truncated:   r.Truncated,
+		Detail:      r.Detail,
+	}
+	switch r.Status {
+	case types.SponsorDoorsOK:
+		out.Status = pb.SponsorDoorsStatus_SPONSOR_DOORS_STATUS_OK
+	case types.SponsorDoorsUnauthorized:
+		out.Status = pb.SponsorDoorsStatus_SPONSOR_DOORS_STATUS_UNAUTHORIZED
+	case types.SponsorDoorsSponsorNotActive:
+		out.Status = pb.SponsorDoorsStatus_SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE
+	}
+	for _, n := range r.DoorNames {
+		out.Doors = append(out.Doors, &pb.SponsorDoor{Name: n})
+	}
+	return out
 }
