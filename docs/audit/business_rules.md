@@ -143,7 +143,7 @@ remediation plan), `obsolete` (no longer applies after the credential model rese
 | SESS-02 | Sessions are deleted on logout, password change/reset and by an hourly sweep | store | `session_store.go` | observed |
 | SESS-03 | 5 failed sign-ins from one peer host in 60 s lock that host out (429) on both login routes, whatever usernames are tried; `X-Forwarded-For` is ignored | route | `login_limiter.go`, `auth.go:28` | fixed (phase 3: attempts count before the password check) |
 | SESS-04 | The session cookie is `HttpOnly`, `SameSite=Strict`, `Path=/admin/`, and `Secure` when TLS is on | route | `session.go:88` | verified (L3) |
-| SESS-05 | An account that must change its password can only change it, log out, and read `/admin/v1/health` | route | `session.go`, `server.go:116-118` | observed |
+| SESS-05 | An account that must change its password can only change it, log out, and read `/admin/v1/health` | route | `session.go`, `server.go:116-118` | changed (phase 5: health needs `module.list` and a changed password) |
 | SESS-06 | Disabling an account or changing its role takes effect on its next request, without ending sessions | service | `auth_service.go:230-285` | observed |
 | ACCT-06 | Passwords are 12 to 72 bytes, bcrypt cost 12 | service | `auth_service.go:300-305` | observed |
 | ACCT-07 | Account changes (role, enable, expiry, member link, password reset) are refused when the target's role holds a permission the caller lacks | service | `admin_user_service.go:310` | observed |
@@ -191,7 +191,7 @@ remediation plan), `obsolete` (no longer applies after the credential model rese
 | CFG-03 | Without a credential-hash secret the server refuses to start unless `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true` | config | `main.go:98` | verified (L4) |
 | CFG-04 | `ci` requires the gRPC listener and uses an ephemeral self-signed cert when none is given | config | `config.go:113`, `main.go:202` | verified (L4) |
 | CFG-05 | Only `local` seeds dev data; gRPC reflection is on except in `prod` | config | `main.go:59,298` | verified (L3) |
-| CFG-06 | Secret quality (length, the two secrets differing) is not checked | none | L2, SRV-CFG-02 | observed |
+| CFG-06 | Secret quality (length, the two secrets differing) is not checked | none | L2, SRV-CFG-02 | fixed (phase 5: prod needs 32+ characters and different secrets) |
 
 ## Open questions
 
