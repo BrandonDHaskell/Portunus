@@ -40,7 +40,7 @@ Periodic health check from an access module.
 ```json
 {
   "module_id": "ac-000000000001",
-  "firmware_version": "0.1.0",
+  "firmware_version": "0.1.0-0196f474",
   "uptime_s": 3600,
   "free_heap_bytes": 180000,
   "sequence": 42,

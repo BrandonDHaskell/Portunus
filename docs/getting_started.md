@@ -344,7 +344,7 @@ Under **Portunus Configuration**, set the **Module Variant** (`ACCESS_POINT` for
 ### 11. Build and flash
 
 ```bash
-task firmware:build:prod
+task firmware:build:prod BOARD=<board>
 task firmware:nvs:gen
 task firmware:nvs:flash
 task firmware:flash-monitor

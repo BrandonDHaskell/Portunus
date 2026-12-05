@@ -21,6 +21,12 @@ using the IDF venv's Python (it provides pyserial):
     python scripts/hw_test.py --port /dev/ttyACM0
     python scripts/hw_test.py --port /dev/ttyACM0 --variant active_low
     python scripts/hw_test.py --port /dev/ttyACM0 --net [--server-ip 10.0.0.59]
+    python scripts/hw_test.py --server-only
+
+--server-only needs no board: it builds and starts the test server, enrolls
+the test card through the admin API exactly as --net does, and checks a
+signed access request for it is granted. CI runs it (task test:hw:server) so
+the runner cannot drift from the admin API again (audit GRPC-TEST-01).
 
 Exit codes:
     0  every run passed (Unity reported 0 failures)
@@ -29,6 +35,7 @@ Exit codes:
 """
 
 import argparse
+import base64
 import hashlib
 import hmac
 import http.cookiejar
@@ -63,9 +70,10 @@ SUMMARY = re.compile(r"^(\d+) Tests (\d+) Failures (\d+) Ignored")
 
 # Test identities for --net. ENROLLED_UID must match ENROLLED in
 # test/hardware/net/main/test_hw_net_main.cpp.
-# A well-formed module ID (the server commissions only "pm-" + 12 hex) with
-# the locally administered bit set, so it can never be a real chip.
-MODULE_ID = "pm-02000000beef"
+# A well-formed access control unit ID ("ac-" + 12 hex: only an access
+# control unit has a door; "pm-" is a PEU) with the locally administered bit
+# set, so it can never be a real chip.
+MODULE_ID = "ac-02000000beef"
 DOOR_ID = "hw-test-door"
 ENROLLED_UID = bytes([0x04, 0x48, 0x57, 0x54, 0x45, 0x53, 0x54])
 GRPC_PORT = 50051
@@ -313,10 +321,10 @@ class TestServer:
         return call
 
     def enroll(self) -> None:
-        """Door, module, member, credential and door authorization, as an
-        admin would. The credential is attached as the colon UID and hashed
-        by the server, the same function the door lookup uses, so a grant
-        proves the firmware's lookup matches it (hazard #1)."""
+        """Door, module, credential and door grant, as an admin would. The
+        card is enrolled as the colon UID and hashed by the server, the same
+        function the door lookup uses, so a grant proves the firmware's
+        lookup matches it (hazard #1)."""
         pw_file = self.tmp / "initial-admin-password.txt"
         deadline = time.monotonic() + 10
         while not pw_file.exists() and time.monotonic() < deadline:
@@ -335,34 +343,55 @@ class TestServer:
 
         call("POST", "/admin/v1/doors", {"door_id": DOOR_ID, "name": "HW test door"})
         # A module is commissioned only after it has reported in, so announce
-        # it with one signed heartbeat, as the firmware would.
-        self._heartbeat()
+        # it with signed heartbeats, as the firmware would.
+        self.announce()
         call("POST", f"/admin/v1/modules/{MODULE_ID}/commission",
              {"door_id": DOOR_ID, "display_name": "HW test module"})
-        member = call("POST", "/admin/v1/members", {})["member"]["uuid"]
         # The colon UID the reader reports; the server hashes the raw bytes
         # (HMAC-SHA256 keyed with the hash secret), as at the door.
         uid = ":".join(f"{b:02X}" for b in ENROLLED_UID)
-        call("POST", f"/admin/v1/members/{member}/credential", {"credential_id": uid})
-        call("POST", f"/admin/v1/members/{member}/approve", {"inactivity_limit_days": 30})
-        call("POST", f"/admin/v1/doors/{DOOR_ID}/authorizations", {"member_uuid": member})
+        cred = call("POST", "/admin/v1/credentials",
+                    {"card_uid": uid, "inactivity_limit_days": 30})["credential"]["credential_id"]
+        call("POST", f"/admin/v1/doors/{DOOR_ID}/grants", {"credential_id": cred})
 
-    def _heartbeat(self) -> None:
-        """POST one HMAC-signed JSON heartbeat for MODULE_ID to the HTTP
-        device endpoint, which makes the server discover the module."""
-        body = json.dumps({"module_id": MODULE_ID, "sequence": 1}).encode()
+    def _device(self, path: str, payload: dict) -> dict:
+        """POST an HMAC-signed JSON request to an HTTP device endpoint."""
+        body = json.dumps(payload).encode()
         sig = hmac.new(self.hmac_secret.encode(), body, hashlib.sha256).hexdigest()
         ctx = ssl.create_default_context(cafile=str(CERTS / "ca_a.pem"))
-        req = urllib.request.Request(f"https://127.0.0.1:{ADMIN_PORT}/v1/heartbeat", data=body,
+        req = urllib.request.Request(f"https://127.0.0.1:{ADMIN_PORT}{path}", data=body,
                                      method="POST",
                                      headers={"Content-Type": "application/json",
                                               "X-Portunus-Sig": sig})
         try:
-            with urllib.request.urlopen(req, timeout=10, context=ctx):
-                pass
+            with urllib.request.urlopen(req, timeout=10, context=ctx) as resp:
+                raw = resp.read()
         except urllib.error.HTTPError as err:
             detail = err.read().decode("utf-8", "replace")[:200]
-            raise RuntimeError(f"heartbeat: HTTP {err.code} {detail}") from None
+            raise RuntimeError(f"{path}: HTTP {err.code} {detail}") from None
+        return json.loads(raw) if raw else {}
+
+    def announce(self) -> None:
+        """Two signed heartbeats for MODULE_ID: with HMAC on, the first only
+        fetches a challenge, and the second, echoing it, is recorded, which
+        makes the server discover the module (audit SRV-DEV-03)."""
+        first = self._device("/v1/heartbeat", {"module_id": MODULE_ID, "sequence": 1})
+        challenge = first.get("challenge")
+        if not challenge:
+            raise RuntimeError("heartbeat reply carried no challenge")
+        self._device("/v1/heartbeat", {"module_id": MODULE_ID, "sequence": 2, "challenge": challenge})
+
+    def check_grant(self) -> None:
+        """A signed access request for the enrolled card, as the firmware
+        sends it (colon UID, nonce, requested_at), must be granted."""
+        resp = self._device("/v1/access_request", {
+            "module_id": MODULE_ID,
+            "card_uid": ":".join(f"{b:02X}" for b in ENROLLED_UID),
+            "nonce": base64.b64encode(secrets.token_bytes(16)).decode(),
+            "requested_at": time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime()),
+        })
+        if not resp.get("granted"):
+            raise RuntimeError(f"the enrolled card was not granted: {resp}")
 
 
 def default_server_ip() -> str:
@@ -400,9 +429,30 @@ def run_net(port: str, server_ip: str, timeout_s: float) -> bool:
         server.close()
 
 
+def run_server_only() -> bool:
+    """The --net server setup without a board: build, start, enroll, and a
+    granted access request for the enrolled card."""
+    print(f"== server-only (admin 127.0.0.1:{ADMIN_PORT})")
+    prepare_certs("127.0.0.1")
+    server = TestServer("127.0.0.1")
+    try:
+        server.build()
+        server.start("server_a")
+        server.enroll()
+        server.check_grant()
+        return True
+    except (RuntimeError, OSError, subprocess.CalledProcessError) as err:
+        print(f"  ERROR: {err}")
+        return False
+    finally:
+        server.close()
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--port", required=True, help="serial port, e.g. /dev/ttyACM0")
+    parser.add_argument("--port", help="serial port, e.g. /dev/ttyACM0 (not needed with --server-only)")
+    parser.add_argument("--server-only", action="store_true",
+                        help="no board: check the test server setup and a grant against the current API")
     parser.add_argument("--variant", choices=[*VARIANTS, "all"], default="all",
                         help="phase 5a variant(s) (ignored with --net)")
     parser.add_argument("--net", action="store_true", help="run phase 5b (network) instead")
@@ -416,6 +466,14 @@ def main() -> int:
         print("run from the project root", file=sys.stderr)
         return 2
     LOG_DIR.mkdir(parents=True, exist_ok=True)
+
+    if args.server_only:
+        ok = run_server_only()
+        print("PASSED: server-only" if ok else f"FAILED: server-only  (logs in {LOG_DIR})")
+        return 0 if ok else 1
+    if not args.port:
+        print("--port is required (or use --server-only)", file=sys.stderr)
+        return 2
 
     if args.net:
         server_ip = args.server_ip or default_server_ip()

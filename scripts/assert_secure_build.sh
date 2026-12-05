@@ -53,7 +53,7 @@ fi
 if [[ ${#bad[@]} -gt 0 ]]; then
     echo "ERROR: $H is NOT a deployable image:" >&2
     printf '  %s\n' "${bad[@]}" >&2
-    echo "  Prod image:      task firmware:build:prod" >&2
+    echo "  Prod image:      task firmware:build:prod BOARD=<board>" >&2
     echo "  Dev image:       task firmware:build:dev" >&2
     echo "  Compile check:   task firmware:build ALLOW_INSECURE=1" >&2
     exit 1

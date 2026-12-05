@@ -36,8 +36,12 @@ typedef int portunus_err_t;
 /** @brief Maximum length for a device name / identifier string. */
 #define PORTUNUS_MAX_NAME_LEN  32
 
-/** @brief Firmware version string for the MVP build. */
-#define PORTUNUS_FW_VERSION    "0.1.0-mvp"
+/** @brief Firmware version: the build defines it from git (the project's
+ *  PROJECT_VER, root CMakeLists.txt). Builds outside the IDF project, such
+ *  as the host unit tests, fall back to this. */
+#ifndef PORTUNUS_FW_VERSION
+#define PORTUNUS_FW_VERSION    "0.0.0-unknown"
+#endif
 
 #ifdef __cplusplus
 }

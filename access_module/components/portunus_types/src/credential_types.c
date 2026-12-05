@@ -1,5 +1,6 @@
 #include "credential_types.h"
 
+#include <stdbool.h>
 #include <stdint.h>
 
 /* uid_len comes from driver code; never let a bad length read past uid[]. */
@@ -26,6 +27,17 @@ void credential_uid_to_hex(const credential_t *cred, char *buf, size_t buf_len)
     buf[pos] = '\0';
 }
 
+static uint8_t s_log_key[CREDENTIAL_LOG_KEY_LEN];
+static bool    s_log_keyed;
+
+void credential_log_id_set_key(const uint8_t key[CREDENTIAL_LOG_KEY_LEN])
+{
+    for (size_t i = 0; i < CREDENTIAL_LOG_KEY_LEN; i++) {
+        s_log_key[i] = key[i];
+    }
+    s_log_keyed = true;
+}
+
 void credential_uid_to_log_id(const credential_t *cred, char *buf, size_t buf_len)
 {
     static const char hex[] = "0123456789abcdef";
@@ -37,6 +49,12 @@ void credential_uid_to_log_id(const credential_t *cred, char *buf, size_t buf_le
     }
 
     uint32_t h = 2166136261u;  /* FNV-1a 32-bit offset basis */
+    if (s_log_keyed) {
+        for (size_t i = 0; i < CREDENTIAL_LOG_KEY_LEN; i++) {
+            h ^= s_log_key[i];
+            h *= 16777619u;
+        }
+    }
     for (uint8_t i = 0; i < uid_len; i++) {
         h ^= cred->uid[i];
         h *= 16777619u;  /* FNV prime */

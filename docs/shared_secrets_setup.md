@@ -169,7 +169,7 @@ The TLS options are Kconfig, under **Portunus Configuration > Security Configura
 | `CONFIG_PORTUNUS_TLS_SKIP_VERIFY` | Disables certificate validation | `n` |
 | `CONFIG_PORTUNUS_TLS_USE_CUSTOM_CA` | Pins to `access_module/certs/ca_cert.pem` | `y` |
 
-Build with `task firmware:build:prod`: it applies `sdkconfig.defaults.prod` and then fails if the compiled image has TLS off, skip-verify on, or no pinned CA. The server address and port are not Kconfig options; they are NVS keys (section 4).
+Build with `task firmware:build:prod BOARD=<board>`: it applies `sdkconfig.defaults.prod` and then fails if the compiled image has TLS off, skip-verify on, or no pinned CA. The server address and port are not Kconfig options; they are NVS keys (section 4).
 
 ### 2.5 Public CA certificates
 
@@ -341,7 +341,7 @@ Fill in `wifi_ssid`, `wifi_psk`, `server_host` (`192.168.1.100`), `grpc_port` (`
 ### 5.5 Build and flash
 
 ```bash
-task firmware:build:prod     # fails if the image is not deployable
+task firmware:build:prod BOARD=<board>     # fails if the image is not deployable
 task firmware:nvs:gen        # nvs_config.csv -> build/nvs.bin
 task firmware:nvs:flash
 task firmware:flash-monitor

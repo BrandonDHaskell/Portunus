@@ -40,7 +40,7 @@ A key detail in the current implementation: several controls are **configuration
 | HMAC-SHA256 on device requests | Implemented; required by `prod` | HTTP middleware and gRPC interceptor |
 | Signed access decisions, bound to the request nonce | Implemented | `server/internal/devicesig`; verified in firmware `access_protocol.cpp` |
 | Nonce + timestamp replay rejection (60 s window) | Implemented when HMAC is on | `server/internal/replay`, shared by both transports |
-| Secure-build assertion for firmware images | Implemented | `scripts/assert_secure_build.sh`, run by `task firmware:build:prod` and CI |
+| Secure-build assertion for firmware images | Implemented | `scripts/assert_secure_build.sh`, run by `task firmware:build:prod BOARD=<board>` and CI |
 | Admin session-cookie auth | Implemented | Login/logout/change-password endpoints; `portunus_session` cookie |
 | Module commissioning / enabled / revoked checks | Implemented | SQLite-backed `DeviceStore.IsKnown()` |
 | Keyed HMAC-SHA256 hashing of credential IDs | Implemented | Credential registration, access checks, audit events |
@@ -332,7 +332,7 @@ An administrative change and its audit entry are one database write (audit Q14):
 
 ### Device signature failures
 
-A device request whose HMAC signature is missing or does not verify (on either transport) is rejected and recorded against the `module_id` the request claims: a `WARN device auth failure module=… peer=… transport=… reason=…` log line, a per-module counter on `GET /admin/v1/health` (`device_auth_failures`), and a warning banner on that module's admin UI page. The usual cause is a module whose NVS `hmac_secret` no longer matches `PORTUNUS_HMAC_SECRET`; compare SHA-256 fingerprints and re-flash NVS. The claimed id is unauthenticated, so at most 256 ids are tracked (least recent evicted) and neither secret nor signature is ever logged.
+A device request whose HMAC signature is missing or does not verify (on either transport) is rejected and recorded against the `module_id` the request claims: a `WARN device auth failure module=… peer=… transport=… reason=…` log line, a per-module counter on `GET /admin/v1/health` (`device_auth_failures`), and a warning banner on that module's admin UI page. The usual cause is a module whose NVS `hmac_secret` no longer matches `PORTUNUS_HMAC_SECRET`; compare SHA-256 fingerprints and re-flash NVS. The claimed id is unauthenticated, so any id that is not chip-derived counts under one `unknown` entry, at most 256 ids are tracked (least recent evicted), the log line is written for an id's 1st, 2nd, 4th, 8th... failure, and neither secret nor signature is ever logged.
 
 ### Remaining limitation
 
@@ -507,7 +507,7 @@ For the current codebase, the strongest practical setup is:
 - enable HMAC signing
 - ensure the module's NVS `hmac_secret` exactly matches the server secret (compare SHA-256 fingerprints, never the values)
 - treat `nvs_config.csv` and `build/nvs.bin` as secrets: they hold the HMAC secret in plain text
-- build with `task firmware:build:prod`, which fails if the compiled image is not deployable
+- build with `task firmware:build:prod BOARD=<board>`, which fails if the compiled image is not deployable
 
 This is the best match to the project’s current intended security posture.
 

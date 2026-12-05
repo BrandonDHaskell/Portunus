@@ -35,6 +35,7 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <atomic>
 #include <string>
 #include <vector>
 
@@ -470,6 +471,36 @@ void test_deinit_timeout_leaves_task(void) {
     grpc_fake_release();
     TEST_ASSERT_EQUAL(PORTUNUS_OK, server_comm_deinit());
     TEST_ASSERT_EQUAL(0, grpc_fake_live_clients());
+}
+
+static std::atomic<int> s_stalls{0};
+static void count_stall(void) { s_stalls.fetch_add(1); }
+
+/* FW-OPS-01: a comm task that keeps cycling is never taken for stalled; one
+ * wedged in an RPC past the stall limit triggers the stall action (a restart
+ * on the device). Checks are run by hand, each standing for the 10 s timer. */
+void test_stalled_comm_task_restarts(void) {
+    s_stalls = 0;
+    server_comm_set_idle_tick_ms_for_test(10);
+    server_comm_set_stall_handler_for_test(count_stall, 20 * 1000); /* two checks */
+    TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
+    for (int i = 0; i < 5; i++) {
+        settle(50);                               /* the idle loop advances */
+        server_comm_check_stall_for_test();
+    }
+    TEST_ASSERT_EQUAL(0, s_stalls.load());
+
+    grpc_fake_hold();
+    publish_heartbeat(0);
+    TEST_ASSERT_TRUE(grpc_fake_wait_held_call(2000));
+    /* The heartbeat may have arrived inside the queue wait the last idle
+     * check saw, so the stall counts from that check or the next one. */
+    server_comm_check_stall_for_test();           /* at most 10 s stalled */
+    TEST_ASSERT_EQUAL(0, s_stalls.load());
+    server_comm_check_stall_for_test();
+    server_comm_check_stall_for_test();           /* 20 s reached by now, once */
+    TEST_ASSERT_EQUAL(1, s_stalls.load());
+    grpc_fake_release();
 }
 
 /* ── Access point ─────────────────────────────────────────────────────────── */
@@ -920,6 +951,7 @@ extern "C" void app_main(void) {
     RUN_TEST(test_rpc_paths_match_proto);
     RUN_TEST(test_deinit_releases_everything);
     RUN_TEST(test_deinit_timeout_leaves_task);
+    RUN_TEST(test_stalled_comm_task_restarts);
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT
     RUN_TEST(test_offline_card_denied);
     RUN_TEST(test_full_queue_denies_card);

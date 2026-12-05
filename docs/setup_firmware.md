@@ -295,11 +295,13 @@ access_module/main/Kconfig.projbuild
 The root `Taskfile.yml` defines:
 
 - `task firmware:build:dev`: `sdkconfig.defaults` + your saved hardware settings (`sdkconfig.defaults.local`) + `sdkconfig.defaults.dev`
-- `task firmware:build:prod`: `sdkconfig.defaults` + `sdkconfig.defaults.local` + `sdkconfig.defaults.prod`, then `scripts/assert_secure_build.sh --prod` checks the compiled `build/config/sdkconfig.h` and fails if the image is not deployable (dev mode, skipped cert verification, TLS or HMAC off, CA not pinned)
+- `task firmware:build:prod BOARD=<board>`: `sdkconfig.defaults` + the tracked board overlay `boards/<board>.defaults` + `sdkconfig.defaults.prod`, then `scripts/assert_secure_build.sh --prod` checks the compiled `build/config/sdkconfig.h` and fails if the image is not deployable (dev mode, skipped cert verification, TLS or HMAC off, CA not pinned)
 - `task firmware:build:dev-signed`: the dev build plus `sdkconfig.defaults.dev-signed`, which turns HMAC signing back on. Built in `build/dev-signed` with its own `sdkconfig`, so the working `build/` and `sdkconfig` are untouched; flash it with `task firmware:flash-monitor:dev-signed`. See [Debugging against a prod server](#debugging-against-a-prod-server)
 - `task firmware:build`: plain build of whatever `sdkconfig` is in the tree; refuses an insecure config unless `ALLOW_INSECURE=1`
 
 Both profile builds delete `sdkconfig` first so the overlay always wins, after saving your per-device hardware settings (pins, polarity, module type, feature switches, timing) into `sdkconfig.defaults.local` (gitignored). No clean is needed when switching profiles.
+
+A deployable image takes its hardware from a **tracked board overlay**, never from `sdkconfig.defaults.local`, so every door's image can be rebuilt from git. The boards are the files in `access_module/boards/` (`bench-acu` and `bench-peu` are the bench wiring). For a new board, set it up with `task firmware:menuconfig`, then `task firmware:board:save NAME=<board>` writes `boards/<board>.defaults` from your saved settings: review it, commit it, and build with `task firmware:build:prod BOARD=<board>`. CI compiles every tracked board with the prod profile.
 
 The overlay files (`sdkconfig.defaults`, `.dev`, `.dev-signed`, `.prod`, `.ci`) are committed in `access_module/`. None of them, and no build, contains a secret: device identity and secrets live in NVS (next section).
 
@@ -314,7 +316,7 @@ task firmware:flash-monitor:dev-signed
 
 The module signs with the `hmac_secret` in its NVS, so NVS must already point at that server and hold its secret (`task firmware:nvs:gen` and `task firmware:nvs:flash`). Its module ID does not change, so a commissioned module stays commissioned.
 
-This image is for the bench only. Like every dev image it accepts any server certificate and logs an insecure-build warning at boot. Put the module back on a deployable image with `task firmware:build:prod` and `task firmware:flash-monitor`.
+This image is for the bench only. Like every dev image it accepts any server certificate and logs an insecure-build warning at boot. Put the module back on a deployable image with `task firmware:build:prod BOARD=<board>` and `task firmware:flash-monitor`.
 
 ### Device configuration and secrets (NVS)
 
@@ -704,7 +706,7 @@ For the current repo state, the most accurate firmware workflow is:
 1. install and source ESP-IDF
 2. run `task firmware:menuconfig` and, under **Module Variant**, select ACCESS_POINT or PROVISIONING_CONSOLE; set pins and hardware toggles as needed
 3. for a prod image, create the private CA once with `task certs:generate -- --ip <SERVER_IP>` (it pins `access_module/certs/ca_cert.pem` into the firmware)
-4. build with an explicit profile: `task firmware:build:prod` or `task firmware:build:dev` (never rely on the current `sdkconfig`)
+4. build with an explicit profile: `task firmware:build:prod BOARD=<board>` or `task firmware:build:dev` (never rely on the current `sdkconfig`)
 5. write the device config: copy `nvs_config.example.csv` to `nvs_config.csv`, fill in WiFi, `server_host`, `grpc_port` and `hmac_secret`, then `task firmware:nvs:gen` and `task firmware:nvs:flash` (see [Device configuration and secrets](#device-configuration-and-secrets-nvs))
 6. flash with `task firmware:flash-monitor`
 7. **commission the module on the server**: its first heartbeat makes it appear as *discovered* under its `ac-…` or `pm-…` ID (printed in the boot log); commission it onto its door from the admin UI or the API. Until then it gets `unknown_module`. See [Register an access module](setup_server.md#register-an-access-module)
