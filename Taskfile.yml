@@ -758,8 +758,10 @@ tasks:
   # scripts/deploy_remote.sh (runs on the Pi as root).
 
   deploy:server:
-    desc: "Install the arm64 binary on the Pi: SHA-256 check, DB snapshot, health check, automatic binary rollback"
-    deps: [build:server:arm64]
+    desc: "Install the arm64 binary on the Pi: vulnerability check, SHA-256 check, DB snapshot, health check, automatic binary rollback"
+    # govulncheck first: a binary with a known reachable vulnerability is
+    # not deployed (SRV-TOOL-01).
+    deps: [build:server:arm64, vuln:server]
     requires:
       vars: [DEPLOY_HOST]
     env:
