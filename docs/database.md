@@ -19,7 +19,8 @@ The following PRAGMAs are applied through the connection DSN every time the data
 
 - `foreign_keys=ON`
 - `journal_mode=WAL`
-- `synchronous=NORMAL`
+- `synchronous=FULL` (a power cut does not roll back the last committed access events and audit entries)
+- `secure_delete=1` (deleted rows are overwritten, not left in free pages)
 - `busy_timeout=5000`
 
 The connection pool is intentionally constrained to a **single SQLite connection**:
@@ -370,7 +371,7 @@ Server-side session store for cookie-based admin authentication.
 
 | Column | Type | Constraints | Notes |
 |---|---|---|---|
-| `session_id` | TEXT | PRIMARY KEY | Opaque session token stored in the `portunus_session` cookie |
+| `session_id` | TEXT | PRIMARY KEY | SHA-256 (hex) of the session token in the `portunus_session` cookie; the token itself is never stored |
 | `admin_uuid` | TEXT | NOT NULL, FK → `admin_users(uuid)` ON DELETE CASCADE | Owning admin account |
 | `created_at_ms` | INTEGER | NOT NULL | Unix epoch milliseconds |
 | `expires_at_ms` | INTEGER | NOT NULL | Session expiry; `DeleteExpiredSessions()` sweeps expired rows |
@@ -426,7 +427,6 @@ Append-only audit log of access decisions.
 | `credential_hash` | BLOB | nullable, no FK (audit column only), CHECK null or length=32 | `HashCardUID` of the card UID in the request, so an unknown card's scans can be grouped before it is enrolled. No FK: the card may not be enrolled |
 | `decision_granted` | INTEGER | NOT NULL, CHECK 0/1 | Grant/deny flag |
 | `decision_reason` | TEXT | NOT NULL | Reason string from the decision path |
-| `policy_version` | INTEGER | nullable | Present in schema but not currently written by `AccessEventStore` |
 | `decided_at_ms` | INTEGER | NOT NULL | Server-side decision time |
 | `credential_id` | TEXT | nullable, FK → `credentials(credential_id)` ON DELETE SET NULL | The credential whose card matched, on grants and denials alike; NULL when no credential matched (unknown card, unreadable card, unknown module) |
 
@@ -483,6 +483,7 @@ Tracks applied schema migrations.
 |---|---|---|---|
 | `version` | INTEGER | PRIMARY KEY | Migration version |
 | `applied_at_ms` | INTEGER | NOT NULL | Application time in Unix epoch milliseconds |
+| `sha256` | TEXT | nullable | SHA-256 (hex) of the migration's SQL when applied; added by the runner, and filled from the binary's copy for versions applied before it |
 
 This table is created by `db.Migrate()` before versioned migrations are applied.
 
@@ -542,9 +543,10 @@ Current flow:
 
 1. Compare the versions recorded in `schema_migrations` with the embedded files (`db.CheckSchema`)
 2. **Refuse to start** if the database records a version the binary does not embed (`ErrSchemaUnknown`): a newer server migrated it, so this binary is a downgrade, or it is not a Portunus database. Nothing is changed
-3. Ensure `schema_migrations` exists
-4. Apply each pending migration, in version order, inside its own transaction, logging `db: applying migration NNNN_name.sql`
-5. Insert the applied version into `schema_migrations`
+3. Ensure `schema_migrations` exists, with its `sha256` column
+4. **Refuse to start** if an applied migration's recorded `sha256` differs from the binary's copy (`ErrMigrationChanged`): a shipped migration was edited. Versions recorded without one get the binary's checksum
+5. Apply each pending migration, in version order, inside its own transaction, logging `db: applying migration NNNN_name.sql`
+6. Insert the applied version and its checksum into `schema_migrations`
 
 If a migration fails, the transaction is rolled back and server startup fails.
 
@@ -560,6 +562,7 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 | `0004` | `0004_door_in_service.sql` | A retired door gets no new grant (`trg_door_grants_door_in_service`) and no module put on it (`trg_modules_door_in_service`). The services check first and the stores check again inside the write; the triggers refuse it for any other writer |
 | `0005` | `0005_account_archive.sql` | Console accounts are archived and restored instead of disabled: adds `archived_at_ms`, `archived_by_uuid`, `restored_at_ms` and `restored_by_uuid`, archives any disabled account (a system `admin_user.archived` audit entry each) and drops `enabled`. Gives `admin_user.archive` to every role that held `admin_user.disable`; the old rows stay as records and grant nothing |
 | `0006` | `0006_audit_contract.sql` | A new `audit_log` entry's `details` must be a JSON object or null (trigger `trg_audit_log_details_json`); older plain-text entries stay as written. Seeds `admin_user.reset_password` for the `admin` role: resetting another account's password is no longer part of `admin_user.edit` |
+| `0007` | `0007_hardening.sql` | Indexes `door_grants` on (credential, door, newest first) and (door, newest first), so the door decision's grant lookup no longer reads every grant ever made; trigger `trg_role_permissions_known` refuses giving a role a permission the server does not define (a migration adding a permission recreates it); drops the unused `access_events.policy_version` |
 
 ### Current compatibility note
 

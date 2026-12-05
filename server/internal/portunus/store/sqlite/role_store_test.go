@@ -351,6 +351,10 @@ func TestRoleStore_RetiredPermissionGrantsNothing(t *testing.T) {
 	conn := openTestDB(t)
 	rs := sqlitestore.NewRoleStore(conn, newTestWriter(t, conn))
 	ctx := context.Background()
+	// A row written before migration 0007 refused undefined permissions.
+	if _, err := conn.Exec(`DROP TRIGGER trg_role_permissions_known`); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := conn.Exec(`INSERT INTO role_permissions(role_id, permission, granted_at_ms) VALUES ('viewer', 'credential.disable', 0)`); err != nil {
 		t.Fatal(err)
 	}

@@ -2,8 +2,10 @@ package db
 
 import (
 	"context"
+	"crypto/sha256"
 	"database/sql"
 	"embed"
+	"encoding/hex"
 	"errors"
 	"fmt"
 	"log"
@@ -27,6 +29,12 @@ type migration struct {
 // not a Portunus database. Running against a schema the code does not know
 // could misread or corrupt data, so callers refuse to start.
 var ErrSchemaUnknown = errors.New("database schema has migrations this server does not know")
+
+// ErrMigrationChanged means a migration this database already applied has
+// different SQL in this binary: someone edited a migration after it shipped,
+// so two databases can claim one version with different schemas (DB-OPS-04).
+// A shipped migration is never edited; a change goes in a new one.
+var ErrMigrationChanged = errors.New("an applied migration's SQL differs from this server's copy")
 
 // SchemaStatus compares a database's applied migrations with the ones this
 // binary embeds.
@@ -123,6 +131,9 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 	if err != nil {
 		return err
 	}
+	if err := verifyChecksums(ctx, db, ms); err != nil {
+		return err
+	}
 	pending := map[int]bool{}
 	for _, v := range st.Pending {
 		pending[v] = true
@@ -146,8 +157,8 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 		}
 
 		if _, err := tx.ExecContext(ctx,
-			"INSERT INTO schema_migrations(version, applied_at_ms) VALUES(?, ?);",
-			m.version, time.Now().UTC().UnixMilli(),
+			"INSERT INTO schema_migrations(version, applied_at_ms, sha256) VALUES(?, ?, ?);",
+			m.version, time.Now().UTC().UnixMilli(), m.checksum(),
 		); err != nil {
 			_ = tx.Rollback()
 			return fmt.Errorf("record migration %s: %w", m.name, err)
@@ -156,6 +167,74 @@ CREATE TABLE IF NOT EXISTS schema_migrations (
 		if err := tx.Commit(); err != nil {
 			return fmt.Errorf("commit migration %s: %w", m.name, err)
 		}
+	}
+	return nil
+}
+
+func (m migration) checksum() string {
+	sum := sha256.Sum256([]byte(m.sql))
+	return hex.EncodeToString(sum[:])
+}
+
+// verifyChecksums refuses a database whose applied migrations were recorded
+// with SQL other than this binary's. Versions applied before checksums were
+// kept get this binary's checksum recorded the first time: the best
+// available record of what they ran.
+func verifyChecksums(ctx context.Context, db *sql.DB, ms []migration) error {
+	var has int
+	if err := db.QueryRowContext(ctx,
+		`SELECT COUNT(*) FROM pragma_table_info('schema_migrations') WHERE name = 'sha256'`).Scan(&has); err != nil {
+		return fmt.Errorf("check schema_migrations: %w", err)
+	}
+	if has == 0 {
+		if _, err := db.ExecContext(ctx, `ALTER TABLE schema_migrations ADD COLUMN sha256 TEXT`); err != nil {
+			return fmt.Errorf("add schema_migrations.sha256: %w", err)
+		}
+	}
+	byVersion := map[int]migration{}
+	for _, m := range ms {
+		byVersion[m.version] = m
+	}
+	rows, err := db.QueryContext(ctx, `SELECT version, COALESCE(sha256, '') FROM schema_migrations`)
+	if err != nil {
+		return fmt.Errorf("read schema_migrations: %w", err)
+	}
+	type row struct {
+		version int
+		sum     string
+	}
+	var applied []row
+	for rows.Next() {
+		var r row
+		if err := rows.Scan(&r.version, &r.sum); err != nil {
+			rows.Close()
+			return fmt.Errorf("read schema_migrations: %w", err)
+		}
+		applied = append(applied, r)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return fmt.Errorf("read schema_migrations: %w", err)
+	}
+	var changed []string
+	for _, r := range applied {
+		m, ok := byVersion[r.version]
+		if !ok {
+			continue // unknown versions were refused already
+		}
+		switch r.sum {
+		case "":
+			if _, err := db.ExecContext(ctx, `UPDATE schema_migrations SET sha256 = ? WHERE version = ?`, m.checksum(), r.version); err != nil {
+				return fmt.Errorf("record checksum of %s: %w", m.name, err)
+			}
+		case m.checksum():
+		default:
+			changed = append(changed, m.name)
+		}
+	}
+	if len(changed) > 0 {
+		return fmt.Errorf("%w: %s; restore the shipped file and put the change in a new migration",
+			ErrMigrationChanged, strings.Join(changed, ", "))
 	}
 	return nil
 }
