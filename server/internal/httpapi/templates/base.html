@@ -20,6 +20,7 @@
   <a href="/admin/ui/doors" {{if eq .ActivePage "doors"}}class="active"{{end}}>Doors</a>
   {{if .Session.HasPermission "access_log.list"}}<a href="/admin/ui/access-events" {{if eq .ActivePage "access-log"}}class="active"{{end}}>Access log</a>{{end}}
   {{if .Session.HasPermission "audit_log.list"}}<a href="/admin/ui/audit" {{if eq .ActivePage "audit-log"}}class="active"{{end}}>Audit log</a>{{end}}
+  {{if .Session.HasPermission "settings.view"}}<a href="/admin/ui/settings" {{if eq .ActivePage "settings"}}class="active"{{end}}>Settings</a>{{end}}
   <span class="nav-user">{{.Session.Username}} ({{.Session.RoleID}}) &nbsp;
     <form class="inline-form" method="POST" action="/admin/ui/logout">
       <button class="btn btn-secondary btn-sm" type="submit">Sign out</button>

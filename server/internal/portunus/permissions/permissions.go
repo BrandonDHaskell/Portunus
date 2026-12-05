@@ -62,6 +62,11 @@ const (
 	// Access log: door decisions, which record where people went. Seeded for
 	// admin and operator only (migration 0032).
 	AccessLogList = "access_log.list"
+
+	// Console settings (migration 0008): viewing for admin and operator,
+	// changing for admin only.
+	SettingsView = "settings.view"
+	SettingsEdit = "settings.edit"
 )
 
 // All returns every defined permission. Used to seed the admin role and to
@@ -76,6 +81,7 @@ func All() []string {
 		CredentialReactivate, CredentialRestore, CredentialActivate,
 		DoorGrantGrant, DoorGrantRevoke, DoorGrantList,
 		AuditLogList, AccessLogList,
+		SettingsView, SettingsEdit,
 	}
 }
 

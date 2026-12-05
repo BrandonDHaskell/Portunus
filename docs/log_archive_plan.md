@@ -1,6 +1,8 @@
 # Portunus: Log Archiving Plan
 
-> **Status: planned, not started.** This plan describes future work. Until it ships, `access_events` and `audit_log` are kept in the main database forever, and heartbeats are the only records Portunus ever removes (see [Database: heartbeat pruning](database.md#heartbeat-pruning)).
+> **Status: in progress.** Phase 0 is done (the "Records are kept" section in `database.md`), and Phase 1 (the nightly runner and the Settings page) has shipped. Until Phase 2 ships, `access_events` and `audit_log` are kept in the main database forever, and heartbeats are the only records Portunus ever removes (see [Database: heartbeat pruning](database.md#heartbeat-pruning)).
+>
+> **Changed by the audit remediation (Q8, 2026-12-04):** archiving is on by default, at **90 days** for both logs (S3 and §4.4 below said off). The start-time route is `PUT /admin/v1/settings/nightly-start-time` and its setting `nightly_start_time`, since the time starts every nightly job, not only archiving.
 
 ## 1. Why
 
@@ -29,7 +31,7 @@ This plan adds a **nightly job** that moves old log rows into **one archive file
 |---|---|
 | S1 | Retention means **moving old rows to an archive file**, never dropping them. |
 | S2 | Heartbeats stay as they are: pruned by `HeartbeatPruner`, not archived. |
-| S3 | Archiving is **off by default**. A threshold of `0` keeps everything in the main database, as today. |
+| S3 | Archiving is **on by default at 90 days** (changed from off by audit Q8). A threshold of `0` keeps everything in the main database. |
 | S4 | **A nightly batch job** does the work, inside the server. Its **start time is set in the console**. There is no continuous archiver and no second live database. |
 | S5 | **One archive file per calendar year**, a SQLite file the nightly job appends to. The server opens it only during the job, to append, and never queries it for anything else. |
 | S6 | **The archive keeps what it receives forever.** Nothing ever leaves an archive file. A past year's file can be copied to cold storage. |
@@ -112,8 +114,8 @@ The thresholds and the archive directory stay environment settings. They are dep
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS` | `0` | Move door events older than this; `0` keeps them all in the main database; otherwise at least `30` |
-| `PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS` | `0` | The same for audit entries |
+| `PORTUNUS_ACCESS_LOG_ARCHIVE_AFTER_DAYS` | `90` | Move door events older than this; `0` keeps them all in the main database; otherwise at least `30` |
+| `PORTUNUS_AUDIT_LOG_ARCHIVE_AFTER_DAYS` | `90` | The same for audit entries |
 | `PORTUNUS_LOG_ARCHIVE_DIR` | `archive/` beside the database | Where archive files are written |
 
 `config.Validate()` refuses a threshold between 1 and 29 in every profile. In prod it also checks that the archive directory exists and is writable when either threshold is set.
@@ -126,7 +128,7 @@ The thresholds and the archive directory stay environment settings. They are dep
   - the thresholds, read-only, since they come from the environment;
   - the last run's time, result and row counts;
   - how many rows are past each threshold and still waiting to move.
-- **REST routes:** `GET /admin/v1/settings` and `PUT /admin/v1/settings/archive-start-time`.
+- **REST routes:** `GET /admin/v1/settings` and `PUT /admin/v1/settings/nightly-start-time`.
 - **Permissions:** viewing requires `settings.view`, given to admin and operator. Changing requires `settings.edit`, admin only. Both are new and seeded by a migration.
 - **Audit:** every change writes `settings.update` with the old and new values.
 

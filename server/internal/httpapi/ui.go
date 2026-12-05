@@ -85,6 +85,8 @@ type UIPageData struct {
 	PendingBadge int
 	// List is a filtered, paged list page's state.
 	List *UIList
+	// Settings is the Settings page.
+	Settings *UISettings
 }
 
 // HasPerm returns true if the given permission is in Role.Permissions.

@@ -48,6 +48,10 @@ type Dependencies struct {
 	// IntegrityMonitor counts records found contradicting themselves; shown
 	// on /admin/v1/health. Optional.
 	IntegrityMonitor *service.IntegrityMonitor
+	// SettingsService and NightlyJobs back the Settings page and its REST
+	// routes; both optional (no routes without SettingsService).
+	SettingsService *service.SettingsService
+	NightlyJobs     *service.NightlyJobs
 	// TLSEnabled controls whether the Secure cookie flag and HSTS header are set.
 	TLSEnabled bool
 }
@@ -68,6 +72,8 @@ type Server struct {
 	roleService       *service.RoleService
 	credentialService *service.CredentialService
 	doorGrantService  *service.DoorGrantService
+	settingsService   *service.SettingsService
+	nightlyJobs       *service.NightlyJobs
 	hmacSecret        string
 	replayStore       *replay.Store
 	loginLimiter      *loginLimiter
@@ -94,6 +100,8 @@ func NewServer(d Dependencies) *Server {
 		roleService:       d.RoleService,
 		credentialService: d.CredentialService,
 		doorGrantService:  d.DoorGrantService,
+		settingsService:   d.SettingsService,
+		nightlyJobs:       d.NightlyJobs,
 		hmacSecret:        d.HMACSecret,
 		replayStore:       d.ReplayStore,
 		deviceAuthMonitor: d.DeviceAuthMonitor,
@@ -229,6 +237,9 @@ func NewServer(d Dependencies) *Server {
 	}
 	if d.AuditLogService != nil && d.AuthService != nil {
 		s.uiAuditLogRoutes(mux)
+	}
+	if d.SettingsService != nil && d.AuthService != nil {
+		s.settingsRoutes(mux)
 	}
 
 	// Build middleware chain: logging → HMAC (if set) → HSTS (if TLS) → UI CSP → session → mux

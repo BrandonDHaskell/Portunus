@@ -323,6 +323,8 @@ Both transports convert protobuf/JSON requests into domain types (`types.Heartbe
 
 **DoorGrantService**: Manages per-credential per-door authorization grants. A grant records which credential may open which physical door, who granted it (an account, or a sponsor whose grant it copied at a PEU), an optional expiry and an optional weekly schedule (`internal/portunus/schedule`). Revocation records `revoked_at` and the revoking admin's UUID. Because grants name doors, replacing the module on a door changes nobody's access.
 
+**SettingsService / NightlyJobs**: `SettingsService` reads and changes console settings (the `settings` table), auditing each change with its old and new values. `NightlyJobs` runs overnight jobs once a night at the start time set there, in UTC; a new start time takes effect without a restart, runs never overlap, and a run stops at a 3-hour limit.
+
 **DashboardService / AccessLogService / AuditLogService**: Read-only services behind the dashboard, the two log pages and the Activity and History panels. They never write; who may read is checked by the caller (`access_log.list`, `audit_log.list`).
 
 **DeviceRegistry**: Thin wrapper around `DeviceStore` that defines the "known" predicate: a module is known if it is commissioned, enabled, and not revoked. Unknown modules still get their heartbeats and access attempts recorded (for observability), but access is always denied.

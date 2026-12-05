@@ -784,6 +784,33 @@ Requires `module.list` (admin and operator), and an account that has changed its
 
 `ok` is `false` while access event writes are failing (decisions are still served; those writes are best-effort), and once any record has been found contradicting itself since the server started: `integrity` counts them, with `last_error` and `last_detail` (see [Database: credential lifecycle](database.md#credential-lifecycle-states)). Look in the server log for `ERROR integrity:` lines. `device_auth_failures` lists modules whose requests had a missing or invalid signature, most recent first; the module IDs are as claimed by the unauthenticated requests. The usual cause is an NVS `hmac_secret` that no longer matches `PORTUNUS_HMAC_SECRET`.
 
+### Settings
+
+Console-editable settings, also on the admin UI's Settings page (`/admin/ui/settings`). Viewing requires `settings.view` (admin and operator); changing requires `settings.edit` (admin only). Every change, and every refused one, is audited as `settings.update` with the old and new values.
+
+#### GET /admin/v1/settings
+
+**Response (200):**
+
+```json
+{
+  "nightly_start_time": "02:00",
+  "time_zone": "UTC",
+  "last_run": {
+    "started": "2026-12-05T02:00:00Z",
+    "finished": "2026-12-05T02:03:12Z",
+    "incomplete": false,
+    "results": { "archive": "" }
+  }
+}
+```
+
+`nightly_start_time` is when the nightly jobs start, `HH:MM` in UTC (the server keeps time in UTC); `02:00` until changed. `last_run` is the last run since the server started (`null` before one); each job's result is `""` on success or its error, and `incomplete` means the run stopped at its 3-hour limit.
+
+#### PUT /admin/v1/settings/nightly-start-time
+
+Body: `{"value": "03:30"}` (24-hour `HH:MM`, UTC). The runner reschedules at once, without a restart. **Response (400):** `invalid_start_time`.
+
 ---
 
 ### Accounts hold no credential
