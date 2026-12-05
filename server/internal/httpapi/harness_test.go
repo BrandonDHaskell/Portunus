@@ -125,6 +125,7 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 	heartbeatSvc := service.NewHeartbeatService(heartbeatStore, registry)
 	provisionSvc := service.NewProvisionService(registry, credentialStore, accessEventStore, testCredentialHashSecret, auditStore)
 
+	settings := service.NewSettingsService(sqlitestore.NewSettingsStore(conn, writer), auditStore)
 	srv := httpapi.NewServer(httpapi.Dependencies{
 		Logger:            logger,
 		Addr:              ":0",
@@ -145,6 +146,8 @@ func newHarness(t testing.TB, opts harnessOptions) *harness {
 		DeviceAuthMonitor: deviceAuth,
 		IntegrityMonitor:  integrity,
 		TLSEnabled:        opts.TLSEnabled,
+		SettingsService:   settings,
+		NightlyJobs:       service.NewNightlyJobs(settings.NightlyStartTime, logger),
 	})
 	ts := httptest.NewServer(srv.Handler())
 	t.Cleanup(ts.Close)

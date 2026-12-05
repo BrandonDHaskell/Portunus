@@ -117,7 +117,8 @@ CLAUDE.md hazards 2 and 3 change with the code in this phase.
 ### Phase 6: Log archive
 
 Build the [log archive plan](../log_archive_plan.md), with both thresholds defaulting to 90 days
-(Q8, DB-REC-02).
+(Q8, DB-REC-02). One PR per phase of that plan: its phase 1 (nightly runner, Settings page) is
+done; phase 2 (archive files and the job) and phase 3 (restore, lock file, compaction) follow.
 
 ### Phase 7: Test infrastructure and firmware hygiene
 

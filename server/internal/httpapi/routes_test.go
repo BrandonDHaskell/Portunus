@@ -47,6 +47,8 @@ var restRoutes = []guardedRoute{
 	{pattern: "PUT /admin/v1/doors/{door_id}/grants/{credential_id}/schedule", perms: []string{permissions.DoorGrantGrant}},
 	{pattern: "GET /admin/v1/credentials/{credential_id}/grants", perms: []string{permissions.DoorGrantList}},
 	{pattern: "GET /admin/v1/health", perms: []string{permissions.ModuleList}},
+	{pattern: "GET /admin/v1/settings", perms: []string{permissions.SettingsView}},
+	{pattern: "PUT /admin/v1/settings/nightly-start-time", perms: []string{permissions.SettingsEdit}},
 }
 
 var uiRoutes = []guardedRoute{
@@ -73,6 +75,8 @@ var uiRoutes = []guardedRoute{
 	{pattern: "POST /admin/ui/modules/{module_id}/replace", perms: []string{permissions.ModuleRegister, permissions.ModuleRevoke}, all: true},
 	{pattern: "POST /admin/ui/users/{uuid}/reset-password", perms: []string{permissions.AdminUserResetPassword}},
 	{pattern: "GET /admin/ui/audit", perms: []string{permissions.AuditLogList}},
+	{pattern: "GET /admin/ui/settings", perms: []string{permissions.SettingsView}},
+	{pattern: "POST /admin/ui/settings/nightly-start-time", perms: []string{permissions.SettingsEdit}},
 	{pattern: "GET /admin/ui/credentials/new", perms: []string{permissions.CredentialEnroll}},
 	{pattern: "POST /admin/ui/credentials", perms: []string{permissions.CredentialEnroll}},
 	{pattern: "GET /admin/ui/credentials/{credential_id}", perms: []string{permissions.CredentialView}},

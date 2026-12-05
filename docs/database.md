@@ -475,6 +475,17 @@ The reason string is produced by `AccessService.Decide()` and `AccessService.dec
 
 ---
 
+### `settings`
+
+Console-editable settings (migration `0008`). A setting with no row has its default. Rows are changed, never deleted (trigger `trg_settings_no_delete`), and every change is audited as `settings.update`.
+
+| Column | Type | Constraints | Notes |
+|---|---|---|---|
+| `key` | TEXT | PRIMARY KEY | Setting name, for example `nightly_start_time` |
+| `value` | TEXT | NOT NULL | Its value; `nightly_start_time` is `HH:MM` UTC, default `02:00` |
+| `updated_at_ms` | INTEGER | NOT NULL | When it last changed, Unix epoch milliseconds |
+| `updated_by_uuid` | TEXT | nullable | The account that changed it |
+
 ### `schema_migrations`
 
 Tracks applied schema migrations.
@@ -563,6 +574,7 @@ Offline tools (the `admin reset-password` command) open the database with `db.Op
 | `0005` | `0005_account_archive.sql` | Console accounts are archived and restored instead of disabled: adds `archived_at_ms`, `archived_by_uuid`, `restored_at_ms` and `restored_by_uuid`, archives any disabled account (a system `admin_user.archived` audit entry each) and drops `enabled`. Gives `admin_user.archive` to every role that held `admin_user.disable`; the old rows stay as records and grant nothing |
 | `0006` | `0006_audit_contract.sql` | A new `audit_log` entry's `details` must be a JSON object or null (trigger `trg_audit_log_details_json`); older plain-text entries stay as written. Seeds `admin_user.reset_password` for the `admin` role: resetting another account's password is no longer part of `admin_user.edit` |
 | `0007` | `0007_hardening.sql` | Indexes `door_grants` on (credential, door, newest first) and (door, newest first), so the door decision's grant lookup no longer reads every grant ever made; trigger `trg_role_permissions_known` refuses giving a role a permission the server does not define (a migration adding a permission recreates it); drops the unused `access_events.policy_version` |
+| `0008` | `0008_settings.sql` | Adds the `settings` table (changed, never deleted) for console settings, first the nightly jobs' start time; seeds `settings.view` (admin, operator) and `settings.edit` (admin), and recreates `trg_role_permissions_known` with them |
 
 ### Current compatibility note
 

@@ -121,6 +121,7 @@ func main() {
 	credentialStore := sqlitestore.NewCredentialStore(dbConn, writer)
 	doorGrantStore := sqlitestore.NewDoorGrantStore(dbConn, writer)
 	auditStore := sqlitestore.NewAuditStore(dbConn, writer)
+	settingsStore := sqlitestore.NewSettingsStore(dbConn, writer)
 
 	// Services
 	registry := service.NewDeviceRegistry(deviceStore)
@@ -189,6 +190,12 @@ func main() {
 	// Admin user and role management services.
 	adminUserSvc := service.NewAdminUserService(adminUserStore, roleStore, sessionStore, auditStore)
 	roleSvc := service.NewRoleService(roleStore, auditStore)
+
+	// Console settings, and the nightly runner that reads its start time
+	// from them and reschedules when it changes.
+	settingsSvc := service.NewSettingsService(settingsStore, auditStore)
+	nightly := service.NewNightlyJobs(settingsSvc.NightlyStartTime, logger)
+	settingsSvc.OnStartTimeChange(nightly.Reschedule)
 
 	// Session sweeper: cleans up expired session rows hourly (F-11).
 	sessionSweeper := service.NewSessionSweeper(sessionStore, time.Hour, logger)
@@ -263,6 +270,8 @@ func main() {
 		ReplayStore:       sharedReplayStore,
 		DeviceAuthMonitor: deviceAuthMonitor,
 		IntegrityMonitor:  integrity,
+		SettingsService:   settingsSvc,
+		NightlyJobs:       nightly,
 		TLSEnabled:        tlsEnabled,
 	})
 
@@ -356,6 +365,8 @@ func main() {
 	defer expiryWorker.Stop()
 	sessionSweeper.Start(ctx)
 	defer sessionSweeper.Stop()
+	nightly.Start(ctx)
+	defer nightly.Stop()
 
 	<-ctx.Done()
 

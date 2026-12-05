@@ -1,0 +1,31 @@
+{{define "title"}}Settings — Portunus Admin{{end}}
+{{define "content"}}
+<div class="page-header"><h1>Settings</h1></div>
+
+{{with .Settings}}
+<div class="card maxw-520" id="nightly">
+  <h2 class="mt-0">Nightly jobs</h2>
+  <p class="text-muted text-sm">Overnight work, such as moving old log records to the yearly archive, starts at this time each night. The server keeps time in UTC, so this time is UTC too. A night the server is down is skipped; the work waits for the next one.</p>
+  {{if .CanEdit}}
+  <form method="POST" action="/admin/ui/settings/nightly-start-time">
+    <div class="form-group">
+      <label for="nightly_start_time">Start time (UTC)</label>
+      <input id="nightly_start_time" name="nightly_start_time" type="time" value="{{.NightlyStartTime}}" required>
+    </div>
+    <button class="btn btn-primary" type="submit">Save</button>
+  </form>
+  {{else}}
+  <p>Start time: <strong id="nightly-start">{{.NightlyStartTime}} UTC</strong></p>
+  {{end}}
+  <h3>Last run</h3>
+  {{with .LastRun}}
+  <p id="last-run">Started {{relTime .Started}}, finished {{relTime .Finished}}{{if .Incomplete}}, <strong>stopped at the time limit</strong>{{end}}.</p>
+  <ul class="text-sm">
+    {{range $job, $err := .Results}}<li>{{$job}}: {{if $err}}<span class="text-danger">{{$err}}</span>{{else}}done{{end}}</li>{{end}}
+  </ul>
+  {{else}}
+  <p class="text-muted" id="last-run">No run since the server started.</p>
+  {{end}}
+</div>
+{{end}}
+{{end}}
