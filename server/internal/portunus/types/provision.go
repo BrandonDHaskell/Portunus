@@ -14,6 +14,11 @@ type ProvisionCredentialRequest struct {
 	// before the service sees the request (as on AccessRequest).
 	Nonce       []byte `json:"nonce,omitempty"`
 	RequestedAt string `json:"requested_at,omitempty"`
+	// DoorMask and DoorsDigest are the sponsor's choice on a PEU door picker:
+	// bit i picks row i of the SponsorDoorsResponse whose digest this is.
+	// Empty DoorsDigest copies every door the sponsor holds.
+	DoorMask    uint32 `json:"door_mask,omitempty"`
+	DoorsDigest []byte `json:"doors_digest,omitempty"`
 }
 
 // ProvisionStatus represents the outcome of a device-initiated provisioning request.
@@ -29,7 +34,37 @@ const (
 	ProvisionStatusReactivated       ProvisionStatus = "reactivated"
 	ProvisionStatusSponsorNotActive  ProvisionStatus = "sponsor_not_active"
 	ProvisionStatusNotReactivatable  ProvisionStatus = "not_reactivatable"
+	ProvisionStatusDoorsChanged      ProvisionStatus = "doors_changed"
 )
+
+// SponsorDoorsRequest asks for the doors a sponsor can hand on, for a PEU's
+// door picker.
+type SponsorDoorsRequest struct {
+	ModuleID    string `json:"module_id"`
+	SponsorUID  []byte `json:"sponsor_credential_uid"`
+	Nonce       []byte `json:"nonce,omitempty"`
+	RequestedAt string `json:"requested_at,omitempty"`
+}
+
+// SponsorDoorsStatus is the outcome of a SponsorDoorsRequest.
+type SponsorDoorsStatus string
+
+const (
+	SponsorDoorsOK               SponsorDoorsStatus = "ok"
+	SponsorDoorsUnauthorized     SponsorDoorsStatus = "unauthorized"
+	SponsorDoorsSponsorNotActive SponsorDoorsStatus = "sponsor_not_active"
+)
+
+// SponsorDoorsResponse lists the sponsor's doors by name, in the order a
+// pick's mask refers to.
+type SponsorDoorsResponse struct {
+	Known       bool               `json:"known"`
+	Status      SponsorDoorsStatus `json:"status"`
+	DoorNames   []string           `json:"door_names"`
+	DoorsDigest []byte             `json:"doors_digest,omitempty"`
+	Truncated   bool               `json:"truncated,omitempty"`
+	Detail      string             `json:"detail,omitempty"`
+}
 
 // ProvisionCredentialResponse is the domain response for device-initiated provisioning.
 type ProvisionCredentialResponse struct {

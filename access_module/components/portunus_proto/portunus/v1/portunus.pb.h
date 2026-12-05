@@ -35,8 +35,21 @@ typedef enum _portunus_v1_ProvisionStatus {
     /* The new card belongs to a credential a sponsor cannot bring back: inactive
  after a hard expiry or with its expiry passed, archived, or disabled. An
  account must reactivate or restore it. */
-    portunus_v1_ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE = 11
+    portunus_v1_ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE = 11,
+    /* The sponsor's doors changed between the picker's list and the enrollment
+ (a grant revoked or added, a door renamed): nothing was created; show the
+ list again. */
+    portunus_v1_ProvisionStatus_PROVISION_STATUS_DOORS_CHANGED = 12
 } portunus_v1_ProvisionStatus;
+
+typedef enum _portunus_v1_SponsorDoorsStatus {
+    portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_UNSPECIFIED = 0,
+    portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_OK = 1,
+    /* Not a commissioned PEU. */
+    portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_UNAUTHORIZED = 2,
+    /* The sponsor card is unknown, lapsed, or not an active credential. */
+    portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE = 3
+} portunus_v1_SponsorDoorsStatus;
 
 /* Struct definitions */
 typedef PB_BYTES_ARRAY_T(16) portunus_v1_HeartbeatRequest_challenge_t;
@@ -167,6 +180,7 @@ typedef struct _portunus_v1_AccessResponse {
 typedef PB_BYTES_ARRAY_T(10) portunus_v1_ProvisionCredentialRequest_credential_uid_t;
 typedef PB_BYTES_ARRAY_T(10) portunus_v1_ProvisionCredentialRequest_sponsor_credential_uid_t;
 typedef PB_BYTES_ARRAY_T(16) portunus_v1_ProvisionCredentialRequest_nonce_t;
+typedef PB_BYTES_ARRAY_T(16) portunus_v1_ProvisionCredentialRequest_doors_digest_t;
 /* Sent by a provisioning console (capture path only).
  The device sends raw RFID UID bytes for the new card; the server
  applies HMAC-SHA256 and parks the credential as pending_authorization.
@@ -188,6 +202,15 @@ typedef struct _portunus_v1_ProvisionCredentialRequest {
  projection. */
     portunus_v1_ProvisionCredentialRequest_nonce_t nonce;
     char requested_at[40];
+    /* Doors the sponsor chose on the PEU's door picker (audit Q12): bit i
+ selects row i of the ListSponsorDoors reply whose digest is doors_digest.
+ The server rebuilds the sponsor's list inside the enrollment write and
+ refuses with DOORS_CHANGED if its digest differs, so the sponsor hands on
+ exactly the doors they saw. Both are in the signed projection when
+ doors_digest is set. Empty doors_digest (a PEU without a picker): every
+ door the sponsor holds is copied, as before. */
+    uint32_t door_mask;
+    portunus_v1_ProvisionCredentialRequest_doors_digest_t doors_digest;
 } portunus_v1_ProvisionCredentialRequest;
 
 /* Returned by the server after processing a provisioning request.
@@ -202,6 +225,50 @@ typedef struct _portunus_v1_ProvisionCredentialResponse {
     char detail[64];
 } portunus_v1_ProvisionCredentialResponse;
 
+typedef PB_BYTES_ARRAY_T(10) portunus_v1_SponsorDoorsRequest_sponsor_credential_uid_t;
+typedef PB_BYTES_ARRAY_T(16) portunus_v1_SponsorDoorsRequest_nonce_t;
+/* Sent by a PEU with a door picker after the sponsor's card is read, to show
+ the sponsor the doors they can hand on (audit Q12).
+
+ Server Go equivalent: types.SponsorDoorsRequest */
+typedef struct _portunus_v1_SponsorDoorsRequest {
+    char module_id[33];
+    /* The sponsor's raw card UID (1-10 bytes), hashed as on provisioning. */
+    portunus_v1_SponsorDoorsRequest_sponsor_credential_uid_t sponsor_credential_uid;
+    /* Replay protection, as on ProvisionCredentialRequest; both signed. */
+    portunus_v1_SponsorDoorsRequest_nonce_t nonce;
+    char requested_at[40];
+} portunus_v1_SponsorDoorsRequest;
+
+/* One door the sponsor holds a live grant on. Only its name: the PEU never
+ needs a door ID, it picks rows by position (door_mask). */
+typedef struct _portunus_v1_SponsorDoor {
+    /* The door's name, cut to 32 bytes on a UTF-8 boundary. */
+    char name[33];
+} portunus_v1_SponsorDoor;
+
+typedef PB_BYTES_ARRAY_T(16) portunus_v1_SponsorDoorsResponse_doors_digest_t;
+/* The sponsor's doors, in a stable order (name, then door ID), at most 32.
+ The reply is signed (x-portunus-sig trailer on gRPC, X-Portunus-Sig header
+ on HTTP) over
+   sponsor_doors_resp|{module_id}|{nonce_hex}|{status}|{digest_hex}|{truncated 0/1}|{name}|{name}...
+ so the PEU shows only names the server sent.
+
+ Server Go equivalent: types.SponsorDoorsResponse */
+typedef struct _portunus_v1_SponsorDoorsResponse {
+    bool known;
+    portunus_v1_SponsorDoorsStatus status;
+    pb_size_t doors_count;
+    portunus_v1_SponsorDoor doors[32];
+    /* SHA-256 (first 16 bytes) over the listed doors' IDs and names, in order:
+ echoed in ProvisionCredentialRequest.doors_digest. */
+    portunus_v1_SponsorDoorsResponse_doors_digest_t doors_digest;
+    /* More than 32 doors: only the first 32 are listed and can be handed on. */
+    bool truncated;
+    /* Short text for the screen when status is not OK. */
+    char detail[64];
+} portunus_v1_SponsorDoorsResponse;
+
 
 #ifdef __cplusplus
 extern "C" {
@@ -209,8 +276,12 @@ extern "C" {
 
 /* Helper constants for enums */
 #define _portunus_v1_ProvisionStatus_MIN portunus_v1_ProvisionStatus_PROVISION_STATUS_UNSPECIFIED
-#define _portunus_v1_ProvisionStatus_MAX portunus_v1_ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE
-#define _portunus_v1_ProvisionStatus_ARRAYSIZE ((portunus_v1_ProvisionStatus)(portunus_v1_ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE+1))
+#define _portunus_v1_ProvisionStatus_MAX portunus_v1_ProvisionStatus_PROVISION_STATUS_DOORS_CHANGED
+#define _portunus_v1_ProvisionStatus_ARRAYSIZE ((portunus_v1_ProvisionStatus)(portunus_v1_ProvisionStatus_PROVISION_STATUS_DOORS_CHANGED+1))
+
+#define _portunus_v1_SponsorDoorsStatus_MIN portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_UNSPECIFIED
+#define _portunus_v1_SponsorDoorsStatus_MAX portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE
+#define _portunus_v1_SponsorDoorsStatus_ARRAYSIZE ((portunus_v1_SponsorDoorsStatus)(portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE+1))
 
 
 
@@ -220,19 +291,29 @@ extern "C" {
 #define portunus_v1_ProvisionCredentialResponse_status_ENUMTYPE portunus_v1_ProvisionStatus
 
 
+
+#define portunus_v1_SponsorDoorsResponse_status_ENUMTYPE portunus_v1_SponsorDoorsStatus
+
+
 /* Initializer values for message structs */
 #define portunus_v1_HeartbeatRequest_init_default {"", "", 0, false, 0, false, 0, "", 0, 0, false, 0, false, 0, 0, {0, {0}}}
 #define portunus_v1_HeartbeatResponse_init_default {0, 0, "", "", {0, {0}}}
 #define portunus_v1_AccessRequest_init_default   {"", "", false, 0, "", {0, {0}}}
 #define portunus_v1_AccessResponse_init_default  {0, 0, 0, "", "", ""}
-#define portunus_v1_ProvisionCredentialRequest_init_default {"", {0, {0}}, {0, {0}}, {0, {0}}, ""}
+#define portunus_v1_ProvisionCredentialRequest_init_default {"", {0, {0}}, {0, {0}}, {0, {0}}, "", 0, {0, {0}}}
 #define portunus_v1_ProvisionCredentialResponse_init_default {"", _portunus_v1_ProvisionStatus_MIN, ""}
+#define portunus_v1_SponsorDoorsRequest_init_default {"", {0, {0}}, {0, {0}}, ""}
+#define portunus_v1_SponsorDoor_init_default     {""}
+#define portunus_v1_SponsorDoorsResponse_init_default {0, _portunus_v1_SponsorDoorsStatus_MIN, 0, {portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default, portunus_v1_SponsorDoor_init_default}, {0, {0}}, 0, ""}
 #define portunus_v1_HeartbeatRequest_init_zero   {"", "", 0, false, 0, false, 0, "", 0, 0, false, 0, false, 0, 0, {0, {0}}}
 #define portunus_v1_HeartbeatResponse_init_zero  {0, 0, "", "", {0, {0}}}
 #define portunus_v1_AccessRequest_init_zero      {"", "", false, 0, "", {0, {0}}}
 #define portunus_v1_AccessResponse_init_zero     {0, 0, 0, "", "", ""}
-#define portunus_v1_ProvisionCredentialRequest_init_zero {"", {0, {0}}, {0, {0}}, {0, {0}}, ""}
+#define portunus_v1_ProvisionCredentialRequest_init_zero {"", {0, {0}}, {0, {0}}, {0, {0}}, "", 0, {0, {0}}}
 #define portunus_v1_ProvisionCredentialResponse_init_zero {"", _portunus_v1_ProvisionStatus_MIN, ""}
+#define portunus_v1_SponsorDoorsRequest_init_zero {"", {0, {0}}, {0, {0}}, ""}
+#define portunus_v1_SponsorDoor_init_zero        {""}
+#define portunus_v1_SponsorDoorsResponse_init_zero {0, _portunus_v1_SponsorDoorsStatus_MIN, 0, {portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero, portunus_v1_SponsorDoor_init_zero}, {0, {0}}, 0, ""}
 
 /* Field tags (for use in manual encoding/decoding) */
 #define portunus_v1_HeartbeatRequest_module_id_tag 1
@@ -268,9 +349,22 @@ extern "C" {
 #define portunus_v1_ProvisionCredentialRequest_sponsor_credential_uid_tag 8
 #define portunus_v1_ProvisionCredentialRequest_nonce_tag 9
 #define portunus_v1_ProvisionCredentialRequest_requested_at_tag 10
+#define portunus_v1_ProvisionCredentialRequest_door_mask_tag 11
+#define portunus_v1_ProvisionCredentialRequest_doors_digest_tag 12
 #define portunus_v1_ProvisionCredentialResponse_credential_id_tag 1
 #define portunus_v1_ProvisionCredentialResponse_status_tag 2
 #define portunus_v1_ProvisionCredentialResponse_detail_tag 3
+#define portunus_v1_SponsorDoorsRequest_module_id_tag 1
+#define portunus_v1_SponsorDoorsRequest_sponsor_credential_uid_tag 2
+#define portunus_v1_SponsorDoorsRequest_nonce_tag 3
+#define portunus_v1_SponsorDoorsRequest_requested_at_tag 4
+#define portunus_v1_SponsorDoor_name_tag         1
+#define portunus_v1_SponsorDoorsResponse_known_tag 1
+#define portunus_v1_SponsorDoorsResponse_status_tag 2
+#define portunus_v1_SponsorDoorsResponse_doors_tag 3
+#define portunus_v1_SponsorDoorsResponse_doors_digest_tag 4
+#define portunus_v1_SponsorDoorsResponse_truncated_tag 5
+#define portunus_v1_SponsorDoorsResponse_detail_tag 6
 
 /* Struct field encoding specification for nanopb */
 #define portunus_v1_HeartbeatRequest_FIELDLIST(X, a) \
@@ -322,7 +416,9 @@ X(a, STATIC,   SINGULAR, STRING,   module_id,         2) \
 X(a, STATIC,   SINGULAR, BYTES,    credential_uid,    5) \
 X(a, STATIC,   SINGULAR, BYTES,    sponsor_credential_uid,   8) \
 X(a, STATIC,   SINGULAR, BYTES,    nonce,             9) \
-X(a, STATIC,   SINGULAR, STRING,   requested_at,     10)
+X(a, STATIC,   SINGULAR, STRING,   requested_at,     10) \
+X(a, STATIC,   SINGULAR, UINT32,   door_mask,        11) \
+X(a, STATIC,   SINGULAR, BYTES,    doors_digest,     12)
 #define portunus_v1_ProvisionCredentialRequest_CALLBACK NULL
 #define portunus_v1_ProvisionCredentialRequest_DEFAULT NULL
 
@@ -333,12 +429,39 @@ X(a, STATIC,   SINGULAR, STRING,   detail,            3)
 #define portunus_v1_ProvisionCredentialResponse_CALLBACK NULL
 #define portunus_v1_ProvisionCredentialResponse_DEFAULT NULL
 
+#define portunus_v1_SponsorDoorsRequest_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, STRING,   module_id,         1) \
+X(a, STATIC,   SINGULAR, BYTES,    sponsor_credential_uid,   2) \
+X(a, STATIC,   SINGULAR, BYTES,    nonce,             3) \
+X(a, STATIC,   SINGULAR, STRING,   requested_at,      4)
+#define portunus_v1_SponsorDoorsRequest_CALLBACK NULL
+#define portunus_v1_SponsorDoorsRequest_DEFAULT NULL
+
+#define portunus_v1_SponsorDoor_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, STRING,   name,              1)
+#define portunus_v1_SponsorDoor_CALLBACK NULL
+#define portunus_v1_SponsorDoor_DEFAULT NULL
+
+#define portunus_v1_SponsorDoorsResponse_FIELDLIST(X, a) \
+X(a, STATIC,   SINGULAR, BOOL,     known,             1) \
+X(a, STATIC,   SINGULAR, UENUM,    status,            2) \
+X(a, STATIC,   REPEATED, MESSAGE,  doors,             3) \
+X(a, STATIC,   SINGULAR, BYTES,    doors_digest,      4) \
+X(a, STATIC,   SINGULAR, BOOL,     truncated,         5) \
+X(a, STATIC,   SINGULAR, STRING,   detail,            6)
+#define portunus_v1_SponsorDoorsResponse_CALLBACK NULL
+#define portunus_v1_SponsorDoorsResponse_DEFAULT NULL
+#define portunus_v1_SponsorDoorsResponse_doors_MSGTYPE portunus_v1_SponsorDoor
+
 extern const pb_msgdesc_t portunus_v1_HeartbeatRequest_msg;
 extern const pb_msgdesc_t portunus_v1_HeartbeatResponse_msg;
 extern const pb_msgdesc_t portunus_v1_AccessRequest_msg;
 extern const pb_msgdesc_t portunus_v1_AccessResponse_msg;
 extern const pb_msgdesc_t portunus_v1_ProvisionCredentialRequest_msg;
 extern const pb_msgdesc_t portunus_v1_ProvisionCredentialResponse_msg;
+extern const pb_msgdesc_t portunus_v1_SponsorDoorsRequest_msg;
+extern const pb_msgdesc_t portunus_v1_SponsorDoor_msg;
+extern const pb_msgdesc_t portunus_v1_SponsorDoorsResponse_msg;
 
 /* Defines for backwards compatibility with code written before nanopb-0.4.0 */
 #define portunus_v1_HeartbeatRequest_fields &portunus_v1_HeartbeatRequest_msg
@@ -347,15 +470,21 @@ extern const pb_msgdesc_t portunus_v1_ProvisionCredentialResponse_msg;
 #define portunus_v1_AccessResponse_fields &portunus_v1_AccessResponse_msg
 #define portunus_v1_ProvisionCredentialRequest_fields &portunus_v1_ProvisionCredentialRequest_msg
 #define portunus_v1_ProvisionCredentialResponse_fields &portunus_v1_ProvisionCredentialResponse_msg
+#define portunus_v1_SponsorDoorsRequest_fields &portunus_v1_SponsorDoorsRequest_msg
+#define portunus_v1_SponsorDoor_fields &portunus_v1_SponsorDoor_msg
+#define portunus_v1_SponsorDoorsResponse_fields &portunus_v1_SponsorDoorsResponse_msg
 
 /* Maximum encoded size of messages (where known) */
-#define PORTUNUS_V1_PORTUNUS_V1_PORTUNUS_PB_H_MAX_SIZE portunus_v1_HeartbeatRequest_size
+#define PORTUNUS_V1_PORTUNUS_V1_PORTUNUS_PB_H_MAX_SIZE portunus_v1_SponsorDoorsResponse_size
 #define portunus_v1_AccessRequest_size           126
 #define portunus_v1_AccessResponse_size          115
 #define portunus_v1_HeartbeatRequest_size        170
 #define portunus_v1_HeartbeatResponse_size       97
-#define portunus_v1_ProvisionCredentialRequest_size 117
+#define portunus_v1_ProvisionCredentialRequest_size 141
 #define portunus_v1_ProvisionCredentialResponse_size 105
+#define portunus_v1_SponsorDoor_size             34
+#define portunus_v1_SponsorDoorsRequest_size     105
+#define portunus_v1_SponsorDoorsResponse_size    1241
 
 #ifdef __cplusplus
 } /* extern "C" */

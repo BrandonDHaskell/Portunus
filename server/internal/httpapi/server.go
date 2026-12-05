@@ -13,6 +13,7 @@ import (
 
 	pb "github.com/BrandonDHaskell/Portunus/server/api/portunus/v1"
 	"github.com/BrandonDHaskell/Portunus/server/internal/devicesig"
+	"github.com/BrandonDHaskell/Portunus/server/internal/pbconvert"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/permissions"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/service"
 	"github.com/BrandonDHaskell/Portunus/server/internal/portunus/types"
@@ -122,6 +123,7 @@ func NewServer(d Dependencies) *Server {
 	mux.HandleFunc("POST /v1/access_request", s.handleAccessRequest)
 	if d.ProvisionService != nil {
 		mux.HandleFunc("POST /v1/provision_credential", s.handleProvisionCredential)
+		mux.HandleFunc("POST /v1/sponsor_doors", s.handleSponsorDoors)
 	}
 
 	// ── Admin auth endpoints (no permission guard — open to any caller) ─
@@ -482,6 +484,60 @@ func (s *Server) handleProvisionCredential(w http.ResponseWriter, r *http.Reques
 
 	if protoReq {
 		writeProto(w, http.StatusOK, provisionResponseToProto(resp))
+	} else {
+		writeJSON(w, http.StatusOK, resp)
+	}
+}
+
+// handleSponsorDoors handles POST /v1/sponsor_doors: the doors a sponsor can
+// hand on, for a PEU's door picker. The reply is signed (X-Portunus-Sig) so
+// the PEU shows only names the server sent.
+func (s *Server) handleSponsorDoors(w http.ResponseWriter, r *http.Request) {
+	var req types.SponsorDoorsRequest
+	protoReq := isProtobuf(r)
+	if protoReq {
+		var pbReq pb.SponsorDoorsRequest
+		if err := readProto(r, &pbReq); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_proto", "invalid protobuf body")
+			return
+		}
+		req = pbconvert.SponsorDoorsRequestFromProto(&pbReq)
+	} else {
+		r.Body = http.MaxBytesReader(w, r.Body, maxRequestBody)
+		dec := json.NewDecoder(r.Body)
+		dec.DisallowUnknownFields()
+		if err := dec.Decode(&req); err != nil {
+			writeError(w, http.StatusBadRequest, "bad_json", "invalid JSON body")
+			return
+		}
+	}
+	if !s.checkReplay(w, req.ModuleID, req.Nonce, req.RequestedAt) {
+		return
+	}
+	resp, err := s.provisionService.SponsorDoors(r.Context(), req)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidModuleID):
+			writeError(w, http.StatusBadRequest, "invalid_module_id", err.Error())
+		case errors.Is(err, service.ErrProvisionCredentialUIDRequired):
+			writeError(w, http.StatusBadRequest, "invalid_sponsor_uid", err.Error())
+		default:
+			s.logger.Printf("sponsor_doors error: %v", err)
+			writeError(w, http.StatusInternalServerError, "internal_error", "unexpected server error")
+		}
+		return
+	}
+	if !resp.Known {
+		writeError(w, http.StatusForbidden, "unknown_module", "module is not registered")
+		return
+	}
+	pbResp := pbconvert.SponsorDoorsResponseToProto(resp)
+	if sig := devicesig.SponsorDoorsResponseSig(s.hmacSecret, req.ModuleID, req.Nonce, int32(pbResp.GetStatus()),
+		resp.DoorsDigest, resp.Truncated, resp.DoorNames); sig != "" {
+		w.Header().Set("X-Portunus-Sig", sig)
+	}
+	if protoReq {
+		writeProto(w, http.StatusOK, pbResp)
 	} else {
 		writeJSON(w, http.StatusOK, resp)
 	}

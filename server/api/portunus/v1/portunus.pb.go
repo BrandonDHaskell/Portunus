@@ -80,6 +80,10 @@ const (
 	// after a hard expiry or with its expiry passed, archived, or disabled. An
 	// account must reactivate or restore it.
 	ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE ProvisionStatus = 11
+	// The sponsor's doors changed between the picker's list and the enrollment
+	// (a grant revoked or added, a door renamed): nothing was created; show the
+	// list again.
+	ProvisionStatus_PROVISION_STATUS_DOORS_CHANGED ProvisionStatus = 12
 )
 
 // Enum value maps for ProvisionStatus.
@@ -95,6 +99,7 @@ var (
 		9:  "PROVISION_STATUS_REACTIVATED",
 		10: "PROVISION_STATUS_SPONSOR_NOT_ACTIVE",
 		11: "PROVISION_STATUS_NOT_REACTIVATABLE",
+		12: "PROVISION_STATUS_DOORS_CHANGED",
 	}
 	ProvisionStatus_value = map[string]int32{
 		"PROVISION_STATUS_UNSPECIFIED":        0,
@@ -107,6 +112,7 @@ var (
 		"PROVISION_STATUS_REACTIVATED":        9,
 		"PROVISION_STATUS_SPONSOR_NOT_ACTIVE": 10,
 		"PROVISION_STATUS_NOT_REACTIVATABLE":  11,
+		"PROVISION_STATUS_DOORS_CHANGED":      12,
 	}
 )
 
@@ -135,6 +141,60 @@ func (x ProvisionStatus) Number() protoreflect.EnumNumber {
 // Deprecated: Use ProvisionStatus.Descriptor instead.
 func (ProvisionStatus) EnumDescriptor() ([]byte, []int) {
 	return file_portunus_v1_portunus_proto_rawDescGZIP(), []int{0}
+}
+
+type SponsorDoorsStatus int32
+
+const (
+	SponsorDoorsStatus_SPONSOR_DOORS_STATUS_UNSPECIFIED SponsorDoorsStatus = 0
+	SponsorDoorsStatus_SPONSOR_DOORS_STATUS_OK          SponsorDoorsStatus = 1
+	// Not a commissioned PEU.
+	SponsorDoorsStatus_SPONSOR_DOORS_STATUS_UNAUTHORIZED SponsorDoorsStatus = 2
+	// The sponsor card is unknown, lapsed, or not an active credential.
+	SponsorDoorsStatus_SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE SponsorDoorsStatus = 3
+)
+
+// Enum value maps for SponsorDoorsStatus.
+var (
+	SponsorDoorsStatus_name = map[int32]string{
+		0: "SPONSOR_DOORS_STATUS_UNSPECIFIED",
+		1: "SPONSOR_DOORS_STATUS_OK",
+		2: "SPONSOR_DOORS_STATUS_UNAUTHORIZED",
+		3: "SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE",
+	}
+	SponsorDoorsStatus_value = map[string]int32{
+		"SPONSOR_DOORS_STATUS_UNSPECIFIED":        0,
+		"SPONSOR_DOORS_STATUS_OK":                 1,
+		"SPONSOR_DOORS_STATUS_UNAUTHORIZED":       2,
+		"SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE": 3,
+	}
+)
+
+func (x SponsorDoorsStatus) Enum() *SponsorDoorsStatus {
+	p := new(SponsorDoorsStatus)
+	*p = x
+	return p
+}
+
+func (x SponsorDoorsStatus) String() string {
+	return protoimpl.X.EnumStringOf(x.Descriptor(), protoreflect.EnumNumber(x))
+}
+
+func (SponsorDoorsStatus) Descriptor() protoreflect.EnumDescriptor {
+	return file_portunus_v1_portunus_proto_enumTypes[1].Descriptor()
+}
+
+func (SponsorDoorsStatus) Type() protoreflect.EnumType {
+	return &file_portunus_v1_portunus_proto_enumTypes[1]
+}
+
+func (x SponsorDoorsStatus) Number() protoreflect.EnumNumber {
+	return protoreflect.EnumNumber(x)
+}
+
+// Deprecated: Use SponsorDoorsStatus.Descriptor instead.
+func (SponsorDoorsStatus) EnumDescriptor() ([]byte, []int) {
+	return file_portunus_v1_portunus_proto_rawDescGZIP(), []int{1}
 }
 
 // Sent by the access module at a regular interval to report health
@@ -602,8 +662,17 @@ type ProvisionCredentialRequest struct {
 	// the time the request was made (RFC 3339, same format as server_time),
 	// which must fall inside the server's window. Both are in the signed
 	// projection.
-	Nonce         []byte `protobuf:"bytes,9,opt,name=nonce,proto3" json:"nonce,omitempty"`
-	RequestedAt   string `protobuf:"bytes,10,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
+	Nonce       []byte `protobuf:"bytes,9,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	RequestedAt string `protobuf:"bytes,10,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
+	// Doors the sponsor chose on the PEU's door picker (audit Q12): bit i
+	// selects row i of the ListSponsorDoors reply whose digest is doors_digest.
+	// The server rebuilds the sponsor's list inside the enrollment write and
+	// refuses with DOORS_CHANGED if its digest differs, so the sponsor hands on
+	// exactly the doors they saw. Both are in the signed projection when
+	// doors_digest is set. Empty doors_digest (a PEU without a picker): every
+	// door the sponsor holds is copied, as before.
+	DoorMask      uint32 `protobuf:"varint,11,opt,name=door_mask,json=doorMask,proto3" json:"door_mask,omitempty"`
+	DoorsDigest   []byte `protobuf:"bytes,12,opt,name=doors_digest,json=doorsDigest,proto3" json:"doors_digest,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -673,6 +742,20 @@ func (x *ProvisionCredentialRequest) GetRequestedAt() string {
 	return ""
 }
 
+func (x *ProvisionCredentialRequest) GetDoorMask() uint32 {
+	if x != nil {
+		return x.DoorMask
+	}
+	return 0
+}
+
+func (x *ProvisionCredentialRequest) GetDoorsDigest() []byte {
+	if x != nil {
+		return x.DoorsDigest
+	}
+	return nil
+}
+
 // Returned by the server after processing a provisioning request.
 //
 // Server Go equivalent: types.ProvisionCredentialResponse
@@ -739,6 +822,224 @@ func (x *ProvisionCredentialResponse) GetDetail() string {
 	return ""
 }
 
+// Sent by a PEU with a door picker after the sponsor's card is read, to show
+// the sponsor the doors they can hand on (audit Q12).
+//
+// Server Go equivalent: types.SponsorDoorsRequest
+type SponsorDoorsRequest struct {
+	state    protoimpl.MessageState `protogen:"open.v1"`
+	ModuleId string                 `protobuf:"bytes,1,opt,name=module_id,json=moduleId,proto3" json:"module_id,omitempty"`
+	// The sponsor's raw card UID (1-10 bytes), hashed as on provisioning.
+	SponsorCredentialUid []byte `protobuf:"bytes,2,opt,name=sponsor_credential_uid,json=sponsorCredentialUid,proto3" json:"sponsor_credential_uid,omitempty"`
+	// Replay protection, as on ProvisionCredentialRequest; both signed.
+	Nonce         []byte `protobuf:"bytes,3,opt,name=nonce,proto3" json:"nonce,omitempty"`
+	RequestedAt   string `protobuf:"bytes,4,opt,name=requested_at,json=requestedAt,proto3" json:"requested_at,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SponsorDoorsRequest) Reset() {
+	*x = SponsorDoorsRequest{}
+	mi := &file_portunus_v1_portunus_proto_msgTypes[6]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SponsorDoorsRequest) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SponsorDoorsRequest) ProtoMessage() {}
+
+func (x *SponsorDoorsRequest) ProtoReflect() protoreflect.Message {
+	mi := &file_portunus_v1_portunus_proto_msgTypes[6]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SponsorDoorsRequest.ProtoReflect.Descriptor instead.
+func (*SponsorDoorsRequest) Descriptor() ([]byte, []int) {
+	return file_portunus_v1_portunus_proto_rawDescGZIP(), []int{6}
+}
+
+func (x *SponsorDoorsRequest) GetModuleId() string {
+	if x != nil {
+		return x.ModuleId
+	}
+	return ""
+}
+
+func (x *SponsorDoorsRequest) GetSponsorCredentialUid() []byte {
+	if x != nil {
+		return x.SponsorCredentialUid
+	}
+	return nil
+}
+
+func (x *SponsorDoorsRequest) GetNonce() []byte {
+	if x != nil {
+		return x.Nonce
+	}
+	return nil
+}
+
+func (x *SponsorDoorsRequest) GetRequestedAt() string {
+	if x != nil {
+		return x.RequestedAt
+	}
+	return ""
+}
+
+// One door the sponsor holds a live grant on. Only its name: the PEU never
+// needs a door ID, it picks rows by position (door_mask).
+type SponsorDoor struct {
+	state protoimpl.MessageState `protogen:"open.v1"`
+	// The door's name, cut to 32 bytes on a UTF-8 boundary.
+	Name          string `protobuf:"bytes,1,opt,name=name,proto3" json:"name,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SponsorDoor) Reset() {
+	*x = SponsorDoor{}
+	mi := &file_portunus_v1_portunus_proto_msgTypes[7]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SponsorDoor) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SponsorDoor) ProtoMessage() {}
+
+func (x *SponsorDoor) ProtoReflect() protoreflect.Message {
+	mi := &file_portunus_v1_portunus_proto_msgTypes[7]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SponsorDoor.ProtoReflect.Descriptor instead.
+func (*SponsorDoor) Descriptor() ([]byte, []int) {
+	return file_portunus_v1_portunus_proto_rawDescGZIP(), []int{7}
+}
+
+func (x *SponsorDoor) GetName() string {
+	if x != nil {
+		return x.Name
+	}
+	return ""
+}
+
+// The sponsor's doors, in a stable order (name, then door ID), at most 32.
+// The reply is signed (x-portunus-sig trailer on gRPC, X-Portunus-Sig header
+// on HTTP) over
+//
+//	sponsor_doors_resp|{module_id}|{nonce_hex}|{status}|{digest_hex}|{truncated 0/1}|{name}|{name}...
+//
+// so the PEU shows only names the server sent.
+//
+// Server Go equivalent: types.SponsorDoorsResponse
+type SponsorDoorsResponse struct {
+	state  protoimpl.MessageState `protogen:"open.v1"`
+	Known  bool                   `protobuf:"varint,1,opt,name=known,proto3" json:"known,omitempty"`
+	Status SponsorDoorsStatus     `protobuf:"varint,2,opt,name=status,proto3,enum=portunus.v1.SponsorDoorsStatus" json:"status,omitempty"`
+	Doors  []*SponsorDoor         `protobuf:"bytes,3,rep,name=doors,proto3" json:"doors,omitempty"`
+	// SHA-256 (first 16 bytes) over the listed doors' IDs and names, in order:
+	// echoed in ProvisionCredentialRequest.doors_digest.
+	DoorsDigest []byte `protobuf:"bytes,4,opt,name=doors_digest,json=doorsDigest,proto3" json:"doors_digest,omitempty"`
+	// More than 32 doors: only the first 32 are listed and can be handed on.
+	Truncated bool `protobuf:"varint,5,opt,name=truncated,proto3" json:"truncated,omitempty"`
+	// Short text for the screen when status is not OK.
+	Detail        string `protobuf:"bytes,6,opt,name=detail,proto3" json:"detail,omitempty"`
+	unknownFields protoimpl.UnknownFields
+	sizeCache     protoimpl.SizeCache
+}
+
+func (x *SponsorDoorsResponse) Reset() {
+	*x = SponsorDoorsResponse{}
+	mi := &file_portunus_v1_portunus_proto_msgTypes[8]
+	ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+	ms.StoreMessageInfo(mi)
+}
+
+func (x *SponsorDoorsResponse) String() string {
+	return protoimpl.X.MessageStringOf(x)
+}
+
+func (*SponsorDoorsResponse) ProtoMessage() {}
+
+func (x *SponsorDoorsResponse) ProtoReflect() protoreflect.Message {
+	mi := &file_portunus_v1_portunus_proto_msgTypes[8]
+	if x != nil {
+		ms := protoimpl.X.MessageStateOf(protoimpl.Pointer(x))
+		if ms.LoadMessageInfo() == nil {
+			ms.StoreMessageInfo(mi)
+		}
+		return ms
+	}
+	return mi.MessageOf(x)
+}
+
+// Deprecated: Use SponsorDoorsResponse.ProtoReflect.Descriptor instead.
+func (*SponsorDoorsResponse) Descriptor() ([]byte, []int) {
+	return file_portunus_v1_portunus_proto_rawDescGZIP(), []int{8}
+}
+
+func (x *SponsorDoorsResponse) GetKnown() bool {
+	if x != nil {
+		return x.Known
+	}
+	return false
+}
+
+func (x *SponsorDoorsResponse) GetStatus() SponsorDoorsStatus {
+	if x != nil {
+		return x.Status
+	}
+	return SponsorDoorsStatus_SPONSOR_DOORS_STATUS_UNSPECIFIED
+}
+
+func (x *SponsorDoorsResponse) GetDoors() []*SponsorDoor {
+	if x != nil {
+		return x.Doors
+	}
+	return nil
+}
+
+func (x *SponsorDoorsResponse) GetDoorsDigest() []byte {
+	if x != nil {
+		return x.DoorsDigest
+	}
+	return nil
+}
+
+func (x *SponsorDoorsResponse) GetTruncated() bool {
+	if x != nil {
+		return x.Truncated
+	}
+	return false
+}
+
+func (x *SponsorDoorsResponse) GetDetail() string {
+	if x != nil {
+		return x.Detail
+	}
+	return ""
+}
+
 var File_portunus_v1_portunus_proto protoreflect.FileDescriptor
 
 const file_portunus_v1_portunus_proto_rawDesc = "" +
@@ -787,18 +1088,34 @@ const file_portunus_v1_portunus_proto_rawDesc = "" +
 	"\x06reason\x18\x04 \x01(\tR\x06reason\x12\x1b\n" +
 	"\tmodule_id\x18\x05 \x01(\tR\bmoduleId\x12\x1f\n" +
 	"\vserver_time\x18\x06 \x01(\tR\n" +
-	"serverTime\"\xbf\x02\n" +
+	"serverTime\"\xff\x02\n" +
 	"\x1aProvisionCredentialRequest\x12\x1b\n" +
 	"\tmodule_id\x18\x02 \x01(\tR\bmoduleId\x12%\n" +
 	"\x0ecredential_uid\x18\x05 \x01(\fR\rcredentialUid\x124\n" +
 	"\x16sponsor_credential_uid\x18\b \x01(\fR\x14sponsorCredentialUid\x12\x14\n" +
 	"\x05nonce\x18\t \x01(\fR\x05nonce\x12!\n" +
 	"\frequested_at\x18\n" +
-	" \x01(\tR\vrequestedAtJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\roperator_uuidR\x0fcredential_hashR\arole_idR\x17operator_credential_uidR\x0eprovision_mode\"\x90\x01\n" +
+	" \x01(\tR\vrequestedAt\x12\x1b\n" +
+	"\tdoor_mask\x18\v \x01(\rR\bdoorMask\x12!\n" +
+	"\fdoors_digest\x18\f \x01(\fR\vdoorsDigestJ\x04\b\x01\x10\x02J\x04\b\x03\x10\x04J\x04\b\x04\x10\x05J\x04\b\x06\x10\aJ\x04\b\a\x10\bR\roperator_uuidR\x0fcredential_hashR\arole_idR\x17operator_credential_uidR\x0eprovision_mode\"\x90\x01\n" +
 	"\x1bProvisionCredentialResponse\x12#\n" +
 	"\rcredential_id\x18\x01 \x01(\tR\fcredentialId\x124\n" +
 	"\x06status\x18\x02 \x01(\x0e2\x1c.portunus.v1.ProvisionStatusR\x06status\x12\x16\n" +
-	"\x06detail\x18\x03 \x01(\tR\x06detail*\xcb\x03\n" +
+	"\x06detail\x18\x03 \x01(\tR\x06detail\"\xa1\x01\n" +
+	"\x13SponsorDoorsRequest\x12\x1b\n" +
+	"\tmodule_id\x18\x01 \x01(\tR\bmoduleId\x124\n" +
+	"\x16sponsor_credential_uid\x18\x02 \x01(\fR\x14sponsorCredentialUid\x12\x14\n" +
+	"\x05nonce\x18\x03 \x01(\fR\x05nonce\x12!\n" +
+	"\frequested_at\x18\x04 \x01(\tR\vrequestedAt\"!\n" +
+	"\vSponsorDoor\x12\x12\n" +
+	"\x04name\x18\x01 \x01(\tR\x04name\"\xee\x01\n" +
+	"\x14SponsorDoorsResponse\x12\x14\n" +
+	"\x05known\x18\x01 \x01(\bR\x05known\x127\n" +
+	"\x06status\x18\x02 \x01(\x0e2\x1f.portunus.v1.SponsorDoorsStatusR\x06status\x12.\n" +
+	"\x05doors\x18\x03 \x03(\v2\x18.portunus.v1.SponsorDoorR\x05doors\x12!\n" +
+	"\fdoors_digest\x18\x04 \x01(\fR\vdoorsDigest\x12\x1c\n" +
+	"\ttruncated\x18\x05 \x01(\bR\ttruncated\x12\x16\n" +
+	"\x06detail\x18\x06 \x01(\tR\x06detail*\xef\x03\n" +
 	"\x0fProvisionStatus\x12 \n" +
 	"\x1cPROVISION_STATUS_UNSPECIFIED\x10\x00\x12%\n" +
 	"!PROVISION_STATUS_DUPLICATE_ACTIVE\x10\x02\x12'\n" +
@@ -810,11 +1127,18 @@ const file_portunus_v1_portunus_proto_rawDesc = "" +
 	"\x1cPROVISION_STATUS_REACTIVATED\x10\t\x12'\n" +
 	"#PROVISION_STATUS_SPONSOR_NOT_ACTIVE\x10\n" +
 	"\x12&\n" +
-	"\"PROVISION_STATUS_NOT_REACTIVATABLE\x10\v\"\x04\b\x01\x10\x01\"\x04\b\x06\x10\x06*\x18PROVISION_STATUS_SUCCESS*\x1dPROVISION_STATUS_INVALID_ROLE2\x95\x02\n" +
+	"\"PROVISION_STATUS_NOT_REACTIVATABLE\x10\v\x12\"\n" +
+	"\x1ePROVISION_STATUS_DOORS_CHANGED\x10\f\"\x04\b\x01\x10\x01\"\x04\b\x06\x10\x06*\x18PROVISION_STATUS_SUCCESS*\x1dPROVISION_STATUS_INVALID_ROLE*\xab\x01\n" +
+	"\x12SponsorDoorsStatus\x12$\n" +
+	" SPONSOR_DOORS_STATUS_UNSPECIFIED\x10\x00\x12\x1b\n" +
+	"\x17SPONSOR_DOORS_STATUS_OK\x10\x01\x12%\n" +
+	"!SPONSOR_DOORS_STATUS_UNAUTHORIZED\x10\x02\x12+\n" +
+	"'SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE\x10\x032\xee\x02\n" +
 	"\x0fPortunusService\x12N\n" +
 	"\rSendHeartbeat\x12\x1d.portunus.v1.HeartbeatRequest\x1a\x1e.portunus.v1.HeartbeatResponse\x12H\n" +
 	"\rRequestAccess\x12\x1a.portunus.v1.AccessRequest\x1a\x1b.portunus.v1.AccessResponse\x12h\n" +
-	"\x13ProvisionCredential\x12'.portunus.v1.ProvisionCredentialRequest\x1a(.portunus.v1.ProvisionCredentialResponseB;Z9github.com/BrandonDHaskell/Portunus/server/api/portunusv1b\x06proto3"
+	"\x13ProvisionCredential\x12'.portunus.v1.ProvisionCredentialRequest\x1a(.portunus.v1.ProvisionCredentialResponse\x12W\n" +
+	"\x10ListSponsorDoors\x12 .portunus.v1.SponsorDoorsRequest\x1a!.portunus.v1.SponsorDoorsResponseB;Z9github.com/BrandonDHaskell/Portunus/server/api/portunusv1b\x06proto3"
 
 var (
 	file_portunus_v1_portunus_proto_rawDescOnce sync.Once
@@ -828,30 +1152,38 @@ func file_portunus_v1_portunus_proto_rawDescGZIP() []byte {
 	return file_portunus_v1_portunus_proto_rawDescData
 }
 
-var file_portunus_v1_portunus_proto_enumTypes = make([]protoimpl.EnumInfo, 1)
-var file_portunus_v1_portunus_proto_msgTypes = make([]protoimpl.MessageInfo, 6)
+var file_portunus_v1_portunus_proto_enumTypes = make([]protoimpl.EnumInfo, 2)
+var file_portunus_v1_portunus_proto_msgTypes = make([]protoimpl.MessageInfo, 9)
 var file_portunus_v1_portunus_proto_goTypes = []any{
 	(ProvisionStatus)(0),                // 0: portunus.v1.ProvisionStatus
-	(*HeartbeatRequest)(nil),            // 1: portunus.v1.HeartbeatRequest
-	(*HeartbeatResponse)(nil),           // 2: portunus.v1.HeartbeatResponse
-	(*AccessRequest)(nil),               // 3: portunus.v1.AccessRequest
-	(*AccessResponse)(nil),              // 4: portunus.v1.AccessResponse
-	(*ProvisionCredentialRequest)(nil),  // 5: portunus.v1.ProvisionCredentialRequest
-	(*ProvisionCredentialResponse)(nil), // 6: portunus.v1.ProvisionCredentialResponse
+	(SponsorDoorsStatus)(0),             // 1: portunus.v1.SponsorDoorsStatus
+	(*HeartbeatRequest)(nil),            // 2: portunus.v1.HeartbeatRequest
+	(*HeartbeatResponse)(nil),           // 3: portunus.v1.HeartbeatResponse
+	(*AccessRequest)(nil),               // 4: portunus.v1.AccessRequest
+	(*AccessResponse)(nil),              // 5: portunus.v1.AccessResponse
+	(*ProvisionCredentialRequest)(nil),  // 6: portunus.v1.ProvisionCredentialRequest
+	(*ProvisionCredentialResponse)(nil), // 7: portunus.v1.ProvisionCredentialResponse
+	(*SponsorDoorsRequest)(nil),         // 8: portunus.v1.SponsorDoorsRequest
+	(*SponsorDoor)(nil),                 // 9: portunus.v1.SponsorDoor
+	(*SponsorDoorsResponse)(nil),        // 10: portunus.v1.SponsorDoorsResponse
 }
 var file_portunus_v1_portunus_proto_depIdxs = []int32{
-	0, // 0: portunus.v1.ProvisionCredentialResponse.status:type_name -> portunus.v1.ProvisionStatus
-	1, // 1: portunus.v1.PortunusService.SendHeartbeat:input_type -> portunus.v1.HeartbeatRequest
-	3, // 2: portunus.v1.PortunusService.RequestAccess:input_type -> portunus.v1.AccessRequest
-	5, // 3: portunus.v1.PortunusService.ProvisionCredential:input_type -> portunus.v1.ProvisionCredentialRequest
-	2, // 4: portunus.v1.PortunusService.SendHeartbeat:output_type -> portunus.v1.HeartbeatResponse
-	4, // 5: portunus.v1.PortunusService.RequestAccess:output_type -> portunus.v1.AccessResponse
-	6, // 6: portunus.v1.PortunusService.ProvisionCredential:output_type -> portunus.v1.ProvisionCredentialResponse
-	4, // [4:7] is the sub-list for method output_type
-	1, // [1:4] is the sub-list for method input_type
-	1, // [1:1] is the sub-list for extension type_name
-	1, // [1:1] is the sub-list for extension extendee
-	0, // [0:1] is the sub-list for field type_name
+	0,  // 0: portunus.v1.ProvisionCredentialResponse.status:type_name -> portunus.v1.ProvisionStatus
+	1,  // 1: portunus.v1.SponsorDoorsResponse.status:type_name -> portunus.v1.SponsorDoorsStatus
+	9,  // 2: portunus.v1.SponsorDoorsResponse.doors:type_name -> portunus.v1.SponsorDoor
+	2,  // 3: portunus.v1.PortunusService.SendHeartbeat:input_type -> portunus.v1.HeartbeatRequest
+	4,  // 4: portunus.v1.PortunusService.RequestAccess:input_type -> portunus.v1.AccessRequest
+	6,  // 5: portunus.v1.PortunusService.ProvisionCredential:input_type -> portunus.v1.ProvisionCredentialRequest
+	8,  // 6: portunus.v1.PortunusService.ListSponsorDoors:input_type -> portunus.v1.SponsorDoorsRequest
+	3,  // 7: portunus.v1.PortunusService.SendHeartbeat:output_type -> portunus.v1.HeartbeatResponse
+	5,  // 8: portunus.v1.PortunusService.RequestAccess:output_type -> portunus.v1.AccessResponse
+	7,  // 9: portunus.v1.PortunusService.ProvisionCredential:output_type -> portunus.v1.ProvisionCredentialResponse
+	10, // 10: portunus.v1.PortunusService.ListSponsorDoors:output_type -> portunus.v1.SponsorDoorsResponse
+	7,  // [7:11] is the sub-list for method output_type
+	3,  // [3:7] is the sub-list for method input_type
+	3,  // [3:3] is the sub-list for extension type_name
+	3,  // [3:3] is the sub-list for extension extendee
+	0,  // [0:3] is the sub-list for field type_name
 }
 
 func init() { file_portunus_v1_portunus_proto_init() }
@@ -866,8 +1198,8 @@ func file_portunus_v1_portunus_proto_init() {
 		File: protoimpl.DescBuilder{
 			GoPackagePath: reflect.TypeOf(x{}).PkgPath(),
 			RawDescriptor: unsafe.Slice(unsafe.StringData(file_portunus_v1_portunus_proto_rawDesc), len(file_portunus_v1_portunus_proto_rawDesc)),
-			NumEnums:      1,
-			NumMessages:   6,
+			NumEnums:      2,
+			NumMessages:   9,
 			NumExtensions: 0,
 			NumServices:   1,
 		},

@@ -103,6 +103,77 @@ bool proto_provision_projection(char *buf, size_t cap, const char *module_id,
                                   sponsor_hex, uid_hex, nonce_hex, requested_at));
 }
 
+bool proto_provision_pick_projection(char *buf, size_t cap, const char *module_id,
+                                     const uint8_t *sponsor_uid, size_t sponsor_uid_len,
+                                     const uint8_t *uid, size_t uid_len,
+                                     const char *nonce_hex, const char *requested_at,
+                                     uint32_t door_mask, const uint8_t *digest, size_t digest_len)
+{
+    char digest_hex[65];
+    if (digest == nullptr || digest_len == 0 || digest_len > 32 ||
+        !proto_hex_lower(digest, digest_len, digest_hex, sizeof(digest_hex)) ||
+        !proto_provision_projection(buf, cap, module_id, sponsor_uid, sponsor_uid_len,
+                                    uid, uid_len, nonce_hex, requested_at)) {
+        if (buf != nullptr && cap > 0) buf[0] = '\0';
+        return false;
+    }
+    const size_t used = strlen(buf);
+    if (!fit(buf + used, cap - used, snprintf(buf + used, cap - used, "|%lu|%s",
+                                              static_cast<unsigned long>(door_mask), digest_hex))) {
+        buf[0] = '\0'; /* never leave a projection that lost its pick */
+        return false;
+    }
+    return true;
+}
+
+bool proto_sponsor_doors_projection(char *buf, size_t cap, const char *module_id,
+                                    const uint8_t *sponsor_uid, size_t sponsor_uid_len,
+                                    const char *nonce_hex, const char *requested_at)
+{
+    if (!usable(buf, cap) || module_id == nullptr || nonce_hex == nullptr ||
+        requested_at == nullptr || (sponsor_uid == nullptr && sponsor_uid_len != 0)) {
+        return false;
+    }
+    char sponsor_hex[65];
+    if (sponsor_uid_len > 32 ||
+        !proto_hex_lower(sponsor_uid, sponsor_uid_len, sponsor_hex, sizeof(sponsor_hex))) {
+        buf[0] = '\0';
+        return false;
+    }
+    return fit(buf, cap, snprintf(buf, cap, "sponsor_doors|%s|%s|%s|%s",
+                                  module_id, sponsor_hex, nonce_hex, requested_at));
+}
+
+bool sponsor_doors_response_projection(char *buf, size_t cap, const char *module_id,
+                                       const char *nonce_hex, int status,
+                                       const uint8_t *digest, size_t digest_len, bool truncated,
+                                       const char *const *names, size_t name_count)
+{
+    if (!usable(buf, cap) || module_id == nullptr || nonce_hex == nullptr ||
+        (digest == nullptr && digest_len != 0) || (names == nullptr && name_count != 0)) {
+        return false;
+    }
+    char digest_hex[65];
+    if (digest_len > 32 || !proto_hex_lower(digest, digest_len, digest_hex, sizeof(digest_hex))) {
+        buf[0] = '\0';
+        return false;
+    }
+    if (!fit(buf, cap, snprintf(buf, cap, "sponsor_doors_resp|%s|%s|%d|%s|%d",
+                                module_id, nonce_hex, status, digest_hex, truncated ? 1 : 0))) {
+        return false;
+    }
+    size_t used = strlen(buf);
+    for (size_t i = 0; i < name_count; ++i) {
+        if (names[i] == nullptr ||
+            !fit(buf + used, cap - used, snprintf(buf + used, cap - used, "|%s", names[i]))) {
+            buf[0] = '\0';
+            return false;
+        }
+        used += strlen(buf + used);
+    }
+    return true;
+}
+
 bool access_response_projection(char *buf, size_t cap, const char *module_id,
                                 const char *card_uid, const char *nonce_hex,
                                 bool granted)

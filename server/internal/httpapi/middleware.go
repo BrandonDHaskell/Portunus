@@ -106,6 +106,8 @@ func claimedModuleID(r *http.Request, body []byte) string {
 			m = &pb.AccessRequest{}
 		case "/v1/provision_credential":
 			m = &pb.ProvisionCredentialRequest{}
+		case "/v1/sponsor_doors":
+			m = &pb.SponsorDoorsRequest{}
 		default:
 			return ""
 		}

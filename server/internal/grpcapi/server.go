@@ -163,3 +163,35 @@ func (s *Server) ProvisionCredential(ctx context.Context, req *pb.ProvisionCrede
 		Detail:       resp.Detail,
 	}, nil
 }
+
+// ─── Sponsor door picker ────────────────────────────────────────────────────
+
+// ListSponsorDoors returns the doors a sponsor can hand on, for a PEU's door
+// picker. The reply is signed in the x-portunus-sig trailer.
+func (s *Server) ListSponsorDoors(ctx context.Context, req *pb.SponsorDoorsRequest) (*pb.SponsorDoorsResponse, error) {
+	domainReq := pbconvert.SponsorDoorsRequestFromProto(req)
+	resp, err := s.provisionService.SponsorDoors(ctx, domainReq)
+	if err != nil {
+		switch {
+		case errors.Is(err, service.ErrInvalidModuleID):
+			return nil, status.Errorf(codes.InvalidArgument, "invalid module_id: %v", err)
+		case errors.Is(err, service.ErrProvisionCredentialUIDRequired):
+			return nil, status.Errorf(codes.InvalidArgument, "invalid sponsor_credential_uid: %v", err)
+		default:
+			s.logger.Printf("list_sponsor_doors gRPC error: %v", err)
+			return nil, status.Errorf(codes.Internal, "unexpected server error")
+		}
+	}
+	if !resp.Known {
+		return nil, status.Errorf(codes.NotFound, "unknown module")
+	}
+	pbResp := pbconvert.SponsorDoorsResponseToProto(resp)
+	if sig := devicesig.SponsorDoorsResponseSig(s.hmacSecret, domainReq.ModuleID, domainReq.Nonce, int32(pbResp.GetStatus()),
+		resp.DoorsDigest, resp.Truncated, resp.DoorNames); sig != "" {
+		if err := grpc.SetTrailer(ctx, metadata.Pairs(hmacHeaderKey, sig)); err != nil {
+			s.logger.Printf("list_sponsor_doors: set signature trailer: %v", err)
+			return nil, status.Errorf(codes.Internal, "could not sign the reply")
+		}
+	}
+	return pbResp, nil
+}
