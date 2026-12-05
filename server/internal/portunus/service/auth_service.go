@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"log"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -152,7 +153,7 @@ func (s *AuthService) Bootstrap(ctx context.Context) error {
 			s.logger.Printf("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 			s.logger.Printf("FIRST RUN — initial admin account created")
 			s.logger.Printf("  username: admin")
-			s.logger.Printf("  password written to: %s  (delete after first login)", s.bootstrapPWFile)
+			s.logger.Printf("  password written to: %s  (removed when admin changes it)", s.bootstrapPWFile)
 			s.logger.Printf("  You will be required to change this password on first login.")
 			s.logger.Printf("━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━")
 		}
@@ -393,7 +394,7 @@ func (s *AuthService) ChangePassword(ctx context.Context, adminUUID, currentPass
 		return fmt.Errorf("change password: hash: %w", err)
 	}
 
-	return audited(ctx, s.auditStore, func(ctx context.Context) error {
+	err = audited(ctx, s.auditStore, func(ctx context.Context) error {
 		if err := s.users.UpdatePasswordHash(ctx, adminUUID, string(hash)); err != nil {
 			return err
 		}
@@ -418,6 +419,34 @@ func (s *AuthService) ChangePassword(ctx context.Context, adminUUID, currentPass
 			Details:      auditDetails(map[string]any{"all_sessions_revoked": err == nil}),
 		}}
 	})
+	if err != nil {
+		return err
+	}
+	s.removeBootstrapPasswordFile(user.Username)
+	return nil
+}
+
+// removeBootstrapPasswordFile deletes the first-run password file once the
+// account it names has chosen its own password: until then it holds a live
+// credential, and it goes into every copy of the data directory (SRV-DEP-03).
+// A file naming another account, or none, is left alone.
+func (s *AuthService) removeBootstrapPasswordFile(username string) {
+	if s.bootstrapPWFile == "" {
+		return
+	}
+	data, err := os.ReadFile(s.bootstrapPWFile)
+	if err != nil {
+		return // already gone, or unreadable: nothing to do
+	}
+	first, _, _ := strings.Cut(string(data), "\n")
+	if strings.TrimSpace(strings.TrimPrefix(first, "username:")) != username {
+		return
+	}
+	if err := os.Remove(s.bootstrapPWFile); err != nil {
+		s.logger.Printf("WARNING: could not remove the first-run password file %q: %v; delete it by hand", s.bootstrapPWFile, err)
+		return
+	}
+	s.logger.Printf("first-run password file %q removed: %s has its own password now", s.bootstrapPWFile, username)
 }
 
 func generateSessionID() (string, error) {

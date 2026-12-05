@@ -38,7 +38,7 @@ func TestAudited_UnwritableEntryUndoesTheChange(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	svc := service.NewCredentialService(creds, unwritableAudit{audit})
+	svc := service.NewCredentialService(creds, unwritableAudit{audit}, nil)
 	if _, err := svc.Archive(ctx, id, "adm"); !errors.Is(err, service.ErrAuditWrite) {
 		t.Fatalf("Archive = %v, want ErrAuditWrite", err)
 	}
@@ -54,7 +54,7 @@ func TestAudited_UnwritableEntryUndoesTheChange(t *testing.T) {
 	}
 
 	// With the audit log writable the same change goes through, with its entry.
-	if _, err := service.NewCredentialService(creds, audit).Archive(ctx, id, "adm"); err != nil {
+	if _, err := service.NewCredentialService(creds, audit, nil).Archive(ctx, id, "adm"); err != nil {
 		t.Fatalf("Archive: %v", err)
 	}
 	got := auditTrail(t, audit)

@@ -31,7 +31,7 @@ type doorDecision struct {
 
 func TestCredentialLifecycle_ArchiveIsPermanentAtTheDoor(t *testing.T) {
 	f := newBranchFixture(t)
-	ms := service.NewCredentialService(f.ma, nil)
+	ms := service.NewCredentialService(f.ma, nil, nil)
 	ctx := context.Background()
 
 	if _, err := ms.Archive(ctx, f.credential, "admin-1"); err != nil {
@@ -59,7 +59,7 @@ func TestCredentialLifecycle_ArchiveIsPermanentAtTheDoor(t *testing.T) {
 
 func TestCredentialLifecycle_UpdateCredentialPolicy(t *testing.T) {
 	f := newBranchFixture(t)
-	ms := service.NewCredentialService(f.ma, nil)
+	ms := service.NewCredentialService(f.ma, nil, nil)
 	ctx := context.Background()
 
 	exp := time.Now().Add(48 * time.Hour).UTC().Truncate(time.Millisecond)
@@ -82,7 +82,7 @@ func TestCredentialLifecycle_UpdateCredentialPolicy(t *testing.T) {
 
 func TestCredentialLifecycle_ErrorMapping(t *testing.T) {
 	f := newBranchFixture(t)
-	ms := service.NewCredentialService(f.ma, nil)
+	ms := service.NewCredentialService(f.ma, nil, nil)
 	ctx := context.Background()
 
 	calls := map[string]func(uuid string) error{
@@ -110,7 +110,7 @@ func TestCredentialLifecycle_ErrorMapping(t *testing.T) {
 
 func TestCredentialLifecycle_ProvisionAndLists(t *testing.T) {
 	f := newBranchFixture(t)
-	ms := service.NewCredentialService(f.ma, nil)
+	ms := service.NewCredentialService(f.ma, nil, nil)
 	ctx := context.Background()
 
 	rec, err := ms.Enroll(ctx, "admin-1", testHash("enroll"), nil, intPtr(30))
@@ -135,7 +135,7 @@ func TestCredentialLifecycle_ProvisionAndLists(t *testing.T) {
 // credential stays archived.
 func TestCredentialLifecycle_GrantRefusesArchived(t *testing.T) {
 	f := newBranchFixture(t)
-	ms := service.NewCredentialService(f.ma, nil)
+	ms := service.NewCredentialService(f.ma, nil, nil)
 	auth := service.NewDoorGrantService(f.mo, f.ma, nil)
 	ctx := context.Background()
 

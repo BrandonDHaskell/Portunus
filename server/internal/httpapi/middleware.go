@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"io"
 	"log"
+	"mime"
 	"net/http"
 	"strings"
 	"time"
@@ -146,4 +147,21 @@ func requireAllPermissions(perms []string, next http.HandlerFunc) http.HandlerFu
 		}
 		next(w, r)
 	}
+}
+
+// requireJSONBody refuses an admin REST request that carries a body in
+// anything but application/json, with 415. Device routes take protobuf and
+// the console takes forms, so only /admin/v1/ is checked.
+func requireJSONBody(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/admin/v1/") && r.ContentLength != 0 &&
+			r.Method != http.MethodGet && r.Method != http.MethodHead {
+			mt, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+			if err != nil || mt != "application/json" {
+				writeError(w, http.StatusUnsupportedMediaType, "unsupported_media_type", "request body must be application/json")
+				return
+			}
+		}
+		next.ServeHTTP(w, r)
+	})
 }

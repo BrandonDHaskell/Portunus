@@ -95,12 +95,6 @@ func (s *Server) handleUICredentialsCreate(w http.ResponseWriter, r *http.Reques
 		return
 	}
 
-	credHash, err := s.credentialHashFromUID(r.FormValue("card_uid"))
-	if err != nil {
-		flashRedirect(w, r, "/admin/ui/credentials/new", "Invalid card UID: use colon-separated hex, e.g. 04:A3:2B:1C.", "error")
-		return
-	}
-
 	var expiresAt *time.Time
 	if v := r.FormValue("expires_at"); v != "" {
 		t, err := time.Parse("2006-01-02", v)
@@ -122,10 +116,12 @@ func (s *Server) handleUICredentialsCreate(w http.ResponseWriter, r *http.Reques
 		inactivityDays = &n
 	}
 
-	rec, err := s.credentialService.Enroll(r.Context(), actorOf(r), credHash, expiresAt, inactivityDays)
+	rec, err := s.credentialService.EnrollCard(r.Context(), actorOf(r), r.FormValue("card_uid"), expiresAt, inactivityDays)
 	if err != nil {
 		msg := "Failed to enroll the card."
 		switch {
+		case errors.Is(err, service.ErrCardUIDFormat):
+			msg = "Invalid card UID: use colon-separated hex, e.g. 04:A3:2B:1C."
 		case errors.Is(err, service.ErrDuplicateCredentialActive):
 			msg = "That card is already enrolled and active."
 		case errors.Is(err, service.ErrDuplicateCredentialPending):

@@ -416,7 +416,7 @@ func TestCredentialService_Enroll_DuplicateActive(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewCredentialStore(dbConn, writer)
-	svc := service.NewCredentialService(maStore, nil)
+	svc := service.NewCredentialService(maStore, nil, nil)
 
 	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x08}, nil)
 	if _, err := svc.Enroll(ctx, "", credHash, nil, nil); err != nil {
@@ -432,7 +432,7 @@ func TestCredentialService_Enroll_DuplicateInactive(t *testing.T) {
 	ctx := context.Background()
 	dbConn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewCredentialStore(dbConn, writer)
-	svc := service.NewCredentialService(maStore, nil)
+	svc := service.NewCredentialService(maStore, nil, nil)
 
 	credHash := service.HashCardUID([]byte{0x04, 0x01, 0x00, 0x09}, nil)
 	m1, err := svc.Enroll(ctx, "", credHash, nil, nil)

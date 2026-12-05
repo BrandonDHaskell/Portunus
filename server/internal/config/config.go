@@ -3,6 +3,7 @@ package config
 import (
 	"errors"
 	"fmt"
+	"net"
 	"os"
 	"strconv"
 	"strings"
@@ -117,15 +118,33 @@ func (c Config) Validate() error {
 		if c.CredentialHashSecret == "" {
 			errs = append(errs, errors.New("prod requires a credential hash secret: set PORTUNUS_CREDENTIAL_HASH_SECRET"))
 		}
+		// Presence alone let a placeholder such as "x" boot and then fail
+		// every device as Unauthenticated (SRV-CFG-02, hazard #11). Values
+		// are never printed.
+		if c.HMACSecret != "" && len(c.HMACSecret) < MinSecretLen {
+			errs = append(errs, fmt.Errorf("PORTUNUS_HMAC_SECRET is shorter than %d characters: generate one with openssl rand -hex 32", MinSecretLen))
+		}
+		if c.CredentialHashSecret != "" && len(c.CredentialHashSecret) < MinSecretLen {
+			errs = append(errs, fmt.Errorf("PORTUNUS_CREDENTIAL_HASH_SECRET is shorter than %d characters: generate one with openssl rand -hex 32", MinSecretLen))
+		}
+		if c.HMACSecret != "" && c.HMACSecret == c.CredentialHashSecret {
+			errs = append(errs, errors.New("PORTUNUS_HMAC_SECRET and PORTUNUS_CREDENTIAL_HASH_SECRET must differ: the HMAC secret is shared with every module"))
+		}
 		if c.TimeZoneName == "" {
 			errs = append(errs, errors.New("prod requires the site time zone for door schedules: set PORTUNUS_TIMEZONE to an IANA name, e.g. America/Los_Angeles"))
 		}
 		return errors.Join(errs...)
 	case EnvCI:
+		var errs []error
 		if c.GRPCAddr == "" {
-			return errors.New("ci requires the gRPC listener: set PORTUNUS_GRPC_ADDR (e.g. :50051) so CI exercises the gRPC transport")
+			errs = append(errs, errors.New("ci requires the gRPC listener: set PORTUNUS_GRPC_ADDR (e.g. :50051) so CI exercises the gRPC transport"))
 		}
-		return nil
+		// A ci server started by mistake on the LAN with allow-all opens
+		// every door to every card (SRV-CFG-02).
+		if c.AllowAll && (!loopback(c.HTTPAddr) || (c.GRPCAddr != "" && !loopback(c.GRPCAddr))) {
+			errs = append(errs, errors.New("ci allows PORTUNUS_ALLOW_ALL=true only on loopback: bind PORTUNUS_HTTP_ADDR and PORTUNUS_GRPC_ADDR to 127.0.0.1 or [::1]"))
+		}
+		return errors.Join(errs...)
 	default:
 		return nil
 	}
@@ -284,4 +303,22 @@ func (c Config) AuditSummary() map[string]any {
 		"credential_archive_after_days":  c.CredentialArchiveAfterDays,
 		"module_stale_after_seconds":     c.ModuleStaleAfterSeconds,
 	}
+}
+
+// MinSecretLen is the shortest prod secret accepted: openssl rand -hex 32
+// gives 64 characters.
+const MinSecretLen = 32
+
+// loopback reports whether a listen address binds only the loopback
+// interface. An empty host (":8080") binds every interface.
+func loopback(addr string) bool {
+	host, _, err := net.SplitHostPort(addr)
+	if err != nil {
+		return false
+	}
+	if host == "localhost" {
+		return true
+	}
+	ip := net.ParseIP(host)
+	return ip != nil && ip.IsLoopback()
 }

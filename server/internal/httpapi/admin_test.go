@@ -66,7 +66,7 @@ func newAdminTestServer(t *testing.T) (*httptest.Server, *http.Cookie) {
 		t.Fatalf("test login: %v", err)
 	}
 
-	adminSvc := service.NewAdminService(moduleAdminStore, nil, nil)
+	adminSvc := service.NewAdminService(moduleAdminStore, nil)
 
 	srv := httpapi.NewServer(httpapi.Dependencies{
 		Logger:       silentLogger,

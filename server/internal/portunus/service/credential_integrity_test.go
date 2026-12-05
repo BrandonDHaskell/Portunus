@@ -17,7 +17,7 @@ import (
 // (DB-BL-02, Q6).
 func TestArchive_TwiceIsRefusedAndRestoreStillWorks(t *testing.T) {
 	f, creds, audit := lapseFixture(t)
-	svc := service.NewCredentialService(creds, audit)
+	svc := service.NewCredentialService(creds, audit, nil)
 	ctx := context.Background()
 
 	if _, err := svc.Archive(ctx, doorCredential, "adm"); err != nil {
@@ -104,7 +104,7 @@ func TestIntegrity_SweepRepairsAsArchived(t *testing.T) {
 		t.Fatalf("integrity errors after a clean sweep = %d, want 2", s.Errors)
 	}
 
-	res, err := service.NewCredentialService(creds, audit).Restore(ctx, doorCredential, "adm")
+	res, err := service.NewCredentialService(creds, audit, nil).Restore(ctx, doorCredential, "adm")
 	if err != nil || len(res.Restored) != 1 {
 		t.Fatalf("restore after repair = %+v, %v; want the door back", res, err)
 	}

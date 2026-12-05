@@ -69,12 +69,6 @@ func (s *Server) handleAdminEnrollCredential(w http.ResponseWriter, r *http.Requ
 		return
 	}
 
-	credHash, err := s.credentialHashFromUID(req.CardUID)
-	if err != nil {
-		writeError(w, http.StatusBadRequest, "invalid_card_uid", "card_uid must be colon-separated hex, e.g. 04:A3:2B:1C")
-		return
-	}
-
 	var expiresAt *time.Time
 	if req.ExpiresAt != "" {
 		t, err := time.Parse(time.RFC3339, req.ExpiresAt)
@@ -86,9 +80,11 @@ func (s *Server) handleAdminEnrollCredential(w http.ResponseWriter, r *http.Requ
 		expiresAt = &u
 	}
 
-	rec, err := s.credentialService.Enroll(r.Context(), actorOf(r), credHash, expiresAt, req.InactivityLimitDays)
+	rec, err := s.credentialService.EnrollCard(r.Context(), actorOf(r), req.CardUID, expiresAt, req.InactivityLimitDays)
 	if err != nil {
 		switch {
+		case errors.Is(err, service.ErrCardUIDFormat):
+			writeError(w, http.StatusBadRequest, "invalid_card_uid", "card_uid must be colon-separated hex, e.g. 04:A3:2B:1C")
 		case errors.Is(err, service.ErrDuplicateCredentialActive):
 			writeError(w, http.StatusConflict, "duplicate_credential_active", "credential is already enrolled and active")
 		case errors.Is(err, service.ErrDuplicateCredentialPending):
@@ -176,17 +172,6 @@ func credentialRecordToInfo(rec *store.CredentialRecord) types.CredentialInfo {
 		info.RestoredByUUID = rec.RestoredByUUID
 	}
 	return info
-}
-
-// credentialHashFromUID is the only way an admin path turns a typed UID into a
-// stored credential hash. Both the REST and UI attach handlers go through it so
-// they cannot drift from the door lookup in AccessService.Decide (hazard #1).
-func (s *Server) credentialHashFromUID(cardUID string) ([]byte, error) {
-	rawUID, err := service.ParseCardUID(cardUID)
-	if err != nil {
-		return nil, err
-	}
-	return service.HashCardUID(rawUID, s.credentialHashSecret), nil
 }
 
 // reactivateRequest is the body of POST /admin/v1/credentials/{credential_id}/reactivate.

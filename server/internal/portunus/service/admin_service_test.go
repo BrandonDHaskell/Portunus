@@ -42,7 +42,7 @@ func (failingModuleStore) RetireDoor(context.Context, string, string) (int, []st
 func newAdminFixture(t *testing.T) (*service.AdminService, *sql.DB) {
 	t.Helper()
 	conn, w := openSvcTestDB(t)
-	return service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil, nil), conn
+	return service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil), conn
 }
 
 // discover inserts a module row as a heartbeat would: uncommissioned.
@@ -56,7 +56,7 @@ func discover(t *testing.T, conn *sql.DB, moduleID string) {
 // ── B12: not-found vs DB-error propagation ────────────────────────────────────
 
 func TestAdminService_DBErrorsPropagated(t *testing.T) {
-	svc := service.NewAdminService(failingModuleStore{}, nil, nil)
+	svc := service.NewAdminService(failingModuleStore{}, nil)
 	ctx := context.Background()
 
 	checks := map[string]error{
