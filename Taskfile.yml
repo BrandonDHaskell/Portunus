@@ -832,6 +832,15 @@ tasks:
     cmds:
       - bash scripts/server_smoke.sh
 
+  # The hardware network tier's server setup, without a board: build, start
+  # (ci profile, throwaway CAs and secrets), enroll through the admin API,
+  # and check a signed access request is granted. Keeps the runner from
+  # drifting from the admin API, as it did once unnoticed (GRPC-TEST-01).
+  test:hw:server:
+    desc: Run the hardware tier's server setup and a grant check, no board needed
+    cmds:
+      - python3 scripts/hw_test.py --server-only
+
   ci:server:
     desc: Full server CI check, everything the Server CI job runs except tidy, arm64 build and govulncheck (see cmds)
     cmds:
@@ -840,6 +849,7 @@ tasks:
       - task: docs:check
       - task: lint:server
       - task: test:server:race
+      - task: test:hw:server
       - task: ci:server:smoke
       - task: fuzz:server
       - task: sbom:server
