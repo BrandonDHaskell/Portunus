@@ -55,7 +55,7 @@ func TestAudit_CredentialLifecycle(t *testing.T) {
 	conn, w := openSvcTestDB(t)
 	ma := sqlitestore.NewCredentialStore(conn, w)
 	audit := sqlitestore.NewAuditStore(conn, w)
-	svc := service.NewCredentialService(ma, audit)
+	svc := service.NewCredentialService(ma, audit, nil)
 	ctx := service.WithRequestIP(context.Background(), "10.1.2.3:5555")
 	hash := service.HashCardUID([]byte{0x04, 0x99}, []byte("s"))
 
@@ -99,7 +99,7 @@ func TestAudit_CredentialLifecycle(t *testing.T) {
 func TestAudit_ModulesAndDoors(t *testing.T) {
 	conn, w := openSvcTestDB(t)
 	audit := sqlitestore.NewAuditStore(conn, w)
-	svc := service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil, audit)
+	svc := service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), audit)
 	ctx := context.Background()
 	discover(t, conn, "ac-0000000000e1")
 	discover(t, conn, "ac-0000000000e2")

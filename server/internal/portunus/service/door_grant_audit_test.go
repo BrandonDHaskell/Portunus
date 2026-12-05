@@ -171,7 +171,7 @@ func TestDoorGrant_GrantOntoRetiredDoorRefused(t *testing.T) {
 	auth := sqlitestore.NewDoorGrantStore(conn, w)
 	audit := sqlitestore.NewAuditStore(conn, w)
 	svc := service.NewDoorGrantService(auth, credentials, audit)
-	admin := service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil, nil)
+	admin := service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil)
 
 	seedDoor(t, conn, "old-door")
 	if err := credentials.CreateCredential(ctx, "target", "", testHash("target"), nil, nil); err != nil {

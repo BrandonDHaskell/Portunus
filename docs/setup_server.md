@@ -105,8 +105,8 @@ The server is configured entirely through environment variables. No config file 
 | Variable | Description | Example |
 |---|---|---|
 | `PORTUNUS_ENV` | `local`, `ci`, or `prod`. Local mode seeds the database with a default module and door on startup. Prod mode skips seeding. | `prod` |
-| `PORTUNUS_HMAC_SECRET` | Pre-shared key for HMAC-SHA256 request signing. Every device endpoint POST must include a valid `X-Portunus-Sig` header computed with this secret. Must match `hmac_secret` in every module's NVS. Generate with `openssl rand -hex 32`. | `a3f1...` (64 hex chars) |
-| `PORTUNUS_CREDENTIAL_HASH_SECRET` | HMAC key used to hash credential IDs before storage. Prevents rainbow-table attacks against a stolen database. Generate with `openssl rand -hex 32`. Required in prod — server refuses to start without it. | `c9d4...` (64 hex chars) |
+| `PORTUNUS_HMAC_SECRET` | Pre-shared key for HMAC-SHA256 request signing. Every device endpoint POST must include a valid `X-Portunus-Sig` header computed with this secret. Must match `hmac_secret` in every module's NVS. Generate with `openssl rand -hex 32`. In `prod`, at least 32 characters and different from `PORTUNUS_CREDENTIAL_HASH_SECRET`, or startup fails. | `a3f1...` (64 hex chars) |
+| `PORTUNUS_CREDENTIAL_HASH_SECRET` | HMAC key used to hash credential IDs before storage. Prevents rainbow-table attacks against a stolen database. Generate with `openssl rand -hex 32`. Required in prod — server refuses to start without it, or with fewer than 32 characters. | `c9d4...` (64 hex chars) |
 | `PORTUNUS_TIMEZONE` | The site's time zone, an IANA name: door grant schedules are read in it. Required in prod; local and ci default to UTC. The zone database is built into the server, so the host needs no `tzdata`. | `America/Los_Angeles` |
 | `PORTUNUS_TLS_CERT_FILE` | Path to the PEM-encoded server certificate. | `./certs/server.pem` |
 | `PORTUNUS_TLS_KEY_FILE` | Path to the PEM-encoded server private key. | `./certs/server.key` |
@@ -119,7 +119,7 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_GRPC_ADDR` | *(empty — disabled)* | Listen address for the gRPC server. Set to `:50051` to enable. |
 | `PORTUNUS_DB_PATH` | `./data/portunus.db` | Path to the SQLite database file. The parent directory is created automatically. |
 | `PORTUNUS_KNOWN_MODULES` | *(empty)* | Comma-separated module IDs to pre-register in local mode, for example `ac-6d0f1c73aba8` (the ID a board's firmware reports; `task firmware:module-id` prints it). Defaults to `ac-000000000001` when empty. Only used when `PORTUNUS_ENV=local`. |
-| `PORTUNUS_ALLOW_ALL` | `false` | When `true`, all credentials are granted access. **Dev/testing only**; forbidden in prod. |
+| `PORTUNUS_ALLOW_ALL` | `false` | When `true`, all credentials are granted access. **Dev/testing only**; forbidden in prod, and in `ci` allowed only when both listeners are bound to loopback (`127.0.0.1` or `[::1]`). |
 | `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH` | `false` | Allow startup without `PORTUNUS_CREDENTIAL_HASH_SECRET`, hashing credentials with bare SHA-256. **Dev/testing only.** |
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat records older than this are pruned automatically. Set to `0` to keep forever. |
 | `PORTUNUS_PRUNE_INTERVAL_HOURS` | `6` | How often the background heartbeat pruner runs. |
@@ -501,9 +501,9 @@ With an on-disk database (any real deployment), the password is **not** logged. 
 
 ```bash
 sudo cat /var/lib/portunus/initial-admin-password.txt
-# Delete it once you have changed the password
-sudo rm /var/lib/portunus/initial-admin-password.txt
 ```
+
+The server removes the file itself once `admin` changes that password (the change is forced at first sign-in). If removal fails it logs a warning; then delete the file by hand.
 
 With an in-memory database, or if the file cannot be written, the server prints the password to the log instead:
 

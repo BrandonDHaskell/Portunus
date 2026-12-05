@@ -173,49 +173,49 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | DB-INT-02 | fixed | 2 | Archived cards are reused by restoring the credential (Q3) |
 | DB-INT-03 | fixed | 2 | Migration 0003 |
 | DB-INT-04 | fixed | 2 | Checked again inside the write; migration 0004 |
-| DB-INT-05 | open | 5 | |
-| DB-INT-06 | partial | 5 | The old columns are gone; `access_events.policy_version` is unused |
+| DB-INT-05 | partial | 5 | Migration 0007 refuses undefined permissions; the admin role is still guarded in Go only, and setting permissions still replaces rows (delete-path backlog) |
+| DB-INT-06 | fixed | 5 | `access_events.policy_version` dropped (migration 0007) |
 | DB-REC-01 | open | backlog | Q9 |
 | DB-REC-02 | open | 6 | |
 | DB-REC-03 | fixed | 3 | Migration 0006: new details must be a JSON object; changes record previous values. Older plain-text entries stay as written |
-| DB-SEC-01 | open | 5 | |
+| DB-SEC-01 | fixed | 5 | Sessions keyed by SHA-256 of the token |
 | DB-SEC-02 | fixed | 4 | Non-chip module IDs are refused on every device path before anything is recorded |
-| DB-SEC-03 | open | 5 | |
+| DB-SEC-03 | fixed | 5 | `secure_delete(1)` in the DSN |
 | DB-SEC-04 | info | | |
-| DB-OPS-01 | open | 5 | |
+| DB-OPS-01 | fixed | 5 | Migration 0007 grant indexes |
 | DB-OPS-02 | open | backlog | |
-| DB-OPS-03 | open | 5 | |
-| DB-OPS-04 | open | 5 | |
+| DB-OPS-03 | fixed | 5 | `synchronous(FULL)` |
+| DB-OPS-04 | fixed | 5 | `schema_migrations.sha256`, verified at startup |
 | DB-OPS-05 | partial | backlog | Backup procedure now documented |
 
 ### Server
 
 | Finding | State | Phase | Note |
 |---|---|---|---|
-| SRV-TOOL-01 | partial | 5 | Owner updates the desktop Go |
+| SRV-TOOL-01 | fixed | 5 | `toolchain go1.27.4`; deploy:server runs govulncheck first (no CI workflow change) |
 | SRV-TOOL-02 | info | | |
-| SRV-CFG-01 | open | 5 | |
-| SRV-CFG-02 | open | 5 | |
+| SRV-CFG-01 | fixed | 5 | Checks, TLS and both listeners before db.Open; first writes after wiring checks; workers after serving |
+| SRV-CFG-02 | fixed | 5 | prod: secrets of 32+ characters that differ; ci: allow-all only on loopback |
 | SRV-CFG-03 | fixed | 4 | HTTP read 15 s, write 30 s, idle 120 s; gRPC limits as GRPC-SEC-01 |
 | SRV-CFG-04 | open | backlog | |
 | SRV-RBAC-01 | fixed | 3 | Only admins with no expiry count toward the last-admin rule |
 | SRV-RBAC-02 | fixed | 3 | `admin_user.reset_password` (migration 0006); archive replaced disable |
 | SRV-RBAC-03 | obsolete | | Held-scope grants were removed |
-| SRV-RBAC-04 | open | 5 | |
+| SRV-RBAC-04 | fixed | 5 | Health needs `module.list` |
 | SRV-AUTH-01 | fixed | 3 | `admin_user.login`, `admin_user.login_failed` (with lockouts), first-run account |
 | SRV-AUTH-02 | fixed | 3 | Attempts count before the bcrypt compare |
-| SRV-AUTH-03 | open | 5 | |
+| SRV-AUTH-03 | fixed | 5 | `http.CrossOriginProtection`; admin REST bodies must be JSON |
 | SRV-DEV-01 | open | backlog | |
 | SRV-DEV-02 | fixed | 4 | Nonces kept until requested_at + window |
 | SRV-DEV-03 | fixed | 4 | Server challenge in each heartbeat reply, signed into the next heartbeat (user chose it over a sequence check) |
 | SRV-DEV-04 | fixed | 4 | Every request field is in its projection; new vectors |
 | SRV-DEV-05 | fixed | 4 | Non-chip IDs count as one "unknown" entry; log at powers of two |
 | SRV-ARCH-01 | fixed | 3 | `AuditStore.Atomic`: the entry is written in the change's transaction, busy writes retried |
-| SRV-ARCH-02 | open | 5 | The hash secret is now passed in four places |
+| SRV-ARCH-02 | fixed | 5 | `CredentialService.EnrollCard`; httpapi and AdminService hold no hash secret |
 | SRV-ARCH-03 | fixed | 3 | Account and role refusals carry reasons; guard 403s on changes are `request.forbidden` |
 | SRV-DEP-01 | open | owner | |
 | SRV-DEP-02 | partial | backlog, owner | The unit in `setup_server.md` is hardened; no memory limit; epiphany not yet updated |
-| SRV-DEP-03 | open | 5 | |
+| SRV-DEP-03 | fixed | 5 | The server removes the file when admin changes that password |
 | SRV-DEP-04 | info | | |
 
 ### Firmware

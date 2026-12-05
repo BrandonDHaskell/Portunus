@@ -13,7 +13,7 @@ func newCredentialSvc(t *testing.T) (*service.CredentialService, store.Credentia
 	t.Helper()
 	conn, writer := openSvcTestDB(t)
 	maStore := sqlitestore.NewCredentialStore(conn, writer)
-	svc := service.NewCredentialService(maStore, nil)
+	svc := service.NewCredentialService(maStore, nil, nil)
 	return svc, maStore
 }
 

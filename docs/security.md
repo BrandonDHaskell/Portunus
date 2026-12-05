@@ -352,9 +352,12 @@ The admin API uses **session-cookie-based authentication**, separate from the de
    - `HttpOnly`: not accessible from JavaScript
    - `Secure`: only sent over HTTPS
    - `SameSite=Strict`: not sent in cross-site requests
-4. Subsequent requests to any `/admin/v1/*` or `/admin/ui/*` route are authenticated by reading the session ID from the cookie and verifying it against the `sessions` table.
+   The `sessions` table holds the SHA-256 of the token, never the token, so the database, its WAL or a backup yields no live session.
+4. Subsequent requests to any `/admin/v1/*` or `/admin/ui/*` route are authenticated by hashing the token from the cookie and looking it up in the `sessions` table.
 5. `POST /admin/v1/logout` deletes the session row and clears the cookie.
 6. `POST /admin/v1/change-password` is a session-authenticated endpoint that verifies the current password before updating the bcrypt hash.
+
+`SameSite=Strict` treats another service on the same host or IP, at a different port, as the same site. So every request also passes Go's `http.CrossOriginProtection`, which refuses a cross-origin browser write (by `Sec-Fetch-Site`, or `Origin` against `Host`), and an admin REST request with a body must be `Content-Type: application/json` (415 otherwise), since a `text/plain` form post is one a browser sends without asking.
 
 ### Forced password reset
 
@@ -362,7 +365,7 @@ The `admin_users.must_change_pw` flag is set to `1` on new accounts. An account 
 
 ### Accounts and RBAC
 
-Accounts are linked to RBAC roles via `admin_users.role_id`. The role controls which named permissions the account holds. An archived role (permission `role.archive`, which also restores) cannot be given to an account, and a role an account holds cannot be archived, so no account ever holds an archived role. An account with `enabled = 0` cannot log in regardless of credentials or session state.
+Accounts are linked to RBAC roles via `admin_users.role_id`. The role controls which named permissions the account holds. An archived role (permission `role.archive`, which also restores) cannot be given to an account, and a role an account holds cannot be archived, so no account ever holds an archived role. An archived account cannot log in regardless of credentials or session state.
 
 The admin role holds every permission defined in the `permissions` package, across module, door, admin-user, role, credential, door-grant, and audit-log groups. The `permissions.All()` function is the single authoritative list. See [Who can grant door access](#who-can-grant-door-access).
 

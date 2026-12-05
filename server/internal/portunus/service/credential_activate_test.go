@@ -27,7 +27,7 @@ func TestActivate_OnlyPending(t *testing.T) {
 		t.Run(string(tc.state), func(t *testing.T) {
 			f := newBranchFixture(t)
 			ctx := context.Background()
-			svc := service.NewCredentialService(f.ma, f.audit)
+			svc := service.NewCredentialService(f.ma, f.audit, nil)
 			f.moveTo(t, tc.state)
 
 			err := svc.Activate(ctx, f.credential, "acct-1")
@@ -59,7 +59,7 @@ func TestActivate_OnlyPending(t *testing.T) {
 
 func TestActivate_UnknownCredential(t *testing.T) {
 	f := newBranchFixture(t)
-	svc := service.NewCredentialService(f.ma, f.audit)
+	svc := service.NewCredentialService(f.ma, f.audit, nil)
 	if err := svc.Activate(context.Background(), "nobody", "acct-1"); !errors.Is(err, service.ErrCredentialNotFound) {
 		t.Errorf("unknown: %v", err)
 	}

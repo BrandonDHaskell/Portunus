@@ -489,14 +489,12 @@ type AccessResponse struct {
 	// Human-readable reason code included in the wire response.
 	// Grant: "allow_all" | "credential_allowed"
 	// Deny:  "denied" | "unknown_module" | "invalid_credential_format"
-	//
-	//	| "module_not_access_point" | "module_unassigned" | "door_retired"
-	//	| "credential_not_found"
-	//	| "credential_created" | "credential_inactive" | "credential_archived"
-	//	| "credential_disabled" | "credential_not_authorized"
-	//	| "authorization_revoked" | "authorization_expired"
-	//	| "schedule_empty" | "outside_schedule"
-	//
+	//        | "module_not_access_point" | "module_unassigned" | "door_retired"
+	//        | "credential_not_found"
+	//        | "credential_created" | "credential_inactive" | "credential_archived"
+	//        | "credential_disabled" | "credential_not_authorized"
+	//        | "authorization_revoked" | "authorization_expired"
+	//        | "schedule_empty" | "outside_schedule"
 	// Longest value: "invalid_credential_format" | "credential_not_authorized" (25 chars).
 	// Nanopb max_size:33 (32 chars + NUL) — never add a reason longer than 32.
 	// Note: "module_lookup_error", "credential_lookup_error" and

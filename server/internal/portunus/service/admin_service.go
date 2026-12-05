@@ -92,13 +92,12 @@ func ModuleTypeFromID(id string) (store.ModuleType, bool) {
 // AdminService manages modules and doors. Every change is written to the
 // audit log with the acting admin, whichever transport invoked it.
 type AdminService struct {
-	moduleStore          store.ModuleAdminStore
-	credentialHashSecret []byte
-	auditStore           store.AuditStore // nil disables auditing (tests only)
+	moduleStore store.ModuleAdminStore
+	auditStore  store.AuditStore // nil disables auditing (tests only)
 }
 
-func NewAdminService(ms store.ModuleAdminStore, credentialHashSecret []byte, audit store.AuditStore) *AdminService {
-	return &AdminService{moduleStore: ms, credentialHashSecret: credentialHashSecret, auditStore: audit}
+func NewAdminService(ms store.ModuleAdminStore, audit store.AuditStore) *AdminService {
+	return &AdminService{moduleStore: ms, auditStore: audit}
 }
 
 var adminAuditReasons = []auditReason{

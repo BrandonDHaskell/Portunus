@@ -33,10 +33,14 @@ func Open(ctx context.Context, cfg Config) (*sql.DB, error) {
 	// These are good defaults for a single-process server:
 	// - foreign_keys ON
 	// - WAL for better concurrency
-	// - synchronous NORMAL for performance with good safety
+	// - synchronous FULL: a power cut must not roll back the last access
+	//   events and audit entries, the records an incident needs; write
+	//   volume is low, so the extra fsync costs little (DB-OPS-03)
+	// - secure_delete: deleted session rows and pruned heartbeats are
+	//   overwritten, not left in free pages (DB-SEC-03)
 	// - busy_timeout to reduce SQLITE_BUSY under load
 	dsn := fmt.Sprintf(
-		"file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)",
+		"file:%s?_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=secure_delete(1)&_pragma=busy_timeout(5000)",
 		cfg.Path,
 	)
 
@@ -103,7 +107,7 @@ func OpenExisting(ctx context.Context, path string) (*sql.DB, error) {
 		return nil, fmt.Errorf("database %s is not a regular file", path)
 	}
 	dsn := fmt.Sprintf(
-		"file:%s?mode=rw&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(NORMAL)&_pragma=busy_timeout(5000)",
+		"file:%s?mode=rw&_pragma=foreign_keys(1)&_pragma=journal_mode(WAL)&_pragma=synchronous(FULL)&_pragma=secure_delete(1)&_pragma=busy_timeout(5000)",
 		path,
 	)
 	db, err := sql.Open("sqlite", dsn)

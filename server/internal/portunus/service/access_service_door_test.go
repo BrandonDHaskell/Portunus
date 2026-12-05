@@ -43,7 +43,7 @@ func newDoorFixture(t *testing.T) doorFixture {
 	f := doorFixture{
 		conn:  conn,
 		w:     w,
-		admin: service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), doorSecret, nil),
+		admin: service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil),
 		auth:  service.NewDoorGrantService(doorGrant, credentials, nil),
 	}
 	f.access = service.NewAccessService(

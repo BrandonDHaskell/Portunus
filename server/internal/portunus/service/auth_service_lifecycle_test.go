@@ -221,6 +221,19 @@ func TestAuth_Bootstrap_FileMode(t *testing.T) {
 	if _, err := f.svc.Login(ctx, "admin", m[1]); err != nil {
 		t.Fatalf("file password does not log in: %v", err)
 	}
+
+	// Once admin has its own password the file, a live credential until
+	// then, is removed (SRV-DEP-03).
+	admin, err := f.users.GetAdminUserByUsername(ctx, "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := f.svc.ChangePassword(ctx, admin.UUID, m[1], "a-new-valid-password"); err != nil {
+		t.Fatalf("ChangePassword: %v", err)
+	}
+	if _, err := os.Stat(path); !os.IsNotExist(err) {
+		t.Fatalf("first-run password file still there after the change: %v", err)
+	}
 }
 
 func TestAuth_Bootstrap_UnwritableFileFallsBackToLog(t *testing.T) {

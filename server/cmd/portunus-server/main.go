@@ -49,6 +49,55 @@ func main() {
 		logger.Fatalf("configuration error:\n%v", err)
 	}
 
+	// Everything that can stop startup runs before the database is opened, so
+	// a bad setting (a wrong cert path, a port in use) fails without creating
+	// a database, an admin account or a password file, and without sweeping
+	// credentials on every systemd restart (SRV-CFG-01).
+	credentialHashSecret := []byte(cfg.CredentialHashSecret)
+	if cfg.CredentialHashSecret == "" {
+		if !cfg.AllowUnkeyedCredentialHash {
+			logger.Fatalf("PORTUNUS_CREDENTIAL_HASH_SECRET is not set. " +
+				"Starting without a key stores reversible credential hashes. " +
+				"Set PORTUNUS_CREDENTIAL_HASH_SECRET or, for dev/test only, " +
+				"set PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true to override.")
+		}
+		logger.Printf("WARNING: PORTUNUS_CREDENTIAL_HASH_SECRET not set — credential IDs hashed without a key (INSECURE, dev/test only)")
+	}
+
+	// Acquire the serving certificate once. prod loads it from PEM files; ci
+	// generates an ephemeral self-signed cert in-process. Both the HTTP and the
+	// gRPC listener serve with this same certificate.
+	var servingCert tls.Certificate
+	tlsEnabled := false
+	switch {
+	case cfg.TLSCertFile != "" && cfg.TLSKeyFile != "":
+		c, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
+		if err != nil {
+			logger.Fatalf("TLS cert load error: %v", err)
+		}
+		servingCert, tlsEnabled = c, true
+	case cfg.Env == config.EnvCI:
+		c, err := config.EphemeralCert()
+		if err != nil {
+			logger.Fatalf("ci ephemeral cert error: %v", err)
+		}
+		servingCert, tlsEnabled = c, true
+		logger.Printf("TLS: ephemeral self-signed cert (ci profile, in-memory)")
+	}
+
+	httpLis, err := net.Listen("tcp", cfg.HTTPAddr)
+	if err != nil {
+		logger.Fatalf("HTTP listen error: %v", err)
+	}
+	var grpcLis net.Listener
+	if cfg.GRPCAddr != "" {
+		l, err := net.Listen("tcp", cfg.GRPCAddr)
+		if err != nil {
+			logger.Fatalf("gRPC listen error: %v", err)
+		}
+		grpcLis = grpcapi.LimitListener(l)
+	}
+
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
@@ -59,13 +108,6 @@ func main() {
 	}
 	defer dbConn.Close()
 
-	if cfg.Env == config.EnvLocal {
-		if err := db.SeedDev(ctx, dbConn, db.SeedDevOptions{KnownModules: cfg.KnownModules}); err != nil {
-			logger.Fatalf("db seed error: %v", err)
-		}
-	}
-	// "ci" and "prod" intentionally skip dev seeding — CI manages its own
-	// fixtures and prod must never auto-seed.
 	writer := db.NewWorker(dbConn)
 	defer writer.Close()
 
@@ -90,23 +132,11 @@ func main() {
 		RetentionDays: cfg.HeartbeatRetentionDays,
 		IntervalHours: cfg.PruneIntervalHours,
 	}, logger)
-	pruner.Start(ctx)
-	defer pruner.Stop()
 
 	accessSvc := service.NewAccessService(registry, service.AccessPolicy{
 		AllowAll: cfg.AllowAll,
 	}, accessEventStore)
 
-	credentialHashSecret := []byte(cfg.CredentialHashSecret)
-	if cfg.CredentialHashSecret == "" {
-		if !cfg.AllowUnkeyedCredentialHash {
-			logger.Fatalf("PORTUNUS_CREDENTIAL_HASH_SECRET is not set. " +
-				"Starting without a key stores reversible credential hashes. " +
-				"Set PORTUNUS_CREDENTIAL_HASH_SECRET or, for dev/test only, " +
-				"set PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true to override.")
-		}
-		logger.Printf("WARNING: PORTUNUS_CREDENTIAL_HASH_SECRET not set — credential IDs hashed without a key (INSECURE, dev/test only)")
-	}
 	accessSvc.SetCredentialHashSecret(credentialHashSecret)
 	accessSvc.SetTimeZone(cfg.TimeZone)
 	if cfg.TimeZoneName == "" {
@@ -122,7 +152,7 @@ func main() {
 	accessSvc.SetIntegrityMonitor(integrity)
 
 	// Credential access + module authorization services.
-	credentialSvc := service.NewCredentialService(credentialStore, auditStore)
+	credentialSvc := service.NewCredentialService(credentialStore, auditStore, credentialHashSecret)
 	doorGrantSvc := service.NewDoorGrantService(doorGrantStore, credentialStore, auditStore)
 
 	// Enable credentials + module_authorizations path in the access service.
@@ -140,15 +170,13 @@ func main() {
 		ArchiveAfterDays: cfg.CredentialArchiveAfterDays,
 	}, logger)
 	expiryWorker.SetIntegrityMonitor(integrity)
-	expiryWorker.Start(ctx)
-	defer expiryWorker.Stop()
 
 	// Provisioning service: handles device-initiated provisioning from PROVISIONING_CONSOLE modules.
 	provisionSvc := service.NewProvisionService(registry, credentialStore, accessEventStore, credentialHashSecret, auditStore)
 	provisionSvc.SetIntegrityMonitor(integrity)
 
 	// Admin service for module and door management via REST API.
-	adminSvc := service.NewAdminService(moduleAdminStore, credentialHashSecret, auditStore)
+	adminSvc := service.NewAdminService(moduleAdminStore, auditStore)
 
 	// Auth service: session-based admin authentication.
 	authSvc := service.NewAuthService(adminUserStore, sessionStore, roleStore, logger, auditStore)
@@ -157,12 +185,6 @@ func main() {
 	if cfg.DBPath != ":memory:" && !strings.Contains(cfg.DBPath, "mode=memory") {
 		authSvc.SetBootstrapPasswordFile(filepath.Join(filepath.Dir(cfg.DBPath), "initial-admin-password.txt"))
 	}
-	if err := authSvc.Bootstrap(ctx); err != nil {
-		logger.Fatalf("auth bootstrap error: %v", err)
-	}
-	if err := service.RecordStartup(ctx, auditStore, cfg.AuditSummary()); err != nil {
-		logger.Printf("WARN could not audit startup configuration: %v", err)
-	}
 
 	// Admin user and role management services.
 	adminUserSvc := service.NewAdminUserService(adminUserStore, roleStore, sessionStore, auditStore)
@@ -170,8 +192,6 @@ func main() {
 
 	// Session sweeper: cleans up expired session rows hourly (F-11).
 	sessionSweeper := service.NewSessionSweeper(sessionStore, time.Hour, logger)
-	sessionSweeper.Start(ctx)
-	defer sessionSweeper.Stop()
 
 	// Shared replay store: one namespace for HTTP and gRPC so a nonce cannot be
 	// replayed across transports (F-3).  Only allocated when HMAC is enabled.
@@ -207,61 +227,55 @@ func main() {
 		logger.Fatalf("audit log service: %v", err)
 	}
 
-	// Acquire the serving certificate once. prod loads it from PEM files; ci
-	// generates an ephemeral self-signed cert in-process. Both the HTTP and the
-	// gRPC listener serve with this same certificate.
-	var servingCert tls.Certificate
-	tlsEnabled := false
-	switch {
-	case cfg.TLSCertFile != "" && cfg.TLSKeyFile != "":
-		c, err := tls.LoadX509KeyPair(cfg.TLSCertFile, cfg.TLSKeyFile)
-		if err != nil {
-			logger.Fatalf("TLS cert load error: %v", err)
+	// The first writes beyond the migrations: every wiring check above has
+	// passed.
+	if cfg.Env == config.EnvLocal {
+		if err := db.SeedDev(ctx, dbConn, db.SeedDevOptions{KnownModules: cfg.KnownModules}); err != nil {
+			logger.Fatalf("db seed error: %v", err)
 		}
-		servingCert, tlsEnabled = c, true
-	case cfg.Env == config.EnvCI:
-		c, err := config.EphemeralCert()
-		if err != nil {
-			logger.Fatalf("ci ephemeral cert error: %v", err)
-		}
-		servingCert, tlsEnabled = c, true
-		logger.Printf("TLS: ephemeral self-signed cert (ci profile, in-memory)")
+	}
+	// "ci" and "prod" intentionally skip dev seeding — CI manages its own
+	// fixtures and prod must never auto-seed.
+	if err := authSvc.Bootstrap(ctx); err != nil {
+		logger.Fatalf("auth bootstrap error: %v", err)
+	}
+	if err := service.RecordStartup(ctx, auditStore, cfg.AuditSummary()); err != nil {
+		logger.Printf("WARN could not audit startup configuration: %v", err)
 	}
 
 	// HTTP
 	srv := httpapi.NewServer(httpapi.Dependencies{
-		Logger:               logger,
-		Addr:                 cfg.HTTPAddr,
-		HeartbeatService:     heartbeatSvc,
-		AccessService:        accessSvc,
-		ProvisionService:     provisionSvc,
-		AdminService:         adminSvc,
-		AuthService:          authSvc,
-		AdminUserService:     adminUserSvc,
-		RoleService:          roleSvc,
-		CredentialService:    credentialSvc,
-		DoorGrantService:     doorGrantSvc,
-		DashboardService:     dashboardSvc,
-		AccessLogService:     accessLogSvc,
-		AuditLogService:      auditLogSvc,
-		HMACSecret:           cfg.HMACSecret,
-		ReplayStore:          sharedReplayStore,
-		DeviceAuthMonitor:    deviceAuthMonitor,
-		IntegrityMonitor:     integrity,
-		CredentialHashSecret: credentialHashSecret,
-		TLSEnabled:           tlsEnabled,
+		Logger:            logger,
+		Addr:              cfg.HTTPAddr,
+		HeartbeatService:  heartbeatSvc,
+		AccessService:     accessSvc,
+		ProvisionService:  provisionSvc,
+		AdminService:      adminSvc,
+		AuthService:       authSvc,
+		AdminUserService:  adminUserSvc,
+		RoleService:       roleSvc,
+		CredentialService: credentialSvc,
+		DoorGrantService:  doorGrantSvc,
+		DashboardService:  dashboardSvc,
+		AccessLogService:  accessLogSvc,
+		AuditLogService:   auditLogSvc,
+		HMACSecret:        cfg.HMACSecret,
+		ReplayStore:       sharedReplayStore,
+		DeviceAuthMonitor: deviceAuthMonitor,
+		IntegrityMonitor:  integrity,
+		TLSEnabled:        tlsEnabled,
 	})
 
 	go func() {
 		if tlsEnabled {
 			logger.Printf("listening (TLS) on %s", cfg.HTTPAddr)
-			if err := srv.StartTLSConfig(servingCert); err != nil {
+			if err := srv.ServeTLS(httpLis, servingCert); err != nil {
 				logger.Printf("server error: %v", err)
 				stop()
 			}
 		} else {
 			logger.Printf("listening (plain HTTP, not recommended for production) on %s", cfg.HTTPAddr)
-			if err := srv.Start(); err != nil {
+			if err := srv.Serve(httpLis); err != nil {
 				logger.Printf("server error: %v", err)
 				stop()
 			}
@@ -324,14 +338,8 @@ func main() {
 		}
 
 		go func() {
-			lis, err := net.Listen("tcp", cfg.GRPCAddr)
-			if err != nil {
-				logger.Printf("gRPC listen error: %v", err)
-				stop()
-				return
-			}
 			logger.Printf("gRPC listening on %s", cfg.GRPCAddr)
-			if err := grpcServer.Serve(grpcapi.LimitListener(lis)); err != nil {
+			if err := grpcServer.Serve(grpcLis); err != nil {
 				logger.Printf("gRPC server error: %v", err)
 				stop()
 			}
@@ -339,6 +347,15 @@ func main() {
 	} else {
 		logger.Printf("gRPC: DISABLED (set PORTUNUS_GRPC_ADDR to enable, e.g. :50051)")
 	}
+
+	// Background workers start once both listeners serve, so a server that
+	// cannot serve never sweeps (SRV-CFG-01).
+	pruner.Start(ctx)
+	defer pruner.Stop()
+	expiryWorker.Start(ctx)
+	defer expiryWorker.Stop()
+	sessionSweeper.Start(ctx)
+	defer sessionSweeper.Stop()
 
 	<-ctx.Done()
 

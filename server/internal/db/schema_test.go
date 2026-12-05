@@ -50,7 +50,7 @@ func TestCheckSchema_States(t *testing.T) {
 	}
 
 	// Ahead: a newer server migrated this database. Refuse, change nothing.
-	if _, err := conn.Exec(`INSERT INTO schema_migrations VALUES (9999, 0)`); err != nil {
+	if _, err := conn.Exec(`INSERT INTO schema_migrations(version, applied_at_ms) VALUES (9999, 0)`); err != nil {
 		t.Fatal(err)
 	}
 	if st, _ = db.CheckSchema(ctx, conn); st.Current() || !slices.Equal(st.Unknown, []int{9999}) {
@@ -81,7 +81,7 @@ func TestOpen_SchemaChecks(t *testing.T) {
 	if !strings.Contains(logs.String(), "db: applying migration 0001_") {
 		t.Errorf("migrations not logged: %q", logs.String())
 	}
-	if _, err := conn.Exec(`INSERT INTO schema_migrations VALUES (9999, 0)`); err != nil {
+	if _, err := conn.Exec(`INSERT INTO schema_migrations(version, applied_at_ms) VALUES (9999, 0)`); err != nil {
 		t.Fatal(err)
 	}
 	conn.Close()
@@ -142,5 +142,45 @@ func TestOpenExisting(t *testing.T) {
 	conn.Close()
 	if _, err := db.OpenExisting(ctx, good); !errors.Is(err, db.ErrSchemaNotCurrent) || !strings.Contains(err.Error(), "start the server") {
 		t.Errorf("pending migration: %v", err)
+	}
+}
+
+// An applied migration whose recorded SQL differs from this binary's copy
+// stops startup; one recorded before checksums were kept gets this binary's
+// checksum the first time (DB-OPS-04).
+func TestOpen_MigrationChecksums(t *testing.T) {
+	ctx := context.Background()
+	path := filepath.Join(t.TempDir(), "portunus.db")
+	conn, err := db.Open(ctx, db.Config{Path: path})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var missing int
+	if err := conn.QueryRow(`SELECT COUNT(*) FROM schema_migrations WHERE sha256 IS NULL OR length(sha256) <> 64`).Scan(&missing); err != nil || missing != 0 {
+		t.Fatalf("%d migrations without a checksum, err %v", missing, err)
+	}
+	if _, err := conn.Exec(`UPDATE schema_migrations SET sha256 = NULL WHERE version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	conn, err = db.Open(ctx, db.Config{Path: path})
+	if err != nil {
+		t.Fatalf("Open with a pre-checksum row: %v", err)
+	}
+	var sum string
+	if err := conn.QueryRow(`SELECT sha256 FROM schema_migrations WHERE version = 1`).Scan(&sum); err != nil || len(sum) != 64 {
+		t.Fatalf("checksum not backfilled: %q, %v", sum, err)
+	}
+	if _, err := conn.Exec(`UPDATE schema_migrations SET sha256 = 'edited' WHERE version = 1`); err != nil {
+		t.Fatal(err)
+	}
+	conn.Close()
+
+	if c, err := db.Open(ctx, db.Config{Path: path}); !errors.Is(err, db.ErrMigrationChanged) {
+		if c != nil {
+			c.Close()
+		}
+		t.Fatalf("Open with a changed migration: %v, want ErrMigrationChanged", err)
 	}
 }

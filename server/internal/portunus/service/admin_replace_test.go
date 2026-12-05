@@ -25,7 +25,7 @@ func newReplaceFixture(t *testing.T) replaceFixture {
 	t.Helper()
 	conn, w := openSvcTestDB(t)
 	f := replaceFixture{conn: conn, audit: sqlitestore.NewAuditStore(conn, w)}
-	f.svc = service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), nil, f.audit)
+	f.svc = service.NewAdminService(sqlitestore.NewModuleAdminStore(conn, w), f.audit)
 	ctx := context.Background()
 	if _, err := f.svc.RegisterDoor(ctx, types.RegisterDoorRequest{DoorID: "front", Name: "Front"}, "adm"); err != nil {
 		t.Fatal(err)

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"log"
+	"net"
 	"net/http"
 	"time"
 
@@ -47,61 +48,56 @@ type Dependencies struct {
 	// IntegrityMonitor counts records found contradicting themselves; shown
 	// on /admin/v1/health. Optional.
 	IntegrityMonitor *service.IntegrityMonitor
-	// CredentialHashSecret is the HMAC key used to hash credential UIDs before storage.
-	// Must match the key used by AccessService.  Leave nil only in dev/test.
-	CredentialHashSecret []byte
 	// TLSEnabled controls whether the Secure cookie flag and HSTS header are set.
 	TLSEnabled bool
 }
 
 type Server struct {
-	httpServer           *http.Server
-	logger               *log.Logger
-	mux                  *http.ServeMux
-	heartbeatService     *service.HeartbeatService
-	accessService        *service.AccessService
-	provisionService     *service.ProvisionService
-	adminService         *service.AdminService
-	authService          *service.AuthService
-	adminUserService     *service.AdminUserService
-	dashboardService     *service.DashboardService
-	accessLogService     *service.AccessLogService
-	auditLogService      *service.AuditLogService
-	roleService          *service.RoleService
-	credentialService    *service.CredentialService
-	doorGrantService     *service.DoorGrantService
-	credentialHashSecret []byte
-	hmacSecret           string
-	replayStore          *replay.Store
-	loginLimiter         *loginLimiter
-	deviceAuthMonitor    *service.DeviceAuthMonitor
-	integrityMonitor     *service.IntegrityMonitor
-	tlsEnabled           bool
+	httpServer        *http.Server
+	logger            *log.Logger
+	mux               *http.ServeMux
+	heartbeatService  *service.HeartbeatService
+	accessService     *service.AccessService
+	provisionService  *service.ProvisionService
+	adminService      *service.AdminService
+	authService       *service.AuthService
+	adminUserService  *service.AdminUserService
+	dashboardService  *service.DashboardService
+	accessLogService  *service.AccessLogService
+	auditLogService   *service.AuditLogService
+	roleService       *service.RoleService
+	credentialService *service.CredentialService
+	doorGrantService  *service.DoorGrantService
+	hmacSecret        string
+	replayStore       *replay.Store
+	loginLimiter      *loginLimiter
+	deviceAuthMonitor *service.DeviceAuthMonitor
+	integrityMonitor  *service.IntegrityMonitor
+	tlsEnabled        bool
 }
 
 func NewServer(d Dependencies) *Server {
 	mux := http.NewServeMux()
 
 	s := &Server{
-		logger:               d.Logger,
-		mux:                  mux,
-		heartbeatService:     d.HeartbeatService,
-		accessService:        d.AccessService,
-		provisionService:     d.ProvisionService,
-		adminService:         d.AdminService,
-		authService:          d.AuthService,
-		adminUserService:     d.AdminUserService,
-		dashboardService:     d.DashboardService,
-		accessLogService:     d.AccessLogService,
-		auditLogService:      d.AuditLogService,
-		roleService:          d.RoleService,
-		credentialService:    d.CredentialService,
-		doorGrantService:     d.DoorGrantService,
-		credentialHashSecret: d.CredentialHashSecret,
-		hmacSecret:           d.HMACSecret,
-		replayStore:          d.ReplayStore,
-		deviceAuthMonitor:    d.DeviceAuthMonitor,
-		integrityMonitor:     d.IntegrityMonitor,
+		logger:            d.Logger,
+		mux:               mux,
+		heartbeatService:  d.HeartbeatService,
+		accessService:     d.AccessService,
+		provisionService:  d.ProvisionService,
+		adminService:      d.AdminService,
+		authService:       d.AuthService,
+		adminUserService:  d.AdminUserService,
+		dashboardService:  d.DashboardService,
+		accessLogService:  d.AccessLogService,
+		auditLogService:   d.AuditLogService,
+		roleService:       d.RoleService,
+		credentialService: d.CredentialService,
+		doorGrantService:  d.DoorGrantService,
+		hmacSecret:        d.HMACSecret,
+		replayStore:       d.ReplayStore,
+		deviceAuthMonitor: d.DeviceAuthMonitor,
+		integrityMonitor:  d.IntegrityMonitor,
 		// 5 failures from one client host within 60 seconds triggers a 429,
 		// whatever usernames were tried.
 		loginLimiter: newLoginLimiter(60*time.Second, 5),
@@ -120,7 +116,10 @@ func NewServer(d Dependencies) *Server {
 		mux.HandleFunc("POST /admin/v1/login", s.handleAdminLogin)
 		mux.HandleFunc("POST /admin/v1/logout", requireSession(s.handleAdminLogout))
 		mux.HandleFunc("POST /admin/v1/change-password", requireSession(s.handleAdminChangePassword))
-		mux.HandleFunc("GET /admin/v1/health", requireSession(s.handleAdminHealth))
+		// Health lists failing devices by peer address and claimed module ID:
+		// module.list, and no account that must still change its password
+		// (SRV-RBAC-04).
+		mux.HandleFunc("GET /admin/v1/health", requirePermission(permissions.ModuleList, s.handleAdminHealth))
 	}
 
 	// ── Admin endpoints (session + permission required) ─────────────────
@@ -254,6 +253,12 @@ func NewServer(d Dependencies) *Server {
 	} else {
 		d.Logger.Printf("HMAC request signing enforcement: DISABLED (set PORTUNUS_HMAC_SECRET to enable)")
 	}
+	// SameSite=Strict alone lets another service on the same host, a
+	// different port, post with the console cookie: refuse cross-origin
+	// browser writes, and REST bodies that are not JSON (a text/plain form
+	// post is a "simple" request a browser sends without asking) (SRV-AUTH-03).
+	handler = requireJSONBody(handler)
+	handler = http.NewCrossOriginProtection().Handler(handler)
 	handler = requestIPMiddleware(handler)
 	handler = loggingMiddleware(d.Logger, handler)
 
@@ -290,31 +295,23 @@ func requestIPMiddleware(next http.Handler) http.Handler {
 	})
 }
 
-// Start starts the server in plain HTTP mode.
-func (s *Server) Start() error {
-	return s.httpServer.ListenAndServe()
+// Serve serves plain HTTP on a listener main.go bound before startup wrote
+// anything, so a port already in use fails startup early.
+func (s *Server) Serve(l net.Listener) error {
+	return s.httpServer.Serve(l)
 }
 
-// StartTLSConfig starts the server with TLS using an in-memory certificate.
-// Both the prod path (cert loaded from PEM files) and the ci path (ephemeral
-// self-signed cert) converge here, so the handshake code exercised in CI is
-// the same code that serves prod. NextProtos is left to the standard library
-// so HTTP/2 and HTTP/1.1 are negotiated as before.
-func (s *Server) StartTLSConfig(cert tls.Certificate) error {
+// ServeTLS serves TLS on l with an in-memory certificate. Both the prod path
+// (cert loaded from PEM files) and the ci path (ephemeral self-signed cert)
+// converge here, so the handshake code exercised in CI is the same code that
+// serves prod. NextProtos is left to the standard library so HTTP/2 and
+// HTTP/1.1 are negotiated as before.
+func (s *Server) ServeTLS(l net.Listener, cert tls.Certificate) error {
 	s.httpServer.TLSConfig = &tls.Config{
 		Certificates: []tls.Certificate{cert},
 		MinVersion:   tls.VersionTLS12,
 	}
-	return s.httpServer.ListenAndServeTLS("", "")
-}
-
-// StartTLS loads a PEM cert/key pair from disk and serves with it.
-func (s *Server) StartTLS(certFile, keyFile string) error {
-	cert, err := tls.LoadX509KeyPair(certFile, keyFile)
-	if err != nil {
-		return err
-	}
-	return s.StartTLSConfig(cert)
+	return s.httpServer.ServeTLS(l, "", "")
 }
 
 func (s *Server) Shutdown(ctx context.Context) error {

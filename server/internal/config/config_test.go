@@ -19,7 +19,8 @@ func TestParseEnvRejectsLegacyNames(t *testing.T) {
 }
 
 func TestValidateProd(t *testing.T) {
-	ok := Config{Env: EnvProd, TLSCertFile: "c", TLSKeyFile: "k", HMACSecret: "h", CredentialHashSecret: "x", TimeZoneName: "America/Los_Angeles"}
+	hmacSecret, hashSecret := strings.Repeat("h", MinSecretLen), strings.Repeat("x", MinSecretLen)
+	ok := Config{Env: EnvProd, TLSCertFile: "c", TLSKeyFile: "k", HMACSecret: hmacSecret, CredentialHashSecret: hashSecret, TimeZoneName: "America/Los_Angeles"}
 	if err := ok.Validate(); err != nil {
 		t.Errorf("complete prod config rejected: %v", err)
 	}
@@ -31,8 +32,42 @@ func TestValidateProd(t *testing.T) {
 	if err := (Config{Env: EnvProd}).Validate(); err == nil {
 		t.Error("empty prod config accepted, want error")
 	}
-	if err := (Config{Env: EnvProd, TLSCertFile: "c", TLSKeyFile: "k", HMACSecret: "h", CredentialHashSecret: "x", AllowAll: true}).Validate(); err == nil {
+	allowAll := ok
+	allowAll.AllowAll = true
+	if err := allowAll.Validate(); err == nil {
 		t.Error("prod with AllowAll accepted, want error")
+	}
+
+	// A placeholder secret, or the same value for both, boots no longer
+	// (SRV-CFG-02); the message never holds the value.
+	short := ok
+	short.HMACSecret = "x"
+	if err := short.Validate(); err == nil || !strings.Contains(err.Error(), "PORTUNUS_HMAC_SECRET is shorter") {
+		t.Errorf("short HMAC secret: %v", err)
+	}
+	same := ok
+	same.CredentialHashSecret = same.HMACSecret
+	if err := same.Validate(); err == nil || !strings.Contains(err.Error(), "must differ") || strings.Contains(err.Error(), hmacSecret) {
+		t.Errorf("identical secrets: %v", err)
+	}
+}
+
+// Allow-all under ci is refused unless both listeners are on loopback.
+func TestValidateCIAllowAllOnlyOnLoopback(t *testing.T) {
+	for _, tc := range []struct {
+		http, grpc string
+		ok         bool
+	}{
+		{"127.0.0.1:8080", "127.0.0.1:50051", true},
+		{"[::1]:8080", "localhost:50051", true},
+		{":8080", "127.0.0.1:50051", false},
+		{"127.0.0.1:8080", ":50051", false},
+		{"10.0.0.5:8080", "127.0.0.1:50051", false},
+	} {
+		err := (Config{Env: EnvCI, AllowAll: true, HTTPAddr: tc.http, GRPCAddr: tc.grpc}).Validate()
+		if (err == nil) != tc.ok {
+			t.Errorf("http %s grpc %s: err %v, want ok=%v", tc.http, tc.grpc, err, tc.ok)
+		}
 	}
 }
 

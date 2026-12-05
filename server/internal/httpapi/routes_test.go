@@ -46,6 +46,7 @@ var restRoutes = []guardedRoute{
 	{pattern: "DELETE /admin/v1/doors/{door_id}/grants/{credential_id}", perms: []string{permissions.DoorGrantRevoke}},
 	{pattern: "PUT /admin/v1/doors/{door_id}/grants/{credential_id}/schedule", perms: []string{permissions.DoorGrantGrant}},
 	{pattern: "GET /admin/v1/credentials/{credential_id}/grants", perms: []string{permissions.DoorGrantList}},
+	{pattern: "GET /admin/v1/health", perms: []string{permissions.ModuleList}},
 }
 
 var uiRoutes = []guardedRoute{
@@ -103,7 +104,6 @@ var uiRoutes = []guardedRoute{
 var sessionOnlyRoutes = []string{
 	"POST /admin/v1/logout",
 	"POST /admin/v1/change-password",
-	"GET /admin/v1/health",
 	"POST /admin/ui/logout",
 	"GET /admin/ui/change-password",
 	"POST /admin/ui/change-password",

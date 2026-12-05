@@ -224,7 +224,7 @@ Authenticate as an account. Returns a session cookie.
 { "ok": true }
 ```
 
-On success, the server sets `Set-Cookie: portunus_session=<token>; HttpOnly; SameSite=Strict` (with the `Secure` flag when TLS is enabled). Include this cookie in all subsequent admin requests.
+On success, the server sets `Set-Cookie: portunus_session=<token>; HttpOnly; SameSite=Strict` (with the `Secure` flag when TLS is enabled). Include this cookie in all subsequent admin requests. Every admin REST request with a body must send `Content-Type: application/json` (415 `unsupported_media_type` otherwise), and a browser write from another origin is refused with 403.
 
 **Response (401):** Invalid username or password.
 
@@ -769,7 +769,7 @@ A malformed parameter returns `400 invalid_query` with a message naming it.
 
 #### GET /admin/v1/health
 
-Requires a session. Reports whether access-event audit writes are failing and which modules recently failed request signing.
+Requires `module.list` (admin and operator), and an account that has changed its first password. Reports whether access-event audit writes are failing and which modules recently failed request signing.
 
 **Response (200):**
 

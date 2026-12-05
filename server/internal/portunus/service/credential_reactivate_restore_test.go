@@ -35,7 +35,7 @@ func auditFor(t *testing.T, as store.AuditStore, action, resourceID string) []st
 func TestReactivate_AfterHardExpiry(t *testing.T) {
 	f := newBranchFixture(t)
 	ctx := context.Background()
-	svc := service.NewCredentialService(f.ma, f.audit)
+	svc := service.NewCredentialService(f.ma, f.audit, nil)
 	f.moveTo(t, store.CredentialStateInactive) // a hard expiry an hour ago
 
 	future := time.Now().Add(30 * 24 * time.Hour)
@@ -87,7 +87,7 @@ func TestReactivate_AfterHardExpiry(t *testing.T) {
 func TestReactivate_AfterInactivityRestartsTheClock(t *testing.T) {
 	f := newBranchFixture(t)
 	ctx := context.Background()
-	svc := service.NewCredentialService(f.ma, f.audit)
+	svc := service.NewCredentialService(f.ma, f.audit, nil)
 	days := 10
 	if err := f.ma.UpdateCredentialPolicy(ctx, f.credential, nil, &days); err != nil {
 		t.Fatal(err)
@@ -113,7 +113,7 @@ func TestReactivate_AfterInactivityRestartsTheClock(t *testing.T) {
 
 func TestReactivate_OnlyInactiveCredentials(t *testing.T) {
 	f := newBranchFixture(t)
-	svc := service.NewCredentialService(f.ma, f.audit)
+	svc := service.NewCredentialService(f.ma, f.audit, nil)
 	if err := svc.Reactivate(context.Background(), f.credential, "adm", nil, false); !errors.Is(err, service.ErrCredentialNotInactive) {
 		t.Errorf("pending credential: %v, want ErrCredentialNotInactive", err)
 	}
@@ -127,7 +127,7 @@ func TestReactivate_OnlyInactiveCredentials(t *testing.T) {
 func TestRestore_GivesBackDoorsAndIsAudited(t *testing.T) {
 	f := newBranchFixture(t)
 	ctx := context.Background()
-	svc := service.NewCredentialService(f.ma, f.audit)
+	svc := service.NewCredentialService(f.ma, f.audit, nil)
 	if _, err := svc.Archive(ctx, f.credential, "adm"); err != nil {
 		t.Fatal(err)
 	}

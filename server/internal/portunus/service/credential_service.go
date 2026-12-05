@@ -53,10 +53,36 @@ var credentialAuditReasons = []auditReason{
 type CredentialService struct {
 	credentialStore store.CredentialStore
 	auditStore      store.AuditStore // nil disables auditing (tests only)
+	hashSecret      []byte
 }
 
-func NewCredentialService(ms store.CredentialStore, audit store.AuditStore) *CredentialService {
-	return &CredentialService{credentialStore: ms, auditStore: audit}
+// NewCredentialService wires the credential service. hashSecret is the
+// credential hash key, the same one AccessService and ProvisionService get:
+// EnrollCard hashes a typed card UID with it, so the admin paths enroll
+// exactly the hash a door looks up (hazard #1). Only tests that never call
+// EnrollCard pass nil.
+func NewCredentialService(ms store.CredentialStore, audit store.AuditStore, hashSecret []byte) *CredentialService {
+	return &CredentialService{credentialStore: ms, auditStore: audit, hashSecret: hashSecret}
+}
+
+// ErrCardUIDFormat refuses a card UID that is not colon-separated hex.
+var ErrCardUIDFormat = errors.New("card_uid must be colon-separated hex, e.g. 04:A3:2B:1C")
+
+// EnrollCard enrolls the card a person typed or pasted, as the firmware
+// formats it ("04:A3:2B:1C"). It is the only way an admin path turns a card
+// UID into a stored hash: parsing and hashing live here, beside the decision's
+// own, not in the HTTP layer (SRV-ARCH-02).
+func (s *CredentialService) EnrollCard(
+	ctx context.Context,
+	createdByUUID, cardUID string,
+	expiresAt *time.Time,
+	inactivityLimitDays *int,
+) (*store.CredentialRecord, error) {
+	raw, err := ParseCardUID(cardUID)
+	if err != nil {
+		return nil, fmt.Errorf("%w: %w", ErrCardUIDFormat, err)
+	}
+	return s.Enroll(ctx, createdByUUID, HashCardUID(raw, s.hashSecret), expiresAt, inactivityLimitDays)
 }
 
 // entry is the audit entry for a credential action and its outcome.
