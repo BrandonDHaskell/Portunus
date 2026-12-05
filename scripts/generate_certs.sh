@@ -247,7 +247,7 @@ if [[ "$MODE" == sign ]]; then
     echo "  - The CA is unchanged: modules need no reflash."
 else
     echo "  - Rebuild and flash firmware so it pins this CA:"
-    echo "      task firmware:build:prod && task firmware:flash"
+    echo "      task firmware:build:prod BOARD=<board> && task firmware:flash"
     if [[ "$MODE" == rotate ]]; then
         echo "  - CA ROTATED: every module still pins the old CA until reflashed."
     fi

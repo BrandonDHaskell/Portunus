@@ -99,7 +99,7 @@ That script creates `certs/ca.pem` and copies it to `access_module/certs/ca_cert
 
 ### `task firmware:build:prod` fails: `... is NOT a deployable image`
 
-`scripts/assert_secure_build.sh` found an insecure setting in the compiled `build/config/sdkconfig.h` (it lists which: dev mode, skipped cert verification, TLS or HMAC off, CA not pinned). The usual cause is a value carried over in `access_module/sdkconfig.defaults.local`, the saved per-device settings. Remove the offending line there and rebuild. The prod overlay sets every security option, so none of them belongs in `sdkconfig.defaults.local`.
+`scripts/assert_secure_build.sh` found an insecure setting in the compiled `build/config/sdkconfig.h` (it lists which: dev mode, skipped cert verification, TLS or HMAC off, CA not pinned). The usual cause is a security setting in the board overlay `access_module/boards/<board>.defaults` (a prod build reads that, not `sdkconfig.defaults.local`). Remove the offending line there and rebuild. The prod overlay sets every security option, so none of them belongs in a board overlay.
 
 ---
 

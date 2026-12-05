@@ -369,17 +369,27 @@ tasks:
         DEFAULTS="${DEFAULTS};sdkconfig.defaults.dev"
         idf.py -D SDKCONFIG_DEFAULTS="${DEFAULTS}" build
 
+  # A deployable image is built from git alone: the board's hardware comes
+  # from a tracked overlay in access_module/boards/, never from the untracked
+  # sdkconfig.defaults.local (audit FW-BLD-01). List them with
+  # `ls access_module/boards`; save one with firmware:board:save.
   firmware:build:prod:
-    desc: Build firmware with prod sdkconfig overlay (secrets come from NVS, not env)
+    desc: "Build a deployable image for a tracked board: BOARD=<name> (access_module/boards/<name>.defaults); secrets come from NVS"
     dir: "{{.FIRMWARE_DIR}}"
+    requires:
+      vars: [BOARD]
     env:
       IDF_PATH: "{{.IDF_PATH}}"
     cmds:
       - task: firmware:_save-device-config
       - |
+        if [ ! -f "boards/{{.BOARD}}.defaults" ]; then
+          echo "ERROR: no board overlay boards/{{.BOARD}}.defaults; tracked boards: $(ls boards | sed 's/\.defaults$//' | tr '\n' ' ')" >&2
+          exit 1
+        fi
         rm -f sdkconfig
         eval "$({{.IDF_PYTHON}} {{.IDF_PATH}}/tools/idf_tools.py export 2>/dev/null)"
-        DEFAULTS="sdkconfig.defaults;sdkconfig.defaults.local;sdkconfig.defaults.prod"
+        DEFAULTS="sdkconfig.defaults;boards/{{.BOARD}}.defaults;sdkconfig.defaults.prod"
         idf.py -D SDKCONFIG_DEFAULTS="$DEFAULTS" build
         # The overlay is trusted to be secure; this proves the compiled image is.
         bash ../scripts/assert_secure_build.sh --prod build/config/sdkconfig.h
@@ -449,12 +459,42 @@ tasks:
         vars: { NAME: ci, DEFAULTS: "sdkconfig.defaults;sdkconfig.defaults.ci" }
 
   firmware:compile:prod:
-    desc: Compile check with the prod overlay, then assert the image is deployable (needs access_module/certs/ca_cert.pem)
+    desc: Compile check with the prod overlay and every tracked board, then assert each image is deployable (needs access_module/certs/ca_cert.pem)
     cmds:
       - task: firmware:_compile
         vars: { NAME: ci-prod, DEFAULTS: "sdkconfig.defaults;sdkconfig.defaults.prod" }
       - bash scripts/assert_secure_build.sh --prod {{.FIRMWARE_DIR}}/build/ci-prod/config/sdkconfig.h
+      # Each tracked board, as firmware:build:prod would build it, so CI
+      # compiles the boards that are deployed (FW-BLD-01).
+      - for: { var: BOARDS }
+        task: firmware:_compile-board
+        vars: { BOARD: "{{.ITEM}}" }
       - task: sbom:firmware
+    vars:
+      BOARDS:
+        sh: ls {{.FIRMWARE_DIR}}/boards | sed 's/\.defaults$//'
+
+  firmware:_compile-board:
+    internal: true
+    cmds:
+      - task: firmware:_compile
+        vars: { NAME: "board-{{.BOARD}}", DEFAULTS: "sdkconfig.defaults;boards/{{.BOARD}}.defaults;sdkconfig.defaults.prod" }
+      - bash scripts/assert_secure_build.sh --prod {{.FIRMWARE_DIR}}/build/board-{{.BOARD}}/config/sdkconfig.h
+
+  # Saves the current device settings (sdkconfig.defaults.local, written by
+  # every profile build from menuconfig) as a tracked board overlay.
+  firmware:board:save:
+    desc: "Save the current hardware settings as a tracked board overlay: NAME=<board> (then commit access_module/boards/<board>.defaults)"
+    dir: "{{.FIRMWARE_DIR}}"
+    requires:
+      vars: [NAME]
+    cmds:
+      - task: firmware:_save-device-config
+      - |
+        [ -f sdkconfig.defaults.local ] || { echo "ERROR: no saved device settings; run task firmware:menuconfig first" >&2; exit 1; }
+        if [ -e "boards/{{.NAME}}.defaults" ]; then echo "ERROR: boards/{{.NAME}}.defaults exists; choose a new name or edit it" >&2; exit 1; fi
+        { echo "# Board: {{.NAME}}. Hardware only (variant, pins, polarity, timing);"; echo "# security comes from sdkconfig.defaults.prod."; grep -v '^#\s*$' sdkconfig.defaults.local; } > "boards/{{.NAME}}.defaults"
+        echo "Saved boards/{{.NAME}}.defaults; review and commit it."
 
   sbom:firmware:
     desc: Write a CycloneDX SBOM of the prod firmware image to access_module/build/sbom/ (after firmware:compile:prod)
@@ -875,9 +915,9 @@ tasks:
   # Everything is built and checked before anything is deployed, and only
   # from a clean tree, so the deployed version names a real commit.
   release:
-    desc: "Full release from a clean commit: validate, build prod firmware, then deploy the server"
+    desc: "Full release from a clean commit: validate, build prod firmware for BOARD, then deploy the server"
     requires:
-      vars: [DEPLOY_HOST]
+      vars: [DEPLOY_HOST, BOARD]
     preconditions:
       - sh: test -z "$(git status --porcelain)"
         msg: "Working tree has uncommitted or untracked changes; release only from a clean commit."
@@ -885,5 +925,6 @@ tasks:
       - task: ci:all
       - task: firmware:clean
       - task: firmware:build:prod
+        vars: { BOARD: "{{.BOARD}}" }
       - task: deploy:server
       - echo "Server deployed. Prod firmware built. Flash with 'task firmware:flash'"

@@ -22,7 +22,7 @@ Everything is driven by [Task](https://taskfile.dev) targets in `Taskfile.yml`. 
                                                                  │
   dev machine:  task release  (clean tree only)                  ▼
      1. task ci:all                    validate
-     2. task firmware:build:prod       build + secure-build assertion
+     2. task firmware:build:prod BOARD=<board>       build + secure-build assertion
      3. task deploy:server             arm64 build ──SSH──► Pi (snapshot, install, health check)
   then:  task firmware:flash           ──USB──► ESP32  (and NVS if device config changed)
 ```
@@ -102,7 +102,7 @@ task test:firmware:unit       # firmware unit tier, no ESP-IDF needed
 ```bash
 task build:server             # server/bin/portunus-server (dev machine)
 task build:server:arm64       # server/bin/portunus-server-linux-arm64 (Pi), CGO_ENABLED=0
-task firmware:build:prod      # access_module/build/, prod overlay
+task firmware:build:prod BOARD=<board>      # access_module/build/, prod overlay
 task firmware:build:dev       # dev overlay
 ```
 
@@ -186,7 +186,7 @@ There is no OTA rollback yet. Rebuild the previous version from git and reflash:
 
 ```bash
 git checkout <previous-commit>
-task firmware:build:prod
+task firmware:build:prod BOARD=<board>
 task firmware:flash
 git checkout main
 ```
@@ -226,7 +226,7 @@ One CA serves every environment: give the dev machine and the Pi each their own 
 | `task deploy:server` | Deploy with SHA check, DB snapshot, health check, automatic binary rollback |
 | `task deploy:server:status` / `:logs` | Status and deployed version / follow the journal |
 | `task deploy:server:rollback [RESTORE_DB=1]` | Previous binary [and pre-deploy DB snapshot] |
-| `task firmware:build:prod` / `:dev` | Profile builds (prod asserts the image is deployable) |
+| `task firmware:build:prod BOARD=<board>` / `:dev` | Profile builds (prod asserts the image is deployable) |
 | `task firmware:nvs:gen` / `:nvs:flash` | Build and write the device-config NVS image |
 | `task firmware:flash-monitor` | Flash the app and open the serial monitor |
 | `task certs:generate -- ...` | First CA, `--sign-only` server cert, or `--new-ca` rotation |
