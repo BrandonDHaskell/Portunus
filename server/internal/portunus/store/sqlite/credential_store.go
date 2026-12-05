@@ -1,12 +1,14 @@
 package sqlite
 
 import (
+	"bytes"
 	"context"
 	"database/sql"
 	"errors"
 	"fmt"
 	"slices"
 	"sort"
+	"strings"
 	"time"
 
 	dbpkg "github.com/BrandonDHaskell/Portunus/server/internal/db"
@@ -69,7 +71,9 @@ func credentialFree(ctx context.Context, tx *sql.Tx, credentialHash []byte) erro
 	}
 }
 
-func (s *CredentialStore) CreateSponsoredCredential(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string) ([]string, error) {
+func (s *CredentialStore) CreateSponsoredCredential(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string,
+	pick *store.DoorPick,
+) ([]string, error) {
 	if len(credentialHash) != 32 {
 		return nil, fmt.Errorf("credential_hash must be 32 bytes, got %d", len(credentialHash))
 	}
@@ -88,7 +92,25 @@ VALUES (?, ?, ?, 'created', ?, ?, ?);
 `, uuid, credentialHash, now, now, nullIfEmpty(sponsorUUID), nullIfEmpty(moduleID)); err != nil {
 			return fmt.Errorf("CreateSponsoredCredential: %w", err)
 		}
-		rows, err := tx.QueryContext(ctx, copySponsorGrantsSQL, uuid, now, sponsorUUID, sponsorUUID, now)
+		copySQL, args := copySponsorGrantsSQL, []any{uuid, now, sponsorUUID, sponsorUUID, now}
+		if pick != nil {
+			chosen, err := pickedDoors(ctx, tx, sponsorUUID, now, pick)
+			if err != nil {
+				return err
+			}
+			// Never fall back to copying every door: a filter that did not
+			// apply is an error.
+			const tail = "\nRETURNING door_id;"
+			if !strings.HasSuffix(copySponsorGrantsSQL, tail) {
+				return errors.New("CreateSponsoredCredential: cannot restrict the copy to the picked doors")
+			}
+			copySQL = strings.TrimSuffix(copySponsorGrantsSQL, tail) +
+				" AND g.door_id IN (" + placeholders(len(chosen)) + ")" + tail
+			for _, d := range chosen {
+				args = append(args, d)
+			}
+		}
+		rows, err := tx.QueryContext(ctx, copySQL, args...)
 		if err != nil {
 			return fmt.Errorf("CreateSponsoredCredential copy doors: %w", err)
 		}
@@ -115,6 +137,64 @@ VALUES (?, ?, ?, 'created', ?, ?, ?);
 	}
 	sort.Strings(doors)
 	return doors, nil
+}
+
+// sponsorDoorsSQL lists the doors copySponsorGrantsSQL would copy, in the
+// picker's order. Arguments: sponsor, now.
+const sponsorDoorsSQL = `
+SELECT d.door_id, d.name
+  FROM door_grants g JOIN doors d ON d.door_id = g.door_id
+ WHERE g.credential_id = ? AND g.revoked_at_ms IS NULL AND d.retired_at_ms IS NULL
+   AND (g.expires_at_ms IS NULL OR g.expires_at_ms > ?)
+ ORDER BY d.name, d.door_id;`
+
+func (s *CredentialStore) SponsorDoors(ctx context.Context, sponsorUUID string, now time.Time) ([]store.SponsorDoor, bool, error) {
+	return sponsorDoors(ctx, dbpkg.Reader(ctx, s.db), sponsorUUID, now.UTC().UnixMilli())
+}
+
+func sponsorDoors(ctx context.Context, q dbpkg.Querier, sponsorUUID string, nowMs int64) ([]store.SponsorDoor, bool, error) {
+	rows, err := q.QueryContext(ctx, sponsorDoorsSQL, sponsorUUID, nowMs)
+	if err != nil {
+		return nil, false, fmt.Errorf("sponsor doors: %w", err)
+	}
+	defer rows.Close()
+	var out []store.SponsorDoor
+	truncated := false
+	for rows.Next() {
+		var d store.SponsorDoor
+		if err := rows.Scan(&d.DoorID, &d.Name); err != nil {
+			return nil, false, fmt.Errorf("sponsor doors: %w", err)
+		}
+		if len(out) == store.MaxSponsorDoors {
+			truncated = true
+			break
+		}
+		out = append(out, d)
+	}
+	return out, truncated, rows.Err()
+}
+
+// pickedDoors checks a door pick against the sponsor's current list, inside
+// the enrollment write, and returns the chosen door IDs.
+func pickedDoors(ctx context.Context, tx *sql.Tx, sponsorUUID string, nowMs int64, pick *store.DoorPick) ([]string, error) {
+	list, _, err := sponsorDoors(ctx, tx, sponsorUUID, nowMs)
+	if err != nil {
+		return nil, err
+	}
+	if !bytes.Equal(store.SponsorDoorsDigest(list), pick.Digest) {
+		return nil, store.ErrSponsorDoorsChanged
+	}
+	var chosen []string
+	for i, d := range list {
+		if pick.Mask&(1<<uint(i)) != 0 {
+			chosen = append(chosen, d.DoorID)
+		}
+	}
+	// No row chosen, or a bit past the list (a shift by 32 is 0 in Go).
+	if len(chosen) == 0 || pick.Mask>>uint(len(list)) != 0 {
+		return nil, store.ErrInvalidDoorPick
+	}
+	return chosen, nil
 }
 
 // copySponsorGrantsSQL copies a sponsor's active, unexpired grants on doors

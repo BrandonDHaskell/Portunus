@@ -67,6 +67,31 @@ bool proto_provision_projection(char *buf, size_t cap, const char *module_id,
                                 const uint8_t *uid, size_t uid_len,
                                 const char *nonce_hex, const char *requested_at);
 
+/** The provision projection with a door pick appended:
+ *  "provision|...|{requested_at}|{door_mask}|{hex(doors_digest)}". A
+ *  request without a pick signs the plain proto_provision_projection. */
+bool proto_provision_pick_projection(char *buf, size_t cap, const char *module_id,
+                                     const uint8_t *sponsor_uid, size_t sponsor_uid_len,
+                                     const uint8_t *uid, size_t uid_len,
+                                     const char *nonce_hex, const char *requested_at,
+                                     uint32_t door_mask, const uint8_t *digest, size_t digest_len);
+
+/** "sponsor_doors|{module_id}|{hex(sponsor_uid)}|{nonce_hex}|{requested_at}" */
+bool proto_sponsor_doors_projection(char *buf, size_t cap, const char *module_id,
+                                    const uint8_t *sponsor_uid, size_t sponsor_uid_len,
+                                    const char *nonce_hex, const char *requested_at);
+
+/** The signed door list a PEU picker shows (audit Q12):
+ *  "sponsor_doors_resp|{module_id}|{nonce_hex}|{status}|{hex(digest)}|{truncated 0/1}|{name}..."
+ *  status is the SponsorDoorsStatus number; names follow in list order. */
+bool sponsor_doors_response_projection(char *buf, size_t cap, const char *module_id,
+                                       const char *nonce_hex, int status,
+                                       const uint8_t *digest, size_t digest_len, bool truncated,
+                                       const char *const *names, size_t name_count);
+
+/** Room for the longest door list projection: 32 names of 32 bytes. */
+static constexpr size_t PROTO_SPONSOR_DOORS_RESP_CAP = 1280;
+
 /** "access_resp|{module_id}|{card_uid}|{nonce_hex}|{1 or 0}"
  *
  * The request's nonce binds the signature to that one request, so a captured

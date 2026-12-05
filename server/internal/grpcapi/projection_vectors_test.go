@@ -65,8 +65,34 @@ func TestHMACProjection_SharedGoldenVectors(t *testing.T) {
 			}
 			req = &pb.ProvisionCredentialRequest{ModuleId: v.Fields[0], SponsorCredentialUid: raw[0],
 				CredentialUid: raw[1], Nonce: raw[2], RequestedAt: v.Fields[4]}
+		case "provision_pick":
+			var raw [3][]byte
+			for i, h := range v.Fields[1:4] {
+				b, err := hex.DecodeString(h)
+				if err != nil {
+					t.Fatalf("%s: %v", v.Projection, err)
+				}
+				raw[i] = b
+			}
+			mask, err := strconv.ParseUint(v.Fields[5], 10, 32)
+			if err != nil {
+				t.Fatalf("%s: %v", v.Projection, err)
+			}
+			digest, err := hex.DecodeString(v.Fields[6])
+			if err != nil {
+				t.Fatalf("%s: %v", v.Projection, err)
+			}
+			req = &pb.ProvisionCredentialRequest{ModuleId: v.Fields[0], SponsorCredentialUid: raw[0],
+				CredentialUid: raw[1], Nonce: raw[2], RequestedAt: v.Fields[4], DoorMask: uint32(mask), DoorsDigest: digest}
+		case "sponsor_doors":
+			sponsor, err1 := hex.DecodeString(v.Fields[1])
+			nonce, err2 := hex.DecodeString(v.Fields[2])
+			if err1 != nil || err2 != nil {
+				t.Fatalf("%s: %v %v", v.Projection, err1, err2)
+			}
+			req = &pb.SponsorDoorsRequest{ModuleId: v.Fields[0], SponsorCredentialUid: sponsor, Nonce: nonce, RequestedAt: v.Fields[3]}
 		default:
-			continue // access_resp: devicesig's test
+			continue // access_resp, sponsor_doors_resp: devicesig's test
 		}
 		got, err := hmacProjection(req)
 		if err != nil {

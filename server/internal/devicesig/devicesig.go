@@ -45,3 +45,39 @@ func AccessResponseSig(secret, moduleID, cardUID string, nonce []byte, granted b
 	mac.Write(AccessResponseProjection(moduleID, cardUID, nonce, granted))
 	return hex.EncodeToString(mac.Sum(nil))
 }
+
+// SponsorDoorsResponseProjection returns the canonical string the server
+// signs for a PEU's door list, so the PEU shows only names the server sent:
+//
+//	"sponsor_doors_resp|{module_id}|{nonce_hex}|{status}|{digest_hex}|{truncated 0/1}|{name}|{name}..."
+//
+// status is the proto enum's number. The names follow in list order, as many
+// as the reply carries; no name follows when there are none.
+//
+// Must match sponsor_doors_response_projection() in the firmware
+// (access_module/services/server_comm/src/access_protocol.cpp); both sides
+// test proto/testdata/hmac_vectors.txt (CLAUDE.md hazard #5).
+func SponsorDoorsResponseProjection(moduleID string, nonce []byte, status int32, digest []byte, truncated bool, names []string) []byte {
+	t := 0
+	if truncated {
+		t = 1
+	}
+	p := fmt.Sprintf("sponsor_doors_resp|%s|%s|%d|%s|%d",
+		moduleID, hex.EncodeToString(nonce), status, hex.EncodeToString(digest), t)
+	for _, n := range names {
+		p += "|" + n
+	}
+	return []byte(p)
+}
+
+// SponsorDoorsResponseSig returns the hex HMAC-SHA256 of
+// SponsorDoorsResponseProjection, or "" when HMAC is off or the request
+// carried no nonce.
+func SponsorDoorsResponseSig(secret, moduleID string, nonce []byte, status int32, digest []byte, truncated bool, names []string) string {
+	if secret == "" || len(nonce) == 0 {
+		return ""
+	}
+	mac := hmac.New(sha256.New, []byte(secret))
+	mac.Write(SponsorDoorsResponseProjection(moduleID, nonce, status, digest, truncated, names))
+	return hex.EncodeToString(mac.Sum(nil))
+}

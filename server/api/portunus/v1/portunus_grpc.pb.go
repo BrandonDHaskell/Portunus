@@ -53,6 +53,7 @@ const (
 	PortunusService_SendHeartbeat_FullMethodName       = "/portunus.v1.PortunusService/SendHeartbeat"
 	PortunusService_RequestAccess_FullMethodName       = "/portunus.v1.PortunusService/RequestAccess"
 	PortunusService_ProvisionCredential_FullMethodName = "/portunus.v1.PortunusService/ProvisionCredential"
+	PortunusService_ListSponsorDoors_FullMethodName    = "/portunus.v1.PortunusService/ListSponsorDoors"
 )
 
 // PortunusServiceClient is the client API for PortunusService service.
@@ -80,6 +81,9 @@ type PortunusServiceClient interface {
 	// ProvisionCredential processes a capture provisioning request from a
 	// PROVISIONING_CONSOLE firmware variant.
 	ProvisionCredential(ctx context.Context, in *ProvisionCredentialRequest, opts ...grpc.CallOption) (*ProvisionCredentialResponse, error)
+	// ListSponsorDoors returns the doors a sponsor can hand on, for a PEU's
+	// door picker.
+	ListSponsorDoors(ctx context.Context, in *SponsorDoorsRequest, opts ...grpc.CallOption) (*SponsorDoorsResponse, error)
 }
 
 type portunusServiceClient struct {
@@ -120,6 +124,16 @@ func (c *portunusServiceClient) ProvisionCredential(ctx context.Context, in *Pro
 	return out, nil
 }
 
+func (c *portunusServiceClient) ListSponsorDoors(ctx context.Context, in *SponsorDoorsRequest, opts ...grpc.CallOption) (*SponsorDoorsResponse, error) {
+	cOpts := append([]grpc.CallOption{grpc.StaticMethod()}, opts...)
+	out := new(SponsorDoorsResponse)
+	err := c.cc.Invoke(ctx, PortunusService_ListSponsorDoors_FullMethodName, in, out, cOpts...)
+	if err != nil {
+		return nil, err
+	}
+	return out, nil
+}
+
 // PortunusServiceServer is the server API for PortunusService service.
 // All implementations must embed UnimplementedPortunusServiceServer
 // for forward compatibility.
@@ -145,6 +159,9 @@ type PortunusServiceServer interface {
 	// ProvisionCredential processes a capture provisioning request from a
 	// PROVISIONING_CONSOLE firmware variant.
 	ProvisionCredential(context.Context, *ProvisionCredentialRequest) (*ProvisionCredentialResponse, error)
+	// ListSponsorDoors returns the doors a sponsor can hand on, for a PEU's
+	// door picker.
+	ListSponsorDoors(context.Context, *SponsorDoorsRequest) (*SponsorDoorsResponse, error)
 	mustEmbedUnimplementedPortunusServiceServer()
 }
 
@@ -163,6 +180,9 @@ func (UnimplementedPortunusServiceServer) RequestAccess(context.Context, *Access
 }
 func (UnimplementedPortunusServiceServer) ProvisionCredential(context.Context, *ProvisionCredentialRequest) (*ProvisionCredentialResponse, error) {
 	return nil, status.Error(codes.Unimplemented, "method ProvisionCredential not implemented")
+}
+func (UnimplementedPortunusServiceServer) ListSponsorDoors(context.Context, *SponsorDoorsRequest) (*SponsorDoorsResponse, error) {
+	return nil, status.Error(codes.Unimplemented, "method ListSponsorDoors not implemented")
 }
 func (UnimplementedPortunusServiceServer) mustEmbedUnimplementedPortunusServiceServer() {}
 func (UnimplementedPortunusServiceServer) testEmbeddedByValue()                         {}
@@ -239,6 +259,24 @@ func _PortunusService_ProvisionCredential_Handler(srv interface{}, ctx context.C
 	return interceptor(ctx, in, info, handler)
 }
 
+func _PortunusService_ListSponsorDoors_Handler(srv interface{}, ctx context.Context, dec func(interface{}) error, interceptor grpc.UnaryServerInterceptor) (interface{}, error) {
+	in := new(SponsorDoorsRequest)
+	if err := dec(in); err != nil {
+		return nil, err
+	}
+	if interceptor == nil {
+		return srv.(PortunusServiceServer).ListSponsorDoors(ctx, in)
+	}
+	info := &grpc.UnaryServerInfo{
+		Server:     srv,
+		FullMethod: PortunusService_ListSponsorDoors_FullMethodName,
+	}
+	handler := func(ctx context.Context, req interface{}) (interface{}, error) {
+		return srv.(PortunusServiceServer).ListSponsorDoors(ctx, req.(*SponsorDoorsRequest))
+	}
+	return interceptor(ctx, in, info, handler)
+}
+
 // PortunusService_ServiceDesc is the grpc.ServiceDesc for PortunusService service.
 // It's only intended for direct use with grpc.RegisterService,
 // and not to be introspected or modified (even as a copy)
@@ -257,6 +295,10 @@ var PortunusService_ServiceDesc = grpc.ServiceDesc{
 		{
 			MethodName: "ProvisionCredential",
 			Handler:    _PortunusService_ProvisionCredential_Handler,
+		},
+		{
+			MethodName: "ListSponsorDoors",
+			Handler:    _PortunusService_ListSponsorDoors_Handler,
 		},
 	},
 	Streams:  []grpc.StreamDesc{},

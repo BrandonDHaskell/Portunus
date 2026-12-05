@@ -102,7 +102,11 @@ func (s *ProvisionService) Provision(
 		}, nil
 	}
 
-	return s.sponsor(ctx, moduleID, req.SponsorUID, credHash)
+	var pick *store.DoorPick
+	if len(req.DoorsDigest) > 0 {
+		pick = &store.DoorPick{Mask: req.DoorMask, Digest: req.DoorsDigest}
+	}
+	return s.sponsor(ctx, moduleID, req.SponsorUID, credHash, pick)
 }
 
 // sponsorEvent is what one sponsor flow did, for its audit entry.
@@ -112,13 +116,16 @@ type sponsorEvent struct {
 	credentialID string // "" when the credential card matched no credential and none was made
 	moduleID     string
 	status       types.ProvisionStatus
-	refusal      string   // "" on success
-	doors        []string // doors copied from the sponsor at enrollment
-	recorded     bool     // written with the enrollment it records
+	refusal      string          // "" on success
+	doors        []string        // doors copied from the sponsor at enrollment
+	recorded     bool            // written with the enrollment it records
+	pick         *store.DoorPick // the sponsor's picker choice; nil copies every door
 }
 
-func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsorUID, credHash []byte) (types.ProvisionCredentialResponse, error) {
-	ev := sponsorEvent{action: ActionCredentialSponsorEnroll, moduleID: moduleID}
+func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsorUID, credHash []byte,
+	pick *store.DoorPick,
+) (types.ProvisionCredentialResponse, error) {
+	ev := sponsorEvent{action: ActionCredentialSponsorEnroll, moduleID: moduleID, pick: pick}
 	respond := func(st types.ProvisionStatus, refusal, detail string) (types.ProvisionCredentialResponse, error) {
 		ev.status, ev.refusal = st, refusal
 		if !ev.recorded {
@@ -150,26 +157,18 @@ func (s *ProvisionService) sponsor(ctx context.Context, moduleID string, sponsor
 	if bytes.Equal(sponsorHash, credHash) {
 		return respond(types.ProvisionStatusUnauthorized, "same_card", "the sponsor and the credential cards are the same")
 	}
-	sponsor, err := s.credentialStore.GetCredentialByHash(ctx, sponsorHash)
-	switch {
-	case errors.Is(err, store.ErrNotFound):
-		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_unknown", "the sponsor card is not enrolled")
-	case err != nil:
-		return types.ProvisionCredentialResponse{}, fmt.Errorf("sponsor lookup: %w", err)
+	sponsor, refusal, err := s.activeSponsor(ctx, sponsorHash)
+	if err != nil {
+		return types.ProvisionCredentialResponse{}, err
 	}
-	ev.sponsorUUID = sponsor.CredentialID
-	if p := archiveMismatch(sponsor); p != "" {
-		s.integrity.Record(log.Default(), p)
-		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
+	if sponsor != nil {
+		ev.sponsorUUID = sponsor.CredentialID
 	}
-	// A sponsor past its expiry or inactivity limit is inactive now, as at a
-	// door (see AccessService.decideCredential).
-	if now := time.Now(); credentialLapse(sponsor, now) != store.InactiveReasonNone {
-		inactivateLapsed(ctx, s.credentialStore, s.auditStore, log.Default(), sponsor.CredentialID, now)
-		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
-	}
-	if sponsor.State != store.CredentialStateActive {
-		return respond(types.ProvisionStatusSponsorNotActive, "sponsor_not_active", "the sponsor is not an active credential")
+	switch refusal {
+	case "sponsor_unknown":
+		return respond(types.ProvisionStatusSponsorNotActive, refusal, "the sponsor card is not enrolled")
+	case "sponsor_not_active":
+		return respond(types.ProvisionStatusSponsorNotActive, refusal, "the sponsor is not an active credential")
 	}
 
 	if credential == nil {
@@ -189,7 +188,7 @@ func (s *ProvisionService) enroll(ctx context.Context, ev *sponsorEvent, credHas
 	var doors []string
 	err := audited(ctx, s.auditStore, func(ctx context.Context) error {
 		var err error
-		doors, err = s.credentialStore.CreateSponsoredCredential(ctx, id, credHash, ev.sponsorUUID, ev.moduleID)
+		doors, err = s.credentialStore.CreateSponsoredCredential(ctx, id, credHash, ev.sponsorUUID, ev.moduleID, ev.pick)
 		return err
 	}, func(err error) []store.AuditEntry {
 		if err != nil {
@@ -218,10 +217,106 @@ func (s *ProvisionService) enroll(ctx context.Context, ev *sponsorEvent, credHas
 			// Raced with another enrollment of the same card.
 			return respond(types.ProvisionStatusDuplicatePending, "duplicate_pending", "credential enrolled concurrently")
 		}
+		if errors.Is(err, store.ErrSponsorDoorsChanged) {
+			return respond(types.ProvisionStatusDoorsChanged, "doors_changed", "the sponsor's doors changed: choose again")
+		}
+		if errors.Is(err, store.ErrInvalidDoorPick) {
+			return respond(types.ProvisionStatusUnauthorized, "no_door_chosen", "no door was chosen")
+		}
 		return types.ProvisionCredentialResponse{}, fmt.Errorf("enroll credential: %w", err)
 	}
 	ev.credentialID, ev.doors, ev.recorded = id, doors, true
 	return respond(types.ProvisionStatusEnrolled, "", "")
+}
+
+// activeSponsor finds the credential a sponsor card belongs to and checks it
+// may sponsor now: active, not lapsed, not contradicting itself. refusal is
+// "" when it may, "sponsor_unknown" or "sponsor_not_active" otherwise
+// (with the credential, when there is one).
+func (s *ProvisionService) activeSponsor(ctx context.Context, sponsorHash []byte) (*store.CredentialRecord, string, error) {
+	sponsor, err := s.credentialStore.GetCredentialByHash(ctx, sponsorHash)
+	switch {
+	case errors.Is(err, store.ErrNotFound):
+		return nil, "sponsor_unknown", nil
+	case err != nil:
+		return nil, "", fmt.Errorf("sponsor lookup: %w", err)
+	}
+	if p := archiveMismatch(sponsor); p != "" {
+		s.integrity.Record(log.Default(), p)
+		return sponsor, "sponsor_not_active", nil
+	}
+	// A sponsor past its expiry or inactivity limit is inactive now, as at a
+	// door (see AccessService.decideCredential).
+	if now := time.Now(); credentialLapse(sponsor, now) != store.InactiveReasonNone {
+		inactivateLapsed(ctx, s.credentialStore, s.auditStore, log.Default(), sponsor.CredentialID, now)
+		return sponsor, "sponsor_not_active", nil
+	}
+	if sponsor.State != store.CredentialStateActive {
+		return sponsor, "sponsor_not_active", nil
+	}
+	return sponsor, "", nil
+}
+
+// MaxSponsorDoorNameLen is the longest door name a picker is sent: the
+// Nanopb SponsorDoor.name is max_size:33, NUL included.
+const MaxSponsorDoorNameLen = 32
+
+// SponsorDoors lists the doors a sponsor can hand on, for a PEU's door
+// picker: only to a commissioned PEU, only for an active sponsor. Names are
+// cut to fit the PEU; the digest covers the full IDs and names, and the pick
+// sent back with it is checked against the list again at enrollment.
+func (s *ProvisionService) SponsorDoors(ctx context.Context, req types.SponsorDoorsRequest) (types.SponsorDoorsResponse, error) {
+	moduleID := strings.TrimSpace(req.ModuleID)
+	if !IsChipModuleID(moduleID) {
+		return types.SponsorDoorsResponse{}, ErrInvalidModuleID
+	}
+	if len(req.SponsorUID) == 0 || len(req.SponsorUID) > maxUIDLen {
+		return types.SponsorDoorsResponse{}, ErrProvisionCredentialUIDRequired
+	}
+	known, err := s.registry.IsKnown(ctx, moduleID)
+	if err != nil {
+		return types.SponsorDoorsResponse{}, err
+	}
+	if !known {
+		return types.SponsorDoorsResponse{Known: false}, nil
+	}
+	mt, err := s.registry.ModuleType(ctx, moduleID)
+	if err != nil {
+		return types.SponsorDoorsResponse{}, fmt.Errorf("module type: %w", err)
+	}
+	if mt != store.ModuleTypePEU {
+		return types.SponsorDoorsResponse{Known: true, Status: types.SponsorDoorsUnauthorized,
+			Detail: clampDetail("module is not a Provisioning & Enrollment Unit (PEU)")}, nil
+	}
+	sponsor, refusal, err := s.activeSponsor(ctx, HashCardUID(req.SponsorUID, s.credentialHashSecret))
+	if err != nil {
+		return types.SponsorDoorsResponse{}, err
+	}
+	if refusal != "" {
+		return types.SponsorDoorsResponse{Known: true, Status: types.SponsorDoorsSponsorNotActive,
+			Detail: clampDetail("the sponsor is not an active credential")}, nil
+	}
+	doors, truncated, err := s.credentialStore.SponsorDoors(ctx, sponsor.CredentialID, time.Now())
+	if err != nil {
+		return types.SponsorDoorsResponse{}, err
+	}
+	resp := types.SponsorDoorsResponse{Known: true, Status: types.SponsorDoorsOK,
+		DoorNames: make([]string, 0, len(doors)), DoorsDigest: store.SponsorDoorsDigest(doors), Truncated: truncated}
+	for _, d := range doors {
+		resp.DoorNames = append(resp.DoorNames, cutUTF8(d.Name, MaxSponsorDoorNameLen))
+	}
+	return resp, nil
+}
+
+// cutUTF8 cuts s to at most n bytes on a UTF-8 boundary.
+func cutUTF8(s string, n int) string {
+	if len(s) <= n {
+		return s
+	}
+	for n > 0 && !utf8.RuneStart(s[n]) {
+		n--
+	}
+	return s[:n]
 }
 
 // sponsorEntry is the audit entry for one sponsor flow, refused or not, with
@@ -237,6 +332,9 @@ func sponsorEntry(ev sponsorEvent) store.AuditEntry {
 	}
 	if ev.action == ActionCredentialSponsorEnroll && ev.refusal == "" {
 		d["doors"] = append([]string{}, ev.doors...) // the sponsor's doors it copied; [] for none
+	}
+	if ev.pick != nil {
+		d["picked"] = true // chosen on the PEU's door picker, not every door
 	}
 	return store.AuditEntry{
 		ActorUUID:    ev.sponsorUUID,

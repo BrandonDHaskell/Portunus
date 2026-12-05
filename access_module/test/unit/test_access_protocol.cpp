@@ -202,7 +202,7 @@ static std::vector<uint8_t> unhex(const std::string &h) {
  * the Go server's tests read, byte for byte. */
 void test_shared_golden_vectors(void) {
     const std::vector<Vector> vectors = load_vectors();
-    int seen[4] = {};
+    int seen[7] = {};
     for (const Vector &v : vectors) {
         char buf[PROTO_HEARTBEAT_PROJECTION_CAP];
         bool ok;
@@ -241,6 +241,33 @@ void test_shared_golden_vectors(void) {
             ok = access_response_projection(buf, PROTO_RESPONSE_PROJECTION_CAP, v.fields[0].c_str(),
                                             v.fields[1].c_str(), v.fields[2].c_str(), v.fields[3] == "1");
             ++seen[3];
+        } else if (v.kind == "provision_pick") {
+            const std::vector<uint8_t> sponsor = unhex(v.fields[1]);
+            const std::vector<uint8_t> uid     = unhex(v.fields[2]);
+            const std::vector<uint8_t> digest  = unhex(v.fields[6]);
+            ok = proto_provision_pick_projection(buf, sizeof buf, v.fields[0].c_str(), sponsor.data(), sponsor.size(),
+                                                 uid.data(), uid.size(), v.fields[3].c_str(), v.fields[4].c_str(),
+                                                 static_cast<uint32_t>(strtoul(v.fields[5].c_str(), nullptr, 10)),
+                                                 digest.data(), digest.size());
+            ++seen[4];
+        } else if (v.kind == "sponsor_doors") {
+            const std::vector<uint8_t> sponsor = unhex(v.fields[1]);
+            ok = proto_sponsor_doors_projection(buf, sizeof buf, v.fields[0].c_str(), sponsor.data(), sponsor.size(),
+                                                v.fields[2].c_str(), v.fields[3].c_str());
+            ++seen[5];
+        } else if (v.kind == "sponsor_doors_resp") {
+            const std::vector<uint8_t> digest = unhex(v.fields[3]);
+            const size_t count = strtoul(v.fields[5].c_str(), nullptr, 10);
+            std::vector<const char *> names;
+            for (size_t i = 0; i < count; ++i) names.push_back(v.fields[6 + i].c_str());
+            static char big[PROTO_SPONSOR_DOORS_RESP_CAP];
+            ok = sponsor_doors_response_projection(big, sizeof big, v.fields[0].c_str(), v.fields[1].c_str(),
+                                                   atoi(v.fields[2].c_str()), digest.data(), digest.size(),
+                                                   v.fields[4] == "1", names.data(), names.size());
+            ++seen[6];
+            TEST_ASSERT_TRUE_MESSAGE(ok, v.projection.c_str());
+            TEST_ASSERT_EQUAL_STRING(v.projection.c_str(), big);
+            continue;
         } else {
             TEST_FAIL_MESSAGE(v.kind.c_str());
             continue;
@@ -248,7 +275,7 @@ void test_shared_golden_vectors(void) {
         TEST_ASSERT_TRUE_MESSAGE(ok, v.projection.c_str());
         TEST_ASSERT_EQUAL_STRING(v.projection.c_str(), buf);
     }
-    for (int k = 0; k < 4; ++k) TEST_ASSERT_GREATER_THAN_INT(0, seen[k]);
+    for (int k = 0; k < 7; ++k) TEST_ASSERT_GREATER_THAN_INT(0, seen[k]);
 }
 
 /* PROTO-20 (D1): the decision projection is bound to the nonce. */

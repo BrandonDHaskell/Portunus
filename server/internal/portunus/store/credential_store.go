@@ -2,6 +2,8 @@ package store
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/binary"
 	"errors"
 	"time"
 )
@@ -129,7 +131,19 @@ type CredentialStore interface {
 	// With a door the credential starts pending_permission_assignment,
 	// otherwise created. It returns the copied doors, sorted. Returns
 	// ErrCredentialConflict if the hash already belongs to a credential.
-	CreateSponsoredCredential(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string) (doors []string, err error)
+	//
+	// pick, when set, is the sponsor's choice on a PEU door picker: only the
+	// chosen rows of the sponsor's door list (SponsorDoors) are copied, after
+	// checking, inside the write, that the list still has pick.Digest
+	// (ErrSponsorDoorsChanged otherwise) and that the mask chooses at least
+	// one listed row (ErrInvalidDoorPick otherwise).
+	CreateSponsoredCredential(ctx context.Context, uuid string, credentialHash []byte, sponsorUUID, moduleID string,
+		pick *DoorPick) (doors []string, err error)
+
+	// SponsorDoors returns the doors a sponsor holds an active, unexpired
+	// grant on, in service: what it can hand on. Ordered by name, then door
+	// ID, at most MaxSponsorDoors; truncated reports more.
+	SponsorDoors(ctx context.Context, sponsorUUID string, now time.Time) (doors []SponsorDoor, truncated bool, err error)
 
 	// GetCredential returns the credential with the given UUID, or ErrNotFound.
 	GetCredential(ctx context.Context, uuid string) (*CredentialRecord, error)
@@ -221,4 +235,45 @@ type CredentialStore interface {
 	// inactivity_limit_days. Pass nil to clear a field. Returns ErrNotFound if
 	// the credential does not exist.
 	UpdateCredentialPolicy(ctx context.Context, uuid string, expiresAt *time.Time, inactivityLimitDays *int) error
+}
+
+// MaxSponsorDoors is the most doors a PEU picker lists: a door_mask is 32 bits.
+const MaxSponsorDoors = 32
+
+// SponsorDoor is one door a sponsor can hand on.
+type SponsorDoor struct {
+	DoorID string
+	Name   string
+}
+
+// DoorPick is a sponsor's choice on a PEU door picker: bit i of Mask
+// chooses row i of the list whose SponsorDoorsDigest is Digest.
+type DoorPick struct {
+	Mask   uint32
+	Digest []byte
+}
+
+var (
+	// ErrSponsorDoorsChanged refuses a pick made from a door list that no
+	// longer matches the sponsor's grants.
+	ErrSponsorDoorsChanged = errors.New("the sponsor's doors changed since they were listed")
+	// ErrInvalidDoorPick refuses a pick that chooses no listed door.
+	ErrInvalidDoorPick = errors.New("the door pick chooses no listed door")
+)
+
+// SponsorDoorsDigest is the first 16 bytes of a SHA-256 over the doors' IDs
+// and names, each length-prefixed, in order: a PEU echoes it with its pick,
+// and any change to the list (a grant revoked or added, a door renamed or
+// retired) changes it.
+func SponsorDoorsDigest(doors []SponsorDoor) []byte {
+	h := sha256.New()
+	var n [8]byte
+	for _, d := range doors {
+		for _, f := range []string{d.DoorID, d.Name} {
+			binary.BigEndian.PutUint64(n[:], uint64(len(f)))
+			h.Write(n[:])
+			h.Write([]byte(f))
+		}
+	}
+	return h.Sum(nil)[:16]
 }

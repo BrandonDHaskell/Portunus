@@ -24,6 +24,17 @@ PB_BIND(portunus_v1_ProvisionCredentialRequest, portunus_v1_ProvisionCredentialR
 PB_BIND(portunus_v1_ProvisionCredentialResponse, portunus_v1_ProvisionCredentialResponse, AUTO)
 
 
+PB_BIND(portunus_v1_SponsorDoorsRequest, portunus_v1_SponsorDoorsRequest, AUTO)
+
+
+PB_BIND(portunus_v1_SponsorDoor, portunus_v1_SponsorDoor, AUTO)
+
+
+PB_BIND(portunus_v1_SponsorDoorsResponse, portunus_v1_SponsorDoorsResponse, 2)
+
+
+
+
 
 
 

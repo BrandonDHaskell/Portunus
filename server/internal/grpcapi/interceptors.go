@@ -36,6 +36,8 @@ const hmacHeaderKey = "x-portunus-sig"
 //	Heartbeat:  "heartbeat|{module_id}|{sequence}|{uptime_s}|{firmware_version}|{ip}|{door_closed}|{rssi_dbm}|{free_heap_bytes}|{reader_ok}|{strike_ok}|{dropped_events}|{hex(challenge)}"
 //	Access:     "access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}"
 //	Provision:  "provision|{module_id}|{hex(sponsor_credential_uid)}|{hex(credential_uid)}|{nonce_hex}|{requested_at}"
+//	            then "|{door_mask}|{hex(doors_digest)}" when doors_digest is set
+//	Sponsor doors: "sponsor_doors|{module_id}|{hex(sponsor_credential_uid)}|{nonce_hex}|{requested_at}"
 //
 // The access and provision projections include the nonce (hex-encoded) and
 // requested_at so that every request has a unique signed payload: a captured
@@ -77,10 +79,21 @@ func hmacProjection(req interface{}) ([]byte, error) {
 			return nil, err
 		}
 		// Both raw UIDs: the sponsor's and the credential's. Matches the
-		// firmware projection.
-		return []byte(fmt.Sprintf("provision|%s|%x|%x|%s|%s",
+		// firmware projection. A door pick (doors_digest set) is appended,
+		// so a PEU without a picker signs exactly what it always has.
+		p := fmt.Sprintf("provision|%s|%x|%x|%s|%s",
 			m.ModuleId, m.SponsorCredentialUid, m.CredentialUid,
-			hex.EncodeToString(m.Nonce), m.RequestedAt)), nil
+			hex.EncodeToString(m.Nonce), m.RequestedAt)
+		if len(m.DoorsDigest) > 0 {
+			p += fmt.Sprintf("|%d|%x", m.DoorMask, m.DoorsDigest)
+		}
+		return []byte(p), nil
+	case *pb.SponsorDoorsRequest:
+		if err := noSeparator(m.ModuleId, m.RequestedAt); err != nil {
+			return nil, err
+		}
+		return []byte(fmt.Sprintf("sponsor_doors|%s|%x|%s|%s",
+			m.ModuleId, m.SponsorCredentialUid, hex.EncodeToString(m.Nonce), m.RequestedAt)), nil
 	default:
 		return nil, fmt.Errorf("unsupported request type %T", req)
 	}

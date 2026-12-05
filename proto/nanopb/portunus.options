@@ -53,9 +53,23 @@ portunus.v1.ProvisionCredentialRequest.credential_uid           max_size:10
 portunus.v1.ProvisionCredentialRequest.sponsor_credential_uid   max_size:10
 portunus.v1.ProvisionCredentialRequest.nonce                    max_size:16
 portunus.v1.ProvisionCredentialRequest.requested_at             max_size:40
+#   doors_digest – the 16-byte digest a SponsorDoorsResponse carried
+portunus.v1.ProvisionCredentialRequest.doors_digest             max_size:16
 
 # ── ProvisionCredentialResponse ─────────────────────────────────────────
 #   credential_id – UUID = 36 + NUL
 #   detail      – human-readable error/status string; 64 chars with headroom
 portunus.v1.ProvisionCredentialResponse.credential_id  max_size:37
 portunus.v1.ProvisionCredentialResponse.detail         max_size:64
+
+# ── SponsorDoorsRequest / SponsorDoorsResponse (PEU door picker) ────────
+#   names are cut to 32 bytes on a UTF-8 boundary by the server (+NUL);
+#   at most 32 doors: door_mask is a uint32
+portunus.v1.SponsorDoorsRequest.module_id                max_size:33
+portunus.v1.SponsorDoorsRequest.sponsor_credential_uid   max_size:10
+portunus.v1.SponsorDoorsRequest.nonce                    max_size:16
+portunus.v1.SponsorDoorsRequest.requested_at             max_size:40
+portunus.v1.SponsorDoor.name                             max_size:33
+portunus.v1.SponsorDoorsResponse.doors                   max_count:32
+portunus.v1.SponsorDoorsResponse.doors_digest            max_size:16
+portunus.v1.SponsorDoorsResponse.detail                  max_size:64
