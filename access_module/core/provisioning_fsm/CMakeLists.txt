@@ -6,7 +6,11 @@
 # dependency resolution.  This mirrors the pattern used by grpc_client.
 
 if(CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE)
-    set(_prov_srcs "src/provisioning_fsm.cpp")
+    set(_prov_srcs
+        "src/provisioning_fsm.cpp"
+        "src/door_picker.cpp"
+        "src/peu_screen.cpp"
+        "src/font8x16.cpp")
 else()
     set(_prov_srcs "")
 endif()
@@ -17,6 +21,7 @@ idf_component_register(
     REQUIRES
         portunus_interfaces
         portunus_types
+        portunus_door_list
     PRIV_REQUIRES
         event_bus
         freertos

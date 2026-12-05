@@ -47,15 +47,15 @@ extern "C" {
 
 /**
  * @brief Event bus subscriptions server_comm_init() makes: heartbeat, reader
- * fault, reader recovery, and the variant's request event (credential read
- * or provision request); access points add strike fault/recovered and door
- * opened/closed for heartbeat health. main.cpp checks the subscriber budget
+ * fault, reader recovery, and the variant's request events (credential read,
+ * or provision and sponsor door list requests); access points add strike
+ * fault/recovered and door opened/closed for heartbeat health. main.cpp checks the subscriber budget
  * against it (COMP-01); server_comm.cpp asserts it matches its list.
  */
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT
 #define SERVER_COMM_SUBSCRIPTION_COUNT 8
 #else
-#define SERVER_COMM_SUBSCRIPTION_COUNT 4
+#define SERVER_COMM_SUBSCRIPTION_COUNT 5
 #endif
 
 /**

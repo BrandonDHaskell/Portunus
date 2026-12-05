@@ -44,19 +44,28 @@ static const int POLL_TASK_PRIORITY  = 4;
 static const int FSM_EVENT_QUEUE_LEN = 8;
 static const int FSM_POLL_INTERVAL_MS = 100;
 
-static const int MFRC522_POLL_INTERVAL_MS = 250;
 static const int CARD_REREAD_DELAY_MS     = 1000;
+
+/* While the picker shows, the poll task samples the touch panel this often
+ * so a short tap is not missed; the arm button keeps its 100 ms rate, which
+ * its debounce counts samples at. */
+static const int TOUCH_POLL_INTERVAL_MS = 30;
 
 /* ── Constructor ──────────────────────────────────────────────────────────── */
 
 ProvisioningFSM::ProvisioningFSM(ICredentialReader *reader,
                                  IFeedback         *feedback,
                                  IArm              *arm,
-                                 IClock            *clock)
+                                 IClock            *clock,
+                                 IDisplay          *display,
+                                 ITouch            *touch)
     : m_reader(reader)
     , m_feedback(feedback)
     , m_arm(arm)
     , m_clock(clock)
+    , m_display(display)
+    , m_touch(touch)
+    , m_screen(nullptr)
 {}
 
 /* ── init() ───────────────────────────────────────────────────────────────── */
@@ -108,6 +117,28 @@ portunus_err_t ProvisioningFSM::init()
         ESP_LOGW(TAG, "Arm button: not present — always-armed mode");
     }
 
+    /* The screen and touch panel share the reader's SPI bus, which the
+     * reader's init() set up above. A screen without working touch still
+     * shows each step; the picker needs both. */
+    if (m_display != nullptr) {
+        portunus_err_t err = m_display->init();
+        m_has_display = (err == PORTUNUS_OK);
+        if (m_has_display) {
+            m_screen = PeuScreen(m_display);
+            ESP_LOGI(TAG, "Display: OK");
+        } else {
+            ESP_LOGW(TAG, "Display init failed (0x%" PRIx32 "), LED only", (uint32_t)err);
+        }
+    }
+    if (m_has_display && m_touch != nullptr) {
+        portunus_err_t err = m_touch->init();
+        m_has_picker = (err == PORTUNUS_OK);
+        if (!m_has_picker) {
+            ESP_LOGW(TAG, "Touch init failed (0x%" PRIx32 "), no door picker: "
+                     "sponsors hand on every door they hold", (uint32_t)err);
+        }
+    }
+
 #ifdef CONFIG_PORTUNUS_ENABLE_WIFI
     m_has_network = wifi_mgr_is_connected();
 #endif
@@ -118,8 +149,9 @@ portunus_err_t ProvisioningFSM::init()
         return PORTUNUS_ERR_QUEUE_CREATE;
     }
 
-    ESP_LOGI(TAG, "Capabilities: reader=%d feedback=%d arm=%d network=%d",
-             m_has_reader, m_has_feedback, m_has_arm, m_has_network);
+    ESP_LOGI(TAG, "Capabilities: reader=%d feedback=%d arm=%d network=%d display=%d picker=%d",
+             m_has_reader, m_has_feedback, m_has_arm, m_has_network, m_has_display,
+             m_has_picker);
 
     return PORTUNUS_OK;
 }
@@ -234,6 +266,7 @@ portunus_err_t ProvisioningFSM::stop()
     if (m_has_feedback) {
         m_feedback->indicate(feedback_type_t::NONE);
     }
+    m_screen.off();
     ESP_LOGI(TAG, "PEU FSM stopped");
     return PORTUNUS_OK;
 }
@@ -290,7 +323,13 @@ void ProvisioningFSM::poll()
     /* Delays are notification waits so stop() can cut them short. */
     while (!m_stop_requested) {
         // Always poll the arm button — it needs to fire from SLEEP to wake up.
-        if (m_has_arm && m_arm->poll_arm()) {
+        const int64_t now = m_clock->now_ms();
+        const bool arm_due = m_state != PEU_STATE_SELECT_DOORS ||
+                             now - m_last_arm_poll_ms >= FSM_POLL_INTERVAL_MS - TOUCH_POLL_INTERVAL_MS / 2;
+        if (arm_due) {
+            m_last_arm_poll_ms = now;
+        }
+        if (arm_due && m_has_arm && m_arm->poll_arm()) {
             portunus_event_t evt;
             memset(&evt, 0, sizeof(evt));
             evt.id = EVENT_ARM_REQUESTED;
@@ -319,11 +358,37 @@ void ProvisioningFSM::poll()
             }
         }
 
+        if (st == PEU_STATE_SELECT_DOORS) {
+            poll_touch();
+            (void)ulTaskNotifyTake(pdTRUE, pdMS_TO_TICKS(TOUCH_POLL_INTERVAL_MS));
+            continue;
+        }
+        (void)m_tap.feed(false);   /* a press held into the picker is not a tap */
         (void)ulTaskNotifyTake(pdTRUE, poll_interval);
     }
 
     xSemaphoreGive(m_poll_exited);
     vTaskDelete(nullptr);
+}
+
+void ProvisioningFSM::poll_touch()
+{
+    if (!m_has_picker) {
+        return;
+    }
+    touch_point_t pt{};
+    const bool pressed = m_touch->read(&pt);
+    if (!m_tap.feed(pressed)) {
+        return;
+    }
+    portunus_event_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.id                   = EVENT_TOUCH_TAP;
+    evt.payload.touch_tap.x  = pt.x;
+    evt.payload.touch_tap.y  = pt.y;
+    if (event_bus_publish(&evt) != PORTUNUS_OK) {
+        m_dropped++;   /* lost tap: logged, the sponsor taps again */
+    }
 }
 
 /* ── FSM main loop ────────────────────────────────────────────────────────── */
@@ -382,8 +447,8 @@ void ProvisioningFSM::check_dropped_events()
     ESP_LOGE(TAG, "%" PRIu32 " event(s) lost to a full queue (%" PRIu32 " since boot)",
              dropped - m_dropped_seen, dropped);
     m_dropped_seen = dropped;
-    if (m_state == PEU_STATE_CAPTURE_SEND) {
-        enter_result(feedback_type_t::PEU_RESULT_ERROR);
+    if (m_state == PEU_STATE_CAPTURE_SEND || m_state == PEU_STATE_LOAD_DOORS) {
+        enter_result(feedback_type_t::PEU_RESULT_ERROR, peu_screen_t::SERVER_ERROR);
     }
 }
 
@@ -399,6 +464,12 @@ void ProvisioningFSM::process_event(const portunus_event_t &event)
     case EVENT_PROVISION_SUCCESS:
     case EVENT_PROVISION_FAILED:
         handle_provision_result(&event.payload.provision_result);
+        break;
+    case EVENT_SPONSOR_DOORS_RESULT:
+        handle_sponsor_doors_result(&event.payload.sponsor_doors_result);
+        break;
+    case EVENT_TOUCH_TAP:
+        handle_touch_tap(&event.payload.touch_tap);
         break;
     default:
         break;
@@ -425,10 +496,21 @@ void ProvisioningFSM::check_timeout()
         cancel_flow();
         break;
 
+    case PEU_STATE_SELECT_DOORS:
+        ESP_LOGW(TAG, "No door picked within %d ms, cancelling", CONFIG_PORTUNUS_PICKER_TIMEOUT_MS);
+        cancel_flow();
+        break;
+
+    case PEU_STATE_LOAD_DOORS:
+        ESP_LOGW(TAG, "No door list after %d ms, showing error",
+                 CONFIG_PORTUNUS_PROVISION_TIMEOUT_MS);
+        enter_result(feedback_type_t::PEU_RESULT_ERROR, peu_screen_t::SERVER_ERROR);
+        break;
+
     case PEU_STATE_CAPTURE_SEND:
         ESP_LOGW(TAG, "No provisioning result after %d ms, showing error",
                  CONFIG_PORTUNUS_PROVISION_TIMEOUT_MS);
-        enter_result(feedback_type_t::PEU_RESULT_ERROR);
+        enter_result(feedback_type_t::PEU_RESULT_ERROR, peu_screen_t::SERVER_ERROR);
         break;
 
     case PEU_STATE_RESULT:
@@ -456,6 +538,8 @@ void ProvisioningFSM::handle_arm_requested()
         break;
 
     case PEU_STATE_ARMED:
+    case PEU_STATE_LOAD_DOORS:
+    case PEU_STATE_SELECT_DOORS:
     case PEU_STATE_AWAIT_NEW_CARD:
     case PEU_STATE_AWAIT_CONFIRM:
         ESP_LOGI(TAG, "Arm button (state %d) → IDLE (cancel)", (int)m_state.load());
@@ -477,7 +561,11 @@ void ProvisioningFSM::handle_credential_read(const event_credential_read_t *cred
     case PEU_STATE_ARMED:
         ESP_LOGI(TAG, "Sponsor card: id=%s", log_id);
         m_sponsor = cred->credential;
-        enter_await_new_card();
+        if (m_has_picker) {
+            enter_load_doors();
+        } else {
+            enter_await_new_card();
+        }
         return;
 
     case PEU_STATE_AWAIT_NEW_CARD:
@@ -494,7 +582,8 @@ void ProvisioningFSM::handle_credential_read(const event_credential_read_t *cred
     case PEU_STATE_AWAIT_CONFIRM:
         if (!same_card(cred->credential, m_sponsor)) {
             ESP_LOGW(TAG, "Another card (id=%s) at confirm — cancelled", log_id);
-            enter_result(feedback_type_t::PEU_RESULT_CANCELLED);
+            forget_cards();
+            enter_result(feedback_type_t::PEU_RESULT_CANCELLED, peu_screen_t::CANCELLED);
             return;
         }
         ESP_LOGI(TAG, "Sponsor confirmed — sending");
@@ -508,7 +597,7 @@ void ProvisioningFSM::handle_credential_read(const event_credential_read_t *cred
     if (!publish_sponsor_request()) {
         /* The request never left: say so now instead of waiting it out. */
         ESP_LOGE(TAG, "Sponsor request not published (event bus full)");
-        enter_result(feedback_type_t::PEU_RESULT_ERROR);
+        enter_result(feedback_type_t::PEU_RESULT_ERROR, peu_screen_t::SERVER_ERROR);
         return;
     }
     m_state = PEU_STATE_CAPTURE_SEND;
@@ -517,6 +606,77 @@ void ProvisioningFSM::handle_credential_read(const event_credential_read_t *cred
     m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_PROVISION_TIMEOUT_MS;
     if (m_has_feedback) {
         m_feedback->indicate(feedback_type_t::CARD_READ);
+    }
+    m_screen.show(peu_screen_t::SENDING);
+}
+
+void ProvisioningFSM::handle_sponsor_doors_result(const event_sponsor_doors_result_t *result)
+{
+    if (m_state != PEU_STATE_LOAD_DOORS || result->seq != m_doors_seq) {
+        return;   /* an answer to an abandoned request */
+    }
+
+    switch (result->reason) {
+    case SPONSOR_DOORS_RESULT_OK:
+        break;
+    case SPONSOR_DOORS_RESULT_UNAUTHORIZED:
+        ESP_LOGW(TAG, "Door list refused: this PEU is not commissioned as one");
+        forget_cards();
+        enter_result(feedback_type_t::PEU_RESULT_UNAUTHORIZED, peu_screen_t::NOT_SET_UP);
+        return;
+    case SPONSOR_DOORS_RESULT_SPONSOR_NOT_ACTIVE:
+        ESP_LOGW(TAG, "Door list refused: the sponsor card cannot sponsor");
+        forget_cards();
+        enter_result(feedback_type_t::PEU_RESULT_UNAUTHORIZED, peu_screen_t::NOT_SPONSOR);
+        return;
+    default:
+        ESP_LOGE(TAG, "Door list failed (%d)", (int)result->reason);
+        forget_cards();
+        enter_result(feedback_type_t::PEU_RESULT_ERROR, peu_screen_t::SERVER_ERROR);
+        return;
+    }
+
+    if (!door_list_get(result->seq, &m_doors) || m_doors.count > DOOR_LIST_MAX) {
+        ESP_LOGE(TAG, "Door list %" PRIu32 " missing from its slot", result->seq);
+        forget_cards();
+        enter_result(feedback_type_t::PEU_RESULT_ERROR, peu_screen_t::SERVER_ERROR);
+        return;
+    }
+    if (m_doors.count == 0) {
+        ESP_LOGW(TAG, "The sponsor holds no doors to hand on");
+        forget_cards();
+        enter_result(feedback_type_t::PEU_RESULT_UNAUTHORIZED, peu_screen_t::NO_DOORS);
+        return;
+    }
+    ESP_LOGI(TAG, "Door list: %u door(s)%s", (unsigned)m_doors.count,
+             m_doors.truncated ? " (more not shown)" : "");
+    enter_select_doors();
+}
+
+void ProvisioningFSM::handle_touch_tap(const event_touch_tap_t *tap)
+{
+    if (m_state != PEU_STATE_SELECT_DOORS) {
+        return;
+    }
+    switch (m_picker.tap(tap->x, tap->y)) {
+    case picker_action_t::TOGGLED:
+    case picker_action_t::PAGED:
+        /* The sponsor is still choosing: give them the full time again. */
+        m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_PICKER_TIMEOUT_MS;
+        m_screen.show_picker(m_picker, m_doors);
+        break;
+    case picker_action_t::CANCEL:
+        ESP_LOGI(TAG, "Picker cancelled");
+        forget_cards();
+        enter_result(feedback_type_t::PEU_RESULT_CANCELLED, peu_screen_t::CANCELLED);
+        break;
+    case picker_action_t::NEXT:
+        ESP_LOGI(TAG, "Doors picked: mask=0x%08" PRIx32, m_picker.mask());
+        m_has_pick = true;
+        enter_await_new_card();
+        break;
+    case picker_action_t::NONE:
+        break;
     }
 }
 
@@ -527,45 +687,66 @@ void ProvisioningFSM::handle_provision_result(const event_provision_result_t *re
     }
 
     feedback_type_t fb;
+    peu_screen_t    screen;
     switch (result->reason) {
     case PROVISION_RESULT_ENROLLED:
-        ESP_LOGI(TAG, "Enrolled: credential %s waits for a door", result->credential_id);
-        fb = feedback_type_t::PEU_RESULT_SUCCESS;
+        ESP_LOGI(TAG, "Enrolled: credential %s", result->credential_id);
+        fb     = feedback_type_t::PEU_RESULT_SUCCESS;
+        screen = peu_screen_t::DONE;
         break;
 
     case PROVISION_RESULT_REACTIVATED:
         ESP_LOGI(TAG, "Reactivated: credential %s is back", result->credential_id);
-        fb = feedback_type_t::PEU_RESULT_SUCCESS;
+        fb     = feedback_type_t::PEU_RESULT_SUCCESS;
+        screen = peu_screen_t::DONE;
         break;
 
     case PROVISION_RESULT_PENDING_CREATED:
         /* An old server that still runs the unsponsored capture path. */
         ESP_LOGI(TAG, "Capture accepted, pending admin approval (credential_id=%s)",
                  result->credential_id);
-        fb = feedback_type_t::PEU_RESULT_PENDING;
+        fb     = feedback_type_t::PEU_RESULT_PENDING;
+        screen = peu_screen_t::PENDING;
         break;
 
     case PROVISION_RESULT_DUPLICATE_ACTIVE:
     case PROVISION_RESULT_DUPLICATE_INACTIVE:
     case PROVISION_RESULT_DUPLICATE_PENDING:
         ESP_LOGW(TAG, "Provisioning DUPLICATE — detail=%s", result->detail);
-        fb = feedback_type_t::PEU_RESULT_DUPLICATE;
+        fb     = feedback_type_t::PEU_RESULT_DUPLICATE;
+        screen = peu_screen_t::DUPLICATE;
         break;
 
     case PROVISION_RESULT_UNAUTHORIZED:
     case PROVISION_RESULT_SPONSOR_NOT_ACTIVE:
     case PROVISION_RESULT_NOT_REACTIVATABLE:
         ESP_LOGW(TAG, "Provisioning refused (%d) — detail=%s", (int)result->reason, result->detail);
-        fb = feedback_type_t::PEU_RESULT_UNAUTHORIZED;
+        fb     = feedback_type_t::PEU_RESULT_UNAUTHORIZED;
+        screen = result->reason == PROVISION_RESULT_SPONSOR_NOT_ACTIVE ? peu_screen_t::NOT_SPONSOR
+                                                                       : peu_screen_t::REFUSED;
+        break;
+
+    case PROVISION_RESULT_NOT_COMMISSIONED:
+        ESP_LOGW(TAG, "Provisioning refused: the server does not know this PEU");
+        fb     = feedback_type_t::PEU_RESULT_UNAUTHORIZED;
+        screen = peu_screen_t::NOT_SET_UP;
+        break;
+
+    case PROVISION_RESULT_DOORS_CHANGED:
+        /* The sponsor's doors changed between the picker and the send. */
+        ESP_LOGW(TAG, "Provisioning refused: the sponsor's doors changed");
+        fb     = feedback_type_t::PEU_RESULT_ERROR;
+        screen = peu_screen_t::DOORS_CHANGED;
         break;
 
     default:
+        screen = peu_screen_t::SERVER_ERROR;
         ESP_LOGE(TAG, "Provisioning comm error — detail=%s", result->detail);
         fb = feedback_type_t::PEU_RESULT_ERROR;
         break;
     }
 
-    enter_result(fb);
+    enter_result(fb, screen);
 }
 
 /* ── State transitions ────────────────────────────────────────────────────── */
@@ -587,31 +768,62 @@ void ProvisioningFSM::enter_sleep()
     if (m_has_feedback) {
         m_feedback->indicate(feedback_type_t::NONE);
     }
+    m_screen.off();
     ESP_LOGI(TAG, "FSM → SLEEP");
 }
 
 void ProvisioningFSM::enter_idle()
 {
-    m_sponsor     = credential_t{};
-    m_new_card      = credential_t{};
+    forget_cards();
     m_state       = PEU_STATE_IDLE;
     m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_IDLE_TIMEOUT_MS;
     if (m_has_feedback) {
         m_feedback->indicate(feedback_type_t::PEU_IDLE);
     }
+    m_screen.show(peu_screen_t::IDLE);
     ESP_LOGI(TAG, "FSM → IDLE (idle_timeout=%dms)", CONFIG_PORTUNUS_IDLE_TIMEOUT_MS);
 }
 
 void ProvisioningFSM::enter_armed()
 {
-    m_sponsor     = credential_t{};
-    m_new_card      = credential_t{};
+    forget_cards();
     m_state       = PEU_STATE_ARMED;
     m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_ARM_TIMEOUT_MS;
     if (m_has_feedback) {
         m_feedback->indicate(feedback_type_t::PEU_ARMED_CAPTURE);
     }
+    m_screen.show(peu_screen_t::ARMED);
     ESP_LOGI(TAG, "FSM → ARMED  arm_timeout=%dms", CONFIG_PORTUNUS_ARM_TIMEOUT_MS);
+}
+
+void ProvisioningFSM::enter_load_doors()
+{
+    if (!publish_sponsor_doors_request()) {
+        ESP_LOGE(TAG, "Door list request not published (event bus full)");
+        forget_cards();
+        enter_result(feedback_type_t::PEU_RESULT_ERROR, peu_screen_t::SERVER_ERROR);
+        return;
+    }
+    m_state = PEU_STATE_LOAD_DOORS;
+    /* As for a capture: the request may be dropped or never answered. */
+    m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_PROVISION_TIMEOUT_MS;
+    if (m_has_feedback) {
+        m_feedback->indicate(feedback_type_t::CARD_READ);
+    }
+    m_screen.show(peu_screen_t::LOADING);
+    ESP_LOGI(TAG, "FSM → LOAD_DOORS (request %" PRIu32 ")", m_doors_seq);
+}
+
+void ProvisioningFSM::enter_select_doors()
+{
+    m_picker.reset(m_doors.count);
+    m_state       = PEU_STATE_SELECT_DOORS;
+    m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_PICKER_TIMEOUT_MS;
+    if (m_has_feedback) {
+        m_feedback->indicate(feedback_type_t::PEU_AWAIT_NEW_CARD);
+    }
+    m_screen.show_picker(m_picker, m_doors);
+    ESP_LOGI(TAG, "FSM → SELECT_DOORS (picker_timeout=%dms)", CONFIG_PORTUNUS_PICKER_TIMEOUT_MS);
 }
 
 void ProvisioningFSM::enter_await_new_card()
@@ -621,6 +833,7 @@ void ProvisioningFSM::enter_await_new_card()
     if (m_has_feedback) {
         m_feedback->indicate(feedback_type_t::PEU_AWAIT_NEW_CARD);
     }
+    m_screen.show(peu_screen_t::NEW_CARD);
     ESP_LOGI(TAG, "FSM → AWAIT_NEW_CARD");
 }
 
@@ -631,13 +844,13 @@ void ProvisioningFSM::enter_await_confirm()
     if (m_has_feedback) {
         m_feedback->indicate(feedback_type_t::PEU_AWAIT_CONFIRM);
     }
+    m_screen.show(peu_screen_t::CONFIRM);
     ESP_LOGI(TAG, "FSM → AWAIT_CONFIRM (sponsor scans again to send)");
 }
 
 void ProvisioningFSM::cancel_flow()
 {
-    m_sponsor = credential_t{};
-    m_new_card  = credential_t{};
+    forget_cards();
     if (m_has_arm) {
         enter_idle();
     } else {
@@ -645,13 +858,14 @@ void ProvisioningFSM::cancel_flow()
     }
 }
 
-void ProvisioningFSM::enter_result(feedback_type_t fb)
+void ProvisioningFSM::enter_result(feedback_type_t fb, peu_screen_t screen)
 {
     m_state       = PEU_STATE_RESULT;
     m_deadline_ms = m_clock->now_ms() + CONFIG_PORTUNUS_RESULT_DISPLAY_MS;
     if (m_has_feedback) {
         m_feedback->indicate(fb);
     }
+    m_screen.show(screen);
     ESP_LOGI(TAG, "FSM → RESULT (display=%dms)", CONFIG_PORTUNUS_RESULT_DISPLAY_MS);
 }
 
@@ -670,6 +884,32 @@ bool ProvisioningFSM::same_card(const credential_t &a, const credential_t &b)
 {
     return a.uid_len == b.uid_len && a.uid_len > 0 && a.uid_len <= CREDENTIAL_UID_MAX_LEN &&
            memcmp(a.uid, b.uid, a.uid_len) == 0;
+}
+
+void ProvisioningFSM::forget_cards()
+{
+    m_sponsor  = credential_t{};
+    m_new_card = credential_t{};
+    m_has_pick = false;
+    m_picker.reset(0);
+    m_doors = door_list_t{};
+}
+
+bool ProvisioningFSM::publish_sponsor_doors_request()
+{
+    portunus_event_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.id = EVENT_SPONSOR_DOORS_REQUEST;
+    event_sponsor_doors_request_t &req = evt.payload.sponsor_doors_request;
+
+    size_t n = m_sponsor.uid_len;
+    if (n > sizeof(req.sponsor_uid)) {
+        n = sizeof(req.sponsor_uid);
+    }
+    memcpy(req.sponsor_uid, m_sponsor.uid, n);
+    req.sponsor_uid_len = (uint8_t)n;
+    req.seq             = ++m_doors_seq;
+    return event_bus_publish(&evt) == PORTUNUS_OK;
 }
 
 bool ProvisioningFSM::publish_sponsor_request()
@@ -693,8 +933,14 @@ bool ProvisioningFSM::publish_sponsor_request()
     memcpy(req.sponsor_uid, m_sponsor.uid, sponsor_n);
     req.sponsor_uid_len = (uint8_t)sponsor_n;
 
-    /* The request owns the cards now; forget them here. */
-    m_sponsor = credential_t{};
-    m_new_card  = credential_t{};
+    if (m_has_pick) {
+        req.has_pick  = true;
+        req.door_mask = m_picker.mask();
+        static_assert(sizeof(req.doors_digest) == sizeof(m_doors.digest), "digest size");
+        memcpy(req.doors_digest, m_doors.digest, sizeof(req.doors_digest));
+    }
+
+    /* The request owns the cards and the pick now; forget them here. */
+    forget_cards();
     return event_bus_publish(&evt) == PORTUNUS_OK;
 }

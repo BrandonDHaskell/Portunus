@@ -11,6 +11,7 @@
 #include "mfrc522_status.hpp"
 #include "pin_config.hpp"
 #include "error_codes.hpp"
+#include "spi_bus.hpp"
 
 #include "driver/spi_master.h"
 #include "driver/gpio.h"
@@ -254,17 +255,8 @@ portunus_err_t mfrc522_init(void)
 
     /* ── SPI bus and device: initialise once, reuse on recovery calls ─────── */
     if (!s_spi_initialized) {
-        spi_bus_config_t bus_cfg = {};
-        bus_cfg.mosi_io_num     = PIN_SPI_MOSI;
-        bus_cfg.miso_io_num     = PIN_SPI_MISO;
-        bus_cfg.sclk_io_num     = PIN_SPI_SCLK;
-        bus_cfg.quadwp_io_num   = -1;
-        bus_cfg.quadhd_io_num   = -1;
-        bus_cfg.max_transfer_sz = 64;
-
-        esp_err_t ret = spi_bus_initialize(MFRC522_SPI_HOST, &bus_cfg, SPI_DMA_CH_AUTO);
-        if (ret != ESP_OK) {
-            ESP_LOGE(TAG, "SPI bus init failed: %s", esp_err_to_name(ret));
+        /* The bus is shared with the PEU screen and touch panel. */
+        if (portunus_spi_bus_init() != PORTUNUS_OK) {
             return PORTUNUS_ERR_SPI_INIT;
         }
 
@@ -274,10 +266,9 @@ portunus_err_t mfrc522_init(void)
         dev_cfg.spics_io_num   = PIN_MFRC522_CS;
         dev_cfg.queue_size     = 4;
 
-        ret = spi_bus_add_device(MFRC522_SPI_HOST, &dev_cfg, &s_spi_handle);
+        const esp_err_t ret = spi_bus_add_device(MFRC522_SPI_HOST, &dev_cfg, &s_spi_handle);
         if (ret != ESP_OK) {
             ESP_LOGE(TAG, "SPI add device failed: %s", esp_err_to_name(ret));
-            spi_bus_free(MFRC522_SPI_HOST);
             return PORTUNUS_ERR_SPI_INIT;
         }
 

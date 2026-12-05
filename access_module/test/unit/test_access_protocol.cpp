@@ -369,9 +369,82 @@ void test_provision_status_mapping(void) {
     TEST_ASSERT_EQUAL(PROVISION_RESULT_REACTIVATED,        proto_provision_reason(9));
     TEST_ASSERT_EQUAL(PROVISION_RESULT_SPONSOR_NOT_ACTIVE, proto_provision_reason(10));
     TEST_ASSERT_EQUAL(PROVISION_RESULT_NOT_REACTIVATABLE,  proto_provision_reason(11));
-    for (const int s : {0, 1, 6, 12, -1, 99}) {
+    TEST_ASSERT_EQUAL(PROVISION_RESULT_DOORS_CHANGED,      proto_provision_reason(12));
+    for (const int s : {0, 1, 6, 13, -1, 99}) {
         TEST_ASSERT_EQUAL(PROVISION_RESULT_COMM_ERROR, proto_provision_reason(s));
     }
+}
+
+void test_sponsor_doors_status_mapping(void) {
+    TEST_ASSERT_EQUAL(SPONSOR_DOORS_RESULT_OK,                 proto_sponsor_doors_reason(1));
+    TEST_ASSERT_EQUAL(SPONSOR_DOORS_RESULT_UNAUTHORIZED,       proto_sponsor_doors_reason(2));
+    TEST_ASSERT_EQUAL(SPONSOR_DOORS_RESULT_SPONSOR_NOT_ACTIVE, proto_sponsor_doors_reason(3));
+    for (const int s : {0, 4, -1, 99}) {
+        TEST_ASSERT_EQUAL(SPONSOR_DOORS_RESULT_COMM_ERROR, proto_sponsor_doors_reason(s));
+    }
+}
+
+/* ── Door list signature (PEU door picker) ────────────────────────────────── */
+
+static const uint8_t DIGEST[16] = {0x00, 0x11, 0x22, 0x33, 0x44, 0x55, 0x66, 0x77,
+                                   0x88, 0x99, 0xaa, 0xbb, 0xcc, 0xdd, 0xee, 0xff};
+static const char *const DOORS[] = {"Front", "Workshop", "Server-room"};
+
+/* The signature the server would send for this door list. */
+static std::string doors_sig(const char *nonce, int status, bool truncated,
+                             const char *const *names, size_t count) {
+    static char proj[PROTO_SPONSOR_DOORS_RESP_CAP];
+    TEST_ASSERT_TRUE(sponsor_doors_response_projection(proj, sizeof proj, MODULE, nonce, status, DIGEST,
+                                                       sizeof DIGEST, truncated, names, count));
+    char sig[PROTO_HMAC_HEX_CHARS + 1];
+    TEST_ASSERT_TRUE(fake_hmac(reinterpret_cast<const uint8_t *>(proj), strlen(proj), sig, nullptr));
+    return sig;
+}
+
+static const char *check_doors(const std::string &sig, const char *nonce, int status, bool truncated,
+                               const char *const *names, size_t count) {
+    return sponsor_doors_check_response_sig(fake_hmac, nullptr, sig.c_str(), MODULE, nonce, status,
+                                            DIGEST, sizeof DIGEST, truncated, names, count);
+}
+
+/* A signed list verifies; anything the server did not sign does not: a
+ * renamed, dropped or added door, another status, the truncated flag, or a
+ * list for another request. */
+void test_door_list_signature(void) {
+    const std::string sig = doors_sig(NONCE, 1, false, DOORS, 3);
+    TEST_ASSERT_NULL(check_doors(sig, NONCE, 1, false, DOORS, 3));
+
+    static const char *const renamed[] = {"Front", "Workshop", "Vault"};
+    TEST_ASSERT_EQUAL_STRING("invalid_response_sig", check_doors(sig, NONCE, 1, false, renamed, 3));
+    TEST_ASSERT_EQUAL_STRING("invalid_response_sig", check_doors(sig, NONCE, 1, false, DOORS, 2));
+    static const char *const added[] = {"Front", "Workshop", "Server-room", "Vault"};
+    TEST_ASSERT_EQUAL_STRING("invalid_response_sig", check_doors(sig, NONCE, 1, false, added, 4));
+    TEST_ASSERT_EQUAL_STRING("invalid_response_sig", check_doors(sig, NONCE, 3, false, DOORS, 3));
+    TEST_ASSERT_EQUAL_STRING("invalid_response_sig", check_doors(sig, NONCE, 1, true, DOORS, 3));
+    TEST_ASSERT_EQUAL_STRING("invalid_response_sig",
+                             check_doors(sig, "ffffffffffffffffffffffffffffffff", 1, false, DOORS, 3));
+
+    TEST_ASSERT_EQUAL_STRING("missing_response_sig", check_doors("", NONCE, 1, false, DOORS, 3));
+    TEST_ASSERT_EQUAL_STRING("missing_response_sig",
+        sponsor_doors_check_response_sig(fake_hmac, nullptr, nullptr, MODULE, NONCE, 1, DIGEST,
+                                         sizeof DIGEST, false, DOORS, 3));
+    g_hmac_fails = true;
+    TEST_ASSERT_EQUAL_STRING("sig_compute_error", check_doors(sig, NONCE, 1, false, DOORS, 3));
+    g_hmac_fails = false;
+}
+
+/* The longest list Nanopb allows (32 names of 32 bytes) still projects, so
+ * a full list is verified rather than refused. */
+void test_door_list_signature_full_list(void) {
+    static char names[32][33];
+    const char *ptrs[32];
+    for (int i = 0; i < 32; ++i) {
+        memset(names[i], 'a' + (i % 26), 32);
+        names[i][32] = '\0';
+        ptrs[i] = names[i];
+    }
+    const std::string sig = doors_sig(NONCE, 1, true, ptrs, 32);
+    TEST_ASSERT_NULL(check_doors(sig, NONCE, 1, true, ptrs, 32));
 }
 
 /* ── Wire timestamps ──────────────────────────────────────────────────────── */
@@ -516,6 +589,9 @@ int main(void) {
     RUN_TEST(test_hmac_failure_denies);
     RUN_TEST(test_fill_decision);
     RUN_TEST(test_provision_status_mapping);
+    RUN_TEST(test_sponsor_doors_status_mapping);
+    RUN_TEST(test_door_list_signature);
+    RUN_TEST(test_door_list_signature_full_list);
     RUN_TEST(test_parse_server_time);
     RUN_TEST(test_parse_rejects_malformed);
     RUN_TEST(test_parse_matches_timegm_every_day);

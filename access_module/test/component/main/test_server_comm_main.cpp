@@ -18,6 +18,7 @@
 #include "error_codes.hpp"
 #include "event_types.hpp"
 #include "credential_types.h"
+#include "door_list.hpp"
 #include "sdkconfig.h"
 
 #include "grpc_client_fake.hpp"
@@ -42,6 +43,9 @@
 static const char *HEARTBEAT_RPC = "/portunus.v1.PortunusService/SendHeartbeat";
 static const char *ACCESS_RPC    = "/portunus.v1.PortunusService/RequestAccess";
 static const char *PROVISION_RPC = "/portunus.v1.PortunusService/ProvisionCredential";
+#ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
+static const char *DOORS_RPC     = "/portunus.v1.PortunusService/ListSponsorDoors";
+#endif
 
 /* The shared vector file's key, so PROTO-19 can compare signatures with it. */
 static const char *SECRET = "portunus-test-vector-key-not-a-secret";
@@ -106,7 +110,7 @@ static std::string hmac_hex(const std::string &data, const char *key = SECRET) {
 
 template <typename Msg>
 static std::vector<uint8_t> encode(const pb_msgdesc_t *fields, const Msg &msg) {
-    std::vector<uint8_t> buf(256);
+    std::vector<uint8_t> buf(2048);   /* a full door list is about 1.2 KB */
     pb_ostream_t os = pb_ostream_from_buffer(buf.data(), buf.size());
     TEST_ASSERT_TRUE(pb_encode(&os, fields, &msg));
     buf.resize(os.bytes_written);
@@ -237,6 +241,7 @@ void test_subscriptions(void) {
     TEST_ASSERT_EQUAL_size_t(1, event_bus_fake_subscribers_for(EVENT_DOOR_CLOSED));
 #else
     TEST_ASSERT_EQUAL_size_t(1, event_bus_fake_subscribers_for(EVENT_PROVISION_REQUEST));
+    TEST_ASSERT_EQUAL_size_t(1, event_bus_fake_subscribers_for(EVENT_SPONSOR_DOORS_REQUEST));
     TEST_ASSERT_EQUAL_size_t(0, event_bus_fake_subscribers_for(EVENT_CREDENTIAL_READ));
 #endif
 }
@@ -420,6 +425,7 @@ void test_rpc_paths_match_proto(void) {
     TEST_ASSERT_EQUAL_STRING(rpc_path("RequestAccess").c_str(), ACCESS_RPC);
 #else
     TEST_ASSERT_EQUAL_STRING(rpc_path("ProvisionCredential").c_str(), PROVISION_RPC);
+    TEST_ASSERT_EQUAL_STRING(rpc_path("ListSponsorDoors").c_str(), DOORS_RPC);
 #endif
 }
 
@@ -505,6 +511,13 @@ void test_stalled_comm_task_restarts(void) {
 
 /* ── Access point ─────────────────────────────────────────────────────────── */
 
+/* Answer one heartbeat so requests carry requested_at. */
+static void sync_clock(void) {
+    grpc_fake_push_reply(HEARTBEAT_RPC, heartbeat_reply("2026-01-02T03:04:05Z"));
+    publish_heartbeat(0);
+    TEST_ASSERT_TRUE(wait_for([] { return server_comm_clock_synced(); }));
+}
+
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT
 
 /* Every decision must name the read it answers, or the FSM ignores it
@@ -521,12 +534,6 @@ static void publish_card(void) {
 }
 
 /* Card read on a synced clock, so the only RPC is RequestAccess. */
-static void sync_clock(void) {
-    grpc_fake_push_reply(HEARTBEAT_RPC, heartbeat_reply("2026-01-02T03:04:05Z"));
-    publish_heartbeat(0);
-    TEST_ASSERT_TRUE(wait_for([] { return server_comm_clock_synced(); }));
-}
-
 static void assert_denied(const portunus_event_t &e, const char *reason) {
     TEST_ASSERT_EQUAL(EVENT_ACCESS_DENIED, e.id);
     TEST_ASSERT_EQUAL_STRING(reason, e.payload.access_decision.reason);
@@ -935,6 +942,240 @@ void test_provision_round_trip(void) {
     TEST_ASSERT_EQUAL(PROVISION_RESULT_COMM_ERROR, e.payload.provision_result.reason);
 }
 
+
+/* ── Sponsor door list (PEU door picker, audit Q12) ───────────────────────── */
+
+static const uint8_t DOORS_DIGEST[16] = {0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8,
+                                         0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0};
+
+static void publish_doors_request(uint32_t seq) {
+    portunus_event_t e;
+    memset(&e, 0, sizeof e);
+    e.id = EVENT_SPONSOR_DOORS_REQUEST;
+    memcpy(e.payload.sponsor_doors_request.sponsor_uid, SPONSOR_UID, sizeof SPONSOR_UID);
+    e.payload.sponsor_doors_request.sponsor_uid_len = sizeof SPONSOR_UID;
+    e.payload.sponsor_doors_request.seq = seq;
+    event_bus_publish(&e);
+}
+
+static portunus_v1_SponsorDoorsRequest decode_doors(const grpc_fake_call &call) {
+    portunus_v1_SponsorDoorsRequest req = portunus_v1_SponsorDoorsRequest_init_zero;
+    pb_istream_t is = pb_istream_from_buffer(call.request.data(), call.request.size());
+    TEST_ASSERT_TRUE(pb_decode(&is, portunus_v1_SponsorDoorsRequest_fields, &req));
+    return req;
+}
+
+/* Answers ListSponsorDoors as the server would, signing over the request's
+ * nonce; WRONG signs a different list than it sends. */
+static grpc_fake_responder doors_responder(int status, std::vector<std::string> names,
+                                           bool with_digest, Sig sig) {
+    return [status, names, with_digest, sig](const grpc_fake_call &call) {
+        portunus_v1_SponsorDoorsRequest req = portunus_v1_SponsorDoorsRequest_init_zero;
+        pb_istream_t is = pb_istream_from_buffer(call.request.data(), call.request.size());
+        pb_decode(&is, portunus_v1_SponsorDoorsRequest_fields, &req);
+
+        portunus_v1_SponsorDoorsResponse r = portunus_v1_SponsorDoorsResponse_init_zero;
+        r.known  = true;
+        r.status = static_cast<portunus_v1_SponsorDoorsStatus>(status);
+        r.doors_count = static_cast<pb_size_t>(names.size());
+        for (size_t i = 0; i < names.size(); ++i) {
+            snprintf(r.doors[i].name, sizeof r.doors[i].name, "%s", names[i].c_str());
+        }
+        if (with_digest) {
+            r.doors_digest.size = sizeof DOORS_DIGEST;
+            memcpy(r.doors_digest.bytes, DOORS_DIGEST, sizeof DOORS_DIGEST);
+        }
+        grpc_fake_reply reply;
+        reply.body = encode(portunus_v1_SponsorDoorsResponse_fields, r);
+
+        char nonce_hex[33];
+        proto_hex_lower(req.nonce.bytes, req.nonce.size, nonce_hex, sizeof nonce_hex);
+        std::vector<std::string> signed_names = names;
+        if (sig == Sig::WRONG) signed_names.push_back("Vault");
+        std::vector<const char *> ptrs;
+        for (const std::string &n : signed_names) ptrs.push_back(n.c_str());
+        static char proj[PROTO_SPONSOR_DOORS_RESP_CAP];
+        sponsor_doors_response_projection(proj, sizeof proj, req.module_id, nonce_hex, status,
+                                          r.doors_digest.bytes, r.doors_digest.size, false,
+                                          ptrs.data(), ptrs.size());
+        if (sig != Sig::MISSING) reply.sig = hmac_hex(proj);
+        return reply;
+    };
+}
+
+static event_sponsor_doors_result_t wait_doors_result(void) {
+    TEST_ASSERT_TRUE_MESSAGE(wait_for([] {
+        return event_bus_fake_count_of(EVENT_SPONSOR_DOORS_RESULT) >= 1;
+    }), "no door list result published");
+    portunus_event_t e;
+    for (size_t i = 0; event_bus_fake_copy(i, &e); ++i) {
+        if (e.id == EVENT_SPONSOR_DOORS_RESULT) return e.payload.sponsor_doors_result;
+    }
+    TEST_FAIL();
+    return {};
+}
+
+/* A signed list reaches the picker: the request carries the sponsor's raw
+ * UID, a fresh nonce and its signature; the names and digest land in the
+ * door_list slot under the request's seq. */
+void test_door_list_round_trip(void) {
+    door_list_clear();
+    TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
+    sync_clock();
+    grpc_fake_push_responder(DOORS_RPC, doors_responder(1, {"Front", "Workshop", "Server-room"},
+                                                        true, Sig::VALID));
+    publish_doors_request(7);
+    const event_sponsor_doors_result_t res = wait_doors_result();
+    TEST_ASSERT_EQUAL_UINT32(7, res.seq);
+    TEST_ASSERT_EQUAL(SPONSOR_DOORS_RESULT_OK, res.reason);
+    TEST_ASSERT_EQUAL_UINT8(3, res.count);
+
+    door_list_t list{};
+    TEST_ASSERT_TRUE(door_list_get(7, &list));
+    TEST_ASSERT_EQUAL_UINT8(3, list.count);
+    TEST_ASSERT_EQUAL_STRING("Front", list.names[0]);
+    TEST_ASSERT_EQUAL_STRING("Server-room", list.names[2]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(DOORS_DIGEST, list.digest, sizeof DOORS_DIGEST);
+
+    const std::vector<grpc_fake_call> calls = calls_to(DOORS_RPC);
+    TEST_ASSERT_EQUAL_size_t(1, calls.size());
+    const portunus_v1_SponsorDoorsRequest req = decode_doors(calls[0]);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(SPONSOR_UID, req.sponsor_credential_uid.bytes, sizeof SPONSOR_UID);
+    TEST_ASSERT_EQUAL_size_t(16, req.nonce.size);
+    TEST_ASSERT_NOT_EQUAL(0, strlen(req.requested_at));
+    char nonce_hex[33];
+    TEST_ASSERT_TRUE(proto_hex_lower(req.nonce.bytes, req.nonce.size, nonce_hex, sizeof nonce_hex));
+    const std::string proj = std::string("sponsor_doors|door-001|045a5a01|") + nonce_hex + "|" + req.requested_at;
+    TEST_ASSERT_EQUAL_STRING(hmac_hex(proj).c_str(), calls[0].sig.c_str());
+}
+
+/* A list the server did not sign never reaches the picker: a missing
+ * signature, or one over a different list, is a COMM_ERROR and the slot
+ * stays empty. */
+void test_door_list_needs_signature(void) {
+    for (const Sig sig : {Sig::MISSING, Sig::WRONG}) {
+        tearDown();
+        setUp();
+        door_list_clear();
+        TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
+        sync_clock();
+        grpc_fake_push_responder(DOORS_RPC, doors_responder(1, {"Front"}, true, sig));
+        publish_doors_request(9);
+        const event_sponsor_doors_result_t res = wait_doors_result();
+        TEST_ASSERT_EQUAL(SPONSOR_DOORS_RESULT_COMM_ERROR, res.reason);
+        door_list_t list{};
+        TEST_ASSERT_FALSE(door_list_get(9, &list));
+    }
+}
+
+/* Refusals keep their reason; an OK list without a digest cannot be picked
+ * from; no reply at all is a COMM_ERROR. */
+void test_door_list_refusals(void) {
+    struct Case { int status; bool digest; bool scripted; sponsor_doors_result_reason_t want; };
+    const Case cases[] = {
+        {3, false, true,  SPONSOR_DOORS_RESULT_SPONSOR_NOT_ACTIVE},
+        {2, false, true,  SPONSOR_DOORS_RESULT_UNAUTHORIZED},
+        {0, false, true,  SPONSOR_DOORS_RESULT_COMM_ERROR},
+        {1, false, true,  SPONSOR_DOORS_RESULT_COMM_ERROR},
+        {1, true,  false, SPONSOR_DOORS_RESULT_COMM_ERROR},
+    };
+    for (const Case &c : cases) {
+        tearDown();
+        setUp();
+        TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
+        sync_clock();
+        if (c.scripted) {
+            grpc_fake_push_responder(DOORS_RPC, doors_responder(c.status, {}, c.digest, Sig::VALID));
+        }
+        publish_doors_request(3);
+        TEST_ASSERT_EQUAL(c.want, wait_doors_result().reason);
+    }
+}
+
+/* Offline, a door list request is answered at once with COMM_ERROR. */
+void test_offline_door_list_fails_fast(void) {
+    TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
+    wifi_mgr_fake_set_connected(false);
+    publish_doors_request(4);
+    const event_sponsor_doors_result_t res = wait_doors_result();
+    TEST_ASSERT_EQUAL_UINT32(4, res.seq);
+    TEST_ASSERT_EQUAL(SPONSOR_DOORS_RESULT_COMM_ERROR, res.reason);
+    TEST_ASSERT_EQUAL_size_t(0, grpc_fake_call_count());
+}
+
+/* A provision request with a pick carries the mask and digest, and signs
+ * the pick projection, so neither can be changed on the way. */
+void test_provision_carries_pick(void) {
+    TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
+    sync_clock();
+    portunus_event_t e;
+    memset(&e, 0, sizeof e);
+    e.id = EVENT_PROVISION_REQUEST;
+    memcpy(e.payload.provision_request.credential_uid, CARD.uid, CARD.uid_len);
+    e.payload.provision_request.credential_uid_len = CARD.uid_len;
+    memcpy(e.payload.provision_request.sponsor_uid, SPONSOR_UID, sizeof SPONSOR_UID);
+    e.payload.provision_request.sponsor_uid_len = sizeof SPONSOR_UID;
+    e.payload.provision_request.has_pick  = true;
+    e.payload.provision_request.door_mask = 0x5;
+    memcpy(e.payload.provision_request.doors_digest, DOORS_DIGEST, sizeof DOORS_DIGEST);
+    event_bus_publish(&e);
+    (void)wait_provision_result();
+
+    const std::vector<grpc_fake_call> calls = calls_to(PROVISION_RPC);
+    TEST_ASSERT_EQUAL_size_t(1, calls.size());
+    const portunus_v1_ProvisionCredentialRequest req = decode_provision(calls[0]);
+    TEST_ASSERT_EQUAL_HEX32(0x5, req.door_mask);
+    TEST_ASSERT_EQUAL_size_t(sizeof DOORS_DIGEST, req.doors_digest.size);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(DOORS_DIGEST, req.doors_digest.bytes, sizeof DOORS_DIGEST);
+    char nonce_hex[33];
+    TEST_ASSERT_TRUE(proto_hex_lower(req.nonce.bytes, req.nonce.size, nonce_hex, sizeof nonce_hex));
+    const std::string proj = std::string("provision|door-001|045a5a01|04a32b1c|") + nonce_hex + "|" +
+                             req.requested_at + "|5|d1d2d3d4d5d6d7d8d9dadbdcdddedfe0";
+    TEST_ASSERT_EQUAL_STRING(hmac_hex(proj).c_str(), calls[0].sig.c_str());
+}
+
+/* GRPC-OPS-01: the server answers an unknown module NOT_FOUND on both
+ * calls; the console reads it as "not commissioned", not a comm error. */
+void test_unknown_module_is_not_commissioned(void) {
+    TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
+    grpc_fake_reply nf;
+    nf.status = 5;   /* NOT_FOUND */
+    grpc_fake_push_reply(PROVISION_RPC, nf);
+    publish_provision_request();
+    portunus_event_t e = wait_provision_result();
+    TEST_ASSERT_EQUAL(EVENT_PROVISION_FAILED, e.id);
+    TEST_ASSERT_EQUAL(PROVISION_RESULT_NOT_COMMISSIONED, e.payload.provision_result.reason);
+
+    grpc_fake_push_reply(DOORS_RPC, nf);
+    publish_doors_request(11);
+    TEST_ASSERT_EQUAL(SPONSOR_DOORS_RESULT_UNAUTHORIZED, wait_doors_result().reason);
+
+    /* Any other non-OK status stays a comm error. */
+    tearDown();
+    setUp();
+    TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
+    grpc_fake_reply bad;
+    bad.status = 7;  /* PERMISSION_DENIED */
+    grpc_fake_push_reply(PROVISION_RPC, bad);
+    publish_provision_request();
+    e = wait_provision_result();
+    TEST_ASSERT_EQUAL(PROVISION_RESULT_COMM_ERROR, e.payload.provision_result.reason);
+}
+
+/* The server's DOORS_CHANGED reaches the console as its own reason. */
+void test_provision_doors_changed(void) {
+    TEST_ASSERT_EQUAL(PORTUNUS_OK, start());
+    portunus_v1_ProvisionCredentialResponse r = portunus_v1_ProvisionCredentialResponse_init_zero;
+    r.status = portunus_v1_ProvisionStatus_PROVISION_STATUS_DOORS_CHANGED;
+    grpc_fake_reply reply;
+    reply.body = encode(portunus_v1_ProvisionCredentialResponse_fields, r);
+    grpc_fake_push_reply(PROVISION_RPC, reply);
+    publish_provision_request();
+    const portunus_event_t e = wait_provision_result();
+    TEST_ASSERT_EQUAL(EVENT_PROVISION_FAILED, e.id);
+    TEST_ASSERT_EQUAL(PROVISION_RESULT_DOORS_CHANGED, e.payload.provision_result.reason);
+}
+
 #endif /* CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE */
 
 extern "C" void app_main(void) {
@@ -974,6 +1215,13 @@ extern "C" void app_main(void) {
     RUN_TEST(test_full_queue_fails_provision_fast);
     RUN_TEST(test_deinit_fails_queued_provisions);
     RUN_TEST(test_provision_round_trip);
+    RUN_TEST(test_door_list_round_trip);
+    RUN_TEST(test_door_list_needs_signature);
+    RUN_TEST(test_door_list_refusals);
+    RUN_TEST(test_offline_door_list_fails_fast);
+    RUN_TEST(test_provision_carries_pick);
+    RUN_TEST(test_provision_doors_changed);
+    RUN_TEST(test_unknown_module_is_not_commissioned);
 #endif
     exit(UNITY_END());
 }

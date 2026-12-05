@@ -18,4 +18,6 @@ idf_component_register(
         portunus_config
         portunus_types
         driver
+    PRIV_REQUIRES
+        spi_bus
 )

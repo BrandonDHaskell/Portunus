@@ -15,28 +15,37 @@
 #include "provisioning_fsm.hpp"
 #include "event_bus.hpp"
 #include "error_codes.hpp"
+#include "door_list.hpp"
+#include "door_picker.hpp"
 #include "event_types.hpp"
 #include "sdkconfig.h"
 
 #include "../support/fake_arm.hpp"
 #include "../support/fake_clock.hpp"
 #include "../support/fake_credential_reader.hpp"
+#include "../support/fake_display.hpp"
 #include "../support/fake_feedback.hpp"
+#include "../support/fake_touch.hpp"
 #include "../support/provisioning_fsm_test_fixture.hpp"
 #include "../components/event_bus/include/event_bus_fake.hpp"
 
+#include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#include <iterator>
 
 static constexpr int64_t IDLE_MS    = CONFIG_PORTUNUS_IDLE_TIMEOUT_MS;
 static constexpr int64_t ARM_MS     = CONFIG_PORTUNUS_ARM_TIMEOUT_MS;
 static constexpr int64_t RESULT_MS  = CONFIG_PORTUNUS_RESULT_DISPLAY_MS;
 static constexpr int64_t PROV_MS    = CONFIG_PORTUNUS_PROVISION_TIMEOUT_MS;
+static constexpr int64_t PICK_MS    = CONFIG_PORTUNUS_PICKER_TIMEOUT_MS;
 static constexpr int64_t T_START    = 1000;
 
 void setUp(void) {
     event_bus_fake_reset();
     event_bus_init();
+    door_list_clear();
 }
 
 void tearDown(void) {}
@@ -114,6 +123,92 @@ static void to_capture_send(Rig &r) {
     to_await_confirm(r);
     r.fix.inject(sponsor_card());
     TEST_ASSERT_EQUAL(PEU_STATE_CAPTURE_SEND, r.fsm.state());
+}
+
+/* ── Door picker rig and helpers (audit Q12) ──────────────────────────────── */
+
+/* A PEU with a screen and touch panel, and no arm button unless asked. */
+struct PickerRig {
+    FakeCredentialReader       reader;
+    FakeFeedback               feedback;
+    FakeArm                    arm;
+    FakeClock                  clock;
+    FakeDisplay                display;
+    FakeTouch                  touch;
+    ProvisioningFSM            fsm;
+    ProvisioningFSMTestFixture fix;
+
+    explicit PickerRig(bool with_arm = false)
+        : fsm(&reader, &feedback, with_arm ? &arm : nullptr, &clock, &display, &touch), fix(fsm) {
+        clock.set(T_START);
+    }
+
+    void start() {
+        TEST_ASSERT_EQUAL(PORTUNUS_OK, fsm.init());
+        fix.enter_initial_state();
+    }
+};
+
+static const uint8_t DIGEST[16] = {0xd1, 0xd2, 0xd3, 0xd4, 0xd5, 0xd6, 0xd7, 0xd8,
+                                   0xd9, 0xda, 0xdb, 0xdc, 0xdd, 0xde, 0xdf, 0xe0};
+
+/* The last door list request published, which the test then answers. */
+static event_sponsor_doors_request_t last_doors_request(void) {
+    event_sponsor_doors_request_t out{};
+    portunus_event_t e;
+    for (size_t i = 0; event_bus_fake_copy(i, &e); ++i) {
+        if (e.id == EVENT_SPONSOR_DOORS_REQUEST) out = e.payload.sponsor_doors_request;
+    }
+    return out;
+}
+
+static portunus_event_t doors_result(uint32_t seq, sponsor_doors_result_reason_t reason, uint8_t count) {
+    portunus_event_t e;
+    memset(&e, 0, sizeof e);
+    e.id = EVENT_SPONSOR_DOORS_RESULT;
+    e.payload.sponsor_doors_result.seq    = seq;
+    e.payload.sponsor_doors_result.reason = reason;
+    e.payload.sponsor_doors_result.count  = count;
+    return e;
+}
+
+/* What server_comm does for a good reply: the list in the slot, then OK. */
+template <typename R>
+static void answer_doors(R &r, uint8_t count) {
+    const uint32_t seq = last_doors_request().seq;
+    door_list_t list{};
+    list.seq   = seq;
+    list.count = count;
+    memcpy(list.digest, DIGEST, sizeof DIGEST);
+    for (uint8_t i = 0; i < count; ++i) snprintf(list.names[i], sizeof list.names[i], "Door %u", i);
+    door_list_put(list);
+    r.fix.inject(doors_result(seq, SPONSOR_DOORS_RESULT_OK, count));
+}
+
+static portunus_event_t tap(uint16_t x, uint16_t y) {
+    portunus_event_t e;
+    memset(&e, 0, sizeof e);
+    e.id = EVENT_TOUCH_TAP;
+    e.payload.touch_tap.x = x;
+    e.payload.touch_tap.y = y;
+    return e;
+}
+
+static portunus_event_t tap_row(uint8_t row) {
+    return tap(100, static_cast<uint16_t>(picker_layout::kHeaderH + row * picker_layout::kRowH + 10));
+}
+
+static portunus_event_t tap_button(picker_button_t b) {
+    return tap(static_cast<uint16_t>(static_cast<int>(b) * picker_layout::kButtonW + 20),
+               static_cast<uint16_t>(picker_layout::kButtonsY + 10));
+}
+
+static const portunus_event_t *find_event(portunus_event_id_t id) {
+    for (size_t i = 0; i < event_bus_fake_count(); ++i) {
+        const portunus_event_t *e = event_bus_fake_at(i);
+        if (e != nullptr && e->id == id) return e;
+    }
+    return nullptr;
 }
 
 /* ── Tests ────────────────────────────────────────────────────────────────── */
@@ -499,7 +594,7 @@ void test_start_stop_restart(void) {
 
     TEST_ASSERT_EQUAL(PORTUNUS_OK, fsm.init());
     TEST_ASSERT_EQUAL(PORTUNUS_OK, fsm.start());
-    TEST_ASSERT_EQUAL_size_t(4, event_bus_fake_subscriber_count());
+    TEST_ASSERT_EQUAL_size_t(std::size(ProvisioningFSM::kSubscribedEvents), event_bus_fake_subscriber_count());
     TEST_ASSERT_EQUAL(PEU_STATE_IDLE, fsm.state());
     TEST_ASSERT_EQUAL(PORTUNUS_ERR_ALREADY_INIT, fsm.start());
     vTaskDelay(pdMS_TO_TICKS(100));
@@ -512,9 +607,291 @@ void test_start_stop_restart(void) {
     TEST_ASSERT_EQUAL(PORTUNUS_OK, fsm.stop());
 
     TEST_ASSERT_EQUAL(PORTUNUS_OK, fsm.start());
-    TEST_ASSERT_EQUAL_size_t(4, event_bus_fake_subscriber_count());
+    TEST_ASSERT_EQUAL_size_t(std::size(ProvisioningFSM::kSubscribedEvents), event_bus_fake_subscriber_count());
     TEST_ASSERT_EQUAL(feedback_type_t::PEU_IDLE, feedback.last());
     TEST_ASSERT_EQUAL(PORTUNUS_OK, fsm.stop());
+}
+
+/* Sponsor scanned and the list answered: now in SELECT_DOORS. */
+static void to_select_doors(PickerRig &r, uint8_t count = 3) {
+    if (r.fsm.state() != PEU_STATE_ARMED) r.fix.inject(make_arm());
+    r.fix.inject(sponsor_card());
+    TEST_ASSERT_EQUAL(PEU_STATE_LOAD_DOORS, r.fsm.state());
+    answer_doors(r, count);
+    TEST_ASSERT_EQUAL(PEU_STATE_SELECT_DOORS, r.fsm.state());
+}
+
+/* ── Door picker tests (audit Q12) ────────────────────────────────────────── */
+
+/* PEU-30: the sponsor's scan asks for their doors; they tick rows 0 and 2
+ * and press Next; the new card and the confirm scan then send one request
+ * carrying exactly those rows and the list's digest. */
+void test_picker_flow_sends_the_pick(void) {
+    PickerRig r;
+    r.start();
+    TEST_ASSERT_TRUE(r.display.on);
+    r.fix.inject(sponsor_card());
+    TEST_ASSERT_EQUAL(PEU_STATE_LOAD_DOORS, r.fsm.state());
+    TEST_ASSERT_EQUAL(feedback_type_t::CARD_READ, r.feedback.last());
+    TEST_ASSERT_EQUAL_INT64(r.clock.now_ms() + PROV_MS, r.fix.deadline());
+    const event_sponsor_doors_request_t q = last_doors_request();
+    TEST_ASSERT_EQUAL_UINT8(sizeof SPONSOR, q.sponsor_uid_len);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(SPONSOR, q.sponsor_uid, sizeof SPONSOR);
+    TEST_ASSERT_NOT_EQUAL(0, q.seq);
+
+    answer_doors(r, 3);
+    TEST_ASSERT_EQUAL(PEU_STATE_SELECT_DOORS, r.fsm.state());
+    TEST_ASSERT_EQUAL_INT64(r.clock.now_ms() + PICK_MS, r.fix.deadline());
+    r.fix.inject(tap_button(picker_button_t::NEXT));         /* nothing ticked yet */
+    TEST_ASSERT_EQUAL(PEU_STATE_SELECT_DOORS, r.fsm.state());
+    r.fix.inject(tap_row(0));
+    r.fix.inject(tap_row(2));
+    r.fix.inject(tap_button(picker_button_t::NEXT));
+    TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_NEW_CARD, r.fsm.state());
+
+    r.fix.inject(make_card());
+    r.fix.inject(sponsor_card());
+    TEST_ASSERT_EQUAL(PEU_STATE_CAPTURE_SEND, r.fsm.state());
+    const portunus_event_t *req = find_event(EVENT_PROVISION_REQUEST);
+    TEST_ASSERT_NOT_NULL(req);
+    TEST_ASSERT_TRUE(req->payload.provision_request.has_pick);
+    TEST_ASSERT_EQUAL_HEX32(0x5, req->payload.provision_request.door_mask);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(DIGEST, req->payload.provision_request.doors_digest, sizeof DIGEST);
+    TEST_ASSERT_EQUAL_HEX8_ARRAY(UID7, req->payload.provision_request.credential_uid, sizeof UID7);
+}
+
+/* Sponsor, new card, confirm on a PEU with no picker step: the request
+ * must carry no pick. */
+static void assert_copy_all_flow(ProvisioningFSM &fsm, ProvisioningFSMTestFixture &fix) {
+    fix.inject(sponsor_card());
+    TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_NEW_CARD, fsm.state());
+    TEST_ASSERT_EQUAL_size_t(0, event_bus_fake_count_of(EVENT_SPONSOR_DOORS_REQUEST));
+    fix.inject(make_card());
+    fix.inject(sponsor_card());
+    const portunus_event_t *req = find_event(EVENT_PROVISION_REQUEST);
+    TEST_ASSERT_NOT_NULL(req);
+    TEST_ASSERT_FALSE(req->payload.provision_request.has_pick);
+    TEST_ASSERT_EQUAL_HEX32(0, req->payload.provision_request.door_mask);
+}
+
+/* PEU-31: the picker needs a working screen and touch panel. Without
+ * either the sponsor goes straight to the new card and every door is
+ * copied, as before; a screen without touch still shows each step. */
+void test_no_picker_without_screen_and_touch(void) {
+    {
+        PickerRig r;
+        r.display.init_result = PORTUNUS_ERR_SPI_INIT;
+        r.start();
+        TEST_ASSERT_FALSE(r.display.on);
+        assert_copy_all_flow(r.fsm, r.fix);
+    }
+    setUp();
+    {
+        PickerRig r;
+        r.touch.init_result = PORTUNUS_ERR_SPI_INIT;
+        r.start();
+        TEST_ASSERT_TRUE(r.display.on);
+        assert_copy_all_flow(r.fsm, r.fix);
+    }
+    setUp();
+    {
+        FakeCredentialReader       reader;
+        FakeDisplay                display;
+        FakeClock                  clock;
+        ProvisioningFSM            fsm(&reader, nullptr, nullptr, &clock, &display, nullptr);
+        ProvisioningFSMTestFixture fix(fsm);
+        TEST_ASSERT_EQUAL(PORTUNUS_OK, fsm.init());
+        fix.enter_initial_state();
+        TEST_ASSERT_TRUE(display.on);
+        const int before = display.draws;
+        assert_copy_all_flow(fsm, fix);
+        TEST_ASSERT_GREATER_THAN_INT(before, display.draws);
+    }
+}
+
+/* PEU-32: a refused or failed door list ends the flow with its result and
+ * sends nothing; a sponsor with no doors to hand on is refused. */
+void test_door_list_refusals(void) {
+    struct Case { sponsor_doors_result_reason_t reason; feedback_type_t fb; };
+    const Case cases[] = {
+        {SPONSOR_DOORS_RESULT_SPONSOR_NOT_ACTIVE, feedback_type_t::PEU_RESULT_UNAUTHORIZED},
+        {SPONSOR_DOORS_RESULT_UNAUTHORIZED,       feedback_type_t::PEU_RESULT_UNAUTHORIZED},
+        {SPONSOR_DOORS_RESULT_COMM_ERROR,         feedback_type_t::PEU_RESULT_ERROR},
+    };
+    for (const Case &c : cases) {
+        PickerRig r;
+        r.start();
+        r.fix.inject(sponsor_card());
+        r.fix.inject(doors_result(last_doors_request().seq, c.reason, 0));
+        TEST_ASSERT_EQUAL(PEU_STATE_RESULT, r.fsm.state());
+        TEST_ASSERT_EQUAL(c.fb, r.feedback.last());
+    }
+
+    PickerRig empty;
+    empty.start();
+    empty.fix.inject(sponsor_card());
+    answer_doors(empty, 0);
+    TEST_ASSERT_EQUAL(PEU_STATE_RESULT, empty.fsm.state());
+    TEST_ASSERT_EQUAL(feedback_type_t::PEU_RESULT_UNAUTHORIZED, empty.feedback.last());
+
+    /* An OK whose list is not in the slot is an error, not an empty picker. */
+    door_list_clear();
+    PickerRig lost;
+    lost.start();
+    lost.fix.inject(sponsor_card());
+    lost.fix.inject(doors_result(last_doors_request().seq, SPONSOR_DOORS_RESULT_OK, 3));
+    TEST_ASSERT_EQUAL(PEU_STATE_RESULT, lost.fsm.state());
+    TEST_ASSERT_EQUAL(feedback_type_t::PEU_RESULT_ERROR, lost.feedback.last());
+    TEST_ASSERT_EQUAL_size_t(0, event_bus_fake_count_of(EVENT_PROVISION_REQUEST));
+}
+
+/* PEU-33: an answer to an abandoned request is ignored: after a cancel the
+ * next sponsor's flow asks again under a new seq, and only that answer
+ * opens the picker. */
+void test_stale_door_list_ignored(void) {
+    PickerRig r(true);
+    r.start();
+    r.fix.inject(make_arm());
+    r.fix.inject(sponsor_card());
+    const uint32_t first = last_doors_request().seq;
+    r.fix.inject(make_arm());                                 /* cancel */
+    TEST_ASSERT_EQUAL(PEU_STATE_IDLE, r.fsm.state());
+    r.fix.inject(make_arm());
+    r.fix.inject(sponsor_card());
+    const uint32_t second = last_doors_request().seq;
+    TEST_ASSERT_NOT_EQUAL(first, second);
+
+    r.fix.inject(doors_result(first, SPONSOR_DOORS_RESULT_OK, 3));
+    TEST_ASSERT_EQUAL(PEU_STATE_LOAD_DOORS, r.fsm.state());
+    answer_doors(r, 3);
+    TEST_ASSERT_EQUAL(PEU_STATE_SELECT_DOORS, r.fsm.state());
+
+    /* A result or a tap outside its state does nothing. */
+    r.fix.inject(doors_result(second, SPONSOR_DOORS_RESULT_COMM_ERROR, 0));
+    TEST_ASSERT_EQUAL(PEU_STATE_SELECT_DOORS, r.fsm.state());
+    PickerRig idle(true);
+    idle.start();
+    idle.fix.inject(tap_button(picker_button_t::CANCEL));
+    TEST_ASSERT_EQUAL(PEU_STATE_IDLE, idle.fsm.state());
+}
+
+/* PEU-34: Cancel, the arm button and the timeout all abandon the picker
+ * and send nothing; each tap gives the sponsor the full time again. */
+void test_picker_cancel_and_timeout(void) {
+    {
+        PickerRig r;
+        r.start();
+        to_select_doors(r);
+        r.fix.inject(tap_row(1));
+        r.fix.inject(tap_button(picker_button_t::CANCEL));
+        TEST_ASSERT_EQUAL(PEU_STATE_RESULT, r.fsm.state());
+        TEST_ASSERT_EQUAL(feedback_type_t::PEU_RESULT_CANCELLED, r.feedback.last());
+    }
+    {
+        PickerRig r(true);
+        r.start();
+        to_select_doors(r);
+        r.fix.inject(make_arm());
+        TEST_ASSERT_EQUAL(PEU_STATE_IDLE, r.fsm.state());
+    }
+    {
+        PickerRig r;
+        r.start();
+        to_select_doors(r);
+        r.clock.advance(PICK_MS - 1);
+        r.fix.inject(tap_row(0));                             /* still choosing */
+        TEST_ASSERT_EQUAL_INT64(r.clock.now_ms() + PICK_MS, r.fix.deadline());
+        r.clock.advance(PICK_MS - 1);
+        r.fix.tick_timeout();
+        TEST_ASSERT_EQUAL(PEU_STATE_SELECT_DOORS, r.fsm.state());
+        r.clock.advance(1);
+        r.fix.tick_timeout();
+        TEST_ASSERT_EQUAL(PEU_STATE_ARMED, r.fsm.state());    /* no arm button: back to ARMED */
+    }
+    {
+        PickerRig r;
+        r.start();
+        r.fix.inject(sponsor_card());
+        r.clock.advance(PROV_MS);
+        r.fix.tick_timeout();
+        TEST_ASSERT_EQUAL(PEU_STATE_RESULT, r.fsm.state());
+        TEST_ASSERT_EQUAL(feedback_type_t::PEU_RESULT_ERROR, r.feedback.last());
+    }
+    TEST_ASSERT_EQUAL_size_t(0, event_bus_fake_count_of(EVENT_PROVISION_REQUEST));
+}
+
+/* PEU-35: a pick does not outlive its flow: after a cancel at the new-card
+ * step, the next flow sends only its own rows. */
+void test_pick_forgotten_after_cancel(void) {
+    PickerRig r(true);
+    r.start();
+    to_select_doors(r);
+    r.fix.inject(tap_row(0));
+    r.fix.inject(tap_button(picker_button_t::NEXT));
+    TEST_ASSERT_EQUAL(PEU_STATE_AWAIT_NEW_CARD, r.fsm.state());
+    r.fix.inject(make_arm());                                 /* cancel */
+    TEST_ASSERT_EQUAL(PEU_STATE_IDLE, r.fsm.state());
+
+    to_select_doors(r, 2);
+    r.fix.inject(tap_row(1));
+    r.fix.inject(tap_button(picker_button_t::NEXT));
+    r.fix.inject(make_card());
+    r.fix.inject(sponsor_card());
+    const portunus_event_t *req = find_event(EVENT_PROVISION_REQUEST);
+    TEST_ASSERT_NOT_NULL(req);
+    TEST_ASSERT_EQUAL_HEX32(0x2, req->payload.provision_request.door_mask);
+}
+
+/* PEU-36: DOORS_CHANGED (the sponsor's doors changed after the picker
+ * showed them) ends in an error result. */
+void test_doors_changed_result(void) {
+    PickerRig r;
+    r.start();
+    to_select_doors(r);
+    r.fix.inject(tap_row(0));
+    r.fix.inject(tap_button(picker_button_t::NEXT));
+    r.fix.inject(make_card());
+    r.fix.inject(sponsor_card());
+    r.fix.inject(make_result(PROVISION_RESULT_DOORS_CHANGED));
+    TEST_ASSERT_EQUAL(PEU_STATE_RESULT, r.fsm.state());
+    TEST_ASSERT_EQUAL(feedback_type_t::PEU_RESULT_ERROR, r.feedback.last());
+}
+
+/* PEU-38: a PEU the server does not know ends in the refused pattern, not
+ * the comm error (GRPC-OPS-01). */
+void test_not_commissioned_result(void) {
+    Rig r(false);
+    r.start();
+    to_capture_send(r);
+    r.fix.inject(make_result(PROVISION_RESULT_NOT_COMMISSIONED));
+    TEST_ASSERT_EQUAL(PEU_STATE_RESULT, r.fsm.state());
+    TEST_ASSERT_EQUAL(feedback_type_t::PEU_RESULT_UNAUTHORIZED, r.feedback.last());
+}
+
+/* PEU-37: a lost event while waiting for the door list shows the error at
+ * once; Sleep turns the screen off and the arm button turns it back on. */
+void test_picker_drop_and_sleep(void) {
+    PickerRig r(true);
+    r.start();
+    r.fix.inject(make_arm());
+    r.fix.inject(sponsor_card());
+    TEST_ASSERT_EQUAL(PEU_STATE_LOAD_DOORS, r.fsm.state());
+    for (int i = 0; i < 9; ++i) r.fix.bridge(make_card());   /* the ninth is dropped */
+    TEST_ASSERT_GREATER_THAN_UINT32(0, r.fix.dropped());
+    r.fix.check_dropped();
+    TEST_ASSERT_EQUAL(PEU_STATE_RESULT, r.fsm.state());
+    TEST_ASSERT_EQUAL(feedback_type_t::PEU_RESULT_ERROR, r.feedback.last());
+    while (r.fix.drain_one()) {}
+
+    r.clock.advance(RESULT_MS);
+    r.fix.tick_timeout();
+    TEST_ASSERT_EQUAL(PEU_STATE_IDLE, r.fsm.state());
+    r.clock.advance(IDLE_MS);
+    r.fix.tick_timeout();
+    TEST_ASSERT_EQUAL(PEU_STATE_SLEEP, r.fsm.state());
+    TEST_ASSERT_FALSE(r.display.on);
+    r.fix.inject(make_arm());
+    TEST_ASSERT_TRUE(r.display.on);
 }
 
 extern "C" void app_main(void) {
@@ -538,6 +915,15 @@ extern "C" void app_main(void) {
     RUN_TEST(test_unpublished_capture_shows_error);
     RUN_TEST(test_dropped_event_during_capture_shows_error);
     RUN_TEST(test_start_stop_restart);
+    RUN_TEST(test_picker_flow_sends_the_pick);
+    RUN_TEST(test_no_picker_without_screen_and_touch);
+    RUN_TEST(test_door_list_refusals);
+    RUN_TEST(test_stale_door_list_ignored);
+    RUN_TEST(test_picker_cancel_and_timeout);
+    RUN_TEST(test_pick_forgotten_after_cancel);
+    RUN_TEST(test_doors_changed_result);
+    RUN_TEST(test_picker_drop_and_sleep);
+    RUN_TEST(test_not_commissioned_result);
     int failures = UNITY_END();
     exit(failures);
 }
