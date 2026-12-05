@@ -29,6 +29,7 @@ The PEU (provisioning/enrollment unit), where an existing credential sponsors a 
 
 - MFRC522 RFID credential reading over SPI
 - an optional arm button that wakes the console, starts the sponsor flow, and cancels it
+- an optional touch screen (ILI9341 + XPT2046) that shows each step and lets the sponsor pick which of their doors the new card gets ([PEU door picker](peu_door_picker.md)); without it the new card gets every door the sponsor holds
 - WiFi station connectivity
 - a `ProvisioningFSM` that reads the sponsor's card, the credential's card and the sponsor's card again, then sends both raw UIDs to the server (`ProvisionCredential` over gRPC, with a nonce and timestamp); the server hashes them with the same `HashCardUID` the door lookup uses, and enrolls the credential (waiting for a door, which an account grants) or brings back a lapsed one
 - HMAC-SHA256 request signing
@@ -372,7 +373,9 @@ When `PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE` is selected, a **PEU Settings**
 
 | Option | Type | Default | Description |
 |---|---|---|---|
-| `PORTUNUS_PROVISION_TIMEOUT_MS` | int | `30000` | How long (ms) the console waits for the server's answer to a capture before showing the error pattern and returning to Idle (or Armed without an arm button). Range: 5000 to 120000. |
+| `PORTUNUS_PROVISION_TIMEOUT_MS` | int | `30000` | How long (ms) the console waits for the server's answer to a capture (or for the sponsor's door list) before showing the error pattern and returning to Idle (or Armed without an arm button). Range: 5000 to 120000. |
+| `PORTUNUS_PICKER_TIMEOUT_MS` | int | `60000` | How long (ms) the door picker waits for the sponsor; each tap starts the wait again. Range: 10000 to 300000. |
+| `PORTUNUS_ENABLE_DISPLAY` | bool | `n` | A screen and touch panel are wired (door picker). Its pins, orientation and touch calibration are in the same menu; see [PEU door picker](peu_door_picker.md). |
 
 The arm button (`PORTUNUS_ENABLE_ARM_BUTTON` and its pin and idle/arm timeouts) is configured in the same menu tree. The console needs no operator identity or role: the server checks the sponsor and copies the sponsor's doors to the new card.
 
@@ -460,6 +463,10 @@ These are the default GPIO assignments from `main/Kconfig.projbuild`; change the
 | Reed switch | 6 |
 | Status LED | 7 |
 | Arm button (PEU only) | 8 |
+| Screen CS, DC, RESET, backlight (PEU door picker) | 9, 10, 11, 12 |
+| Touch T_CS, T_IRQ (PEU door picker) | 13, 14 |
+
+The screen and touch panel share the MFRC522's SPI bus (SCK 36, MOSI 37, MISO 38); leave the screen's SDO unconnected. Full wiring: [PEU door picker](peu_door_picker.md#hardware).
 
 Default polarities: the strike is active-high (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=n`), the reed switch is normally open (`PORTUNUS_REED_SWITCH_NC=n`), the LED is active-high, and the arm button is active-low with the internal pull-up (`PORTUNUS_ARM_BUTTON_ACTIVE_LOW=y`).
 
@@ -612,12 +619,13 @@ On a healthy build with WiFi enabled, the common startup sequence is:
 
 ### PROVISIONING_CONSOLE runtime behavior
 
-States: `SLEEP`, `IDLE`, `ARMED` (waiting for the sponsor), `AWAIT_CREDENTIAL`, `AWAIT_CONFIRM`, `CAPTURE_SEND`, `RESULT` (see `core/provisioning_fsm/include/provisioning_fsm.hpp`).
+States: `SLEEP`, `IDLE`, `ARMED` (waiting for the sponsor), `LOAD_DOORS` and `SELECT_DOORS` (door picker only), `AWAIT_NEW_CARD`, `AWAIT_CONFIRM`, `CAPTURE_SEND`, `RESULT` (see `core/provisioning_fsm/include/provisioning_fsm.hpp`).
 
 - the arm button wakes the console from `SLEEP` to `IDLE`, and a press in `IDLE` starts the flow (`ARMED`); a press in any waiting step cancels it
-- the sponsor scans (`AWAIT_CREDENTIAL`), the credential scans (`AWAIT_CONFIRM`; the sponsor's own card is ignored here), and the sponsor scans again to confirm, which publishes `EVENT_PROVISION_REQUEST` with both raw UIDs and moves to `CAPTURE_SEND`. Any other card at the confirm step cancels, with the cancelled pattern
+- the sponsor scans (`AWAIT_NEW_CARD`), the new card scans (`AWAIT_CONFIRM`; the sponsor's own card is ignored here), and the sponsor scans again to confirm, which publishes `EVENT_PROVISION_REQUEST` with both raw UIDs and moves to `CAPTURE_SEND`. Any other card at the confirm step cancels, with the cancelled pattern
+- with a door picker, the sponsor's first scan publishes `EVENT_SPONSOR_DOORS_REQUEST` instead (`LOAD_DOORS`); `server_comm` calls `ListSponsorDoors`, checks the server's signature on the list, stores it in `door_list` and answers `EVENT_SPONSOR_DOORS_RESULT`. The sponsor ticks doors (`SELECT_DOORS`, taps arrive as `EVENT_TOUCH_TAP`) and presses Next, and the flow goes on to `AWAIT_NEW_CARD`; the request then carries the ticked rows and the list's digest. A picker step that times out, or Cancel, ends the flow
 - each waiting step times out after `PORTUNUS_ARM_TIMEOUT_MS` and forgets the cards it read
-- `server_comm` syncs the clock if needed (the request must carry `requested_at`), sends a `ProvisionCredential` gRPC call and publishes `EVENT_PROVISION_SUCCESS` (enrolled; reactivated only from an older server) or `EVENT_PROVISION_FAILED`
+- `server_comm` syncs the clock if needed (the request must carry `requested_at`), sends a `ProvisionCredential` gRPC call and publishes `EVENT_PROVISION_SUCCESS` (enrolled; reactivated only from an older server) or `EVENT_PROVISION_FAILED`. gRPC `NOT_FOUND`, the server's answer for a module it does not know, is reported as not commissioned rather than a comm error
 - the FSM shows the result (`RESULT`), then returns to `IDLE`; with no answer within `PORTUNUS_PROVISION_TIMEOUT_MS` it shows the error pattern instead
 - without an arm button (`PORTUNUS_ENABLE_ARM_BUTTON=n`) the console boots straight into `ARMED`, returns there after every result or timeout, and only timeouts cancel
 
@@ -626,14 +634,16 @@ Feedback, by `feedback_type_t` (the LED driver's patterns; a builder's own `IFee
 | Step | Feedback |
 |---|---|
 | Waiting for the sponsor | `PEU_ARMED_CAPTURE` |
-| Waiting for the credential | `PEU_AWAIT_CREDENTIAL` |
+| Fetching the sponsor's doors (door picker) | `CARD_READ` |
+| Picking doors (door picker) | `PEU_AWAIT_NEW_CARD` |
+| Waiting for the new card | `PEU_AWAIT_NEW_CARD` |
 | Waiting for the sponsor to confirm | `PEU_AWAIT_CONFIRM` |
 | Sending | `CARD_READ` |
 | Enrolled (or reactivated, from an older server) | `PEU_RESULT_SUCCESS` |
 | Card already in use | `PEU_RESULT_DUPLICATE` |
-| Sponsor not active, credential needs an account, or refused | `PEU_RESULT_UNAUTHORIZED` |
-| Cancelled at the confirm step | `PEU_RESULT_CANCELLED` |
-| No answer or a transport error | `PEU_RESULT_ERROR` |
+| Sponsor not active, credential needs an account, PEU not commissioned, sponsor holds no doors, or refused | `PEU_RESULT_UNAUTHORIZED` |
+| Cancelled at the confirm step or in the picker | `PEU_RESULT_CANCELLED` |
+| No answer, a transport error, or the sponsor's doors changed after the picker | `PEU_RESULT_ERROR` |
 
 ---
 
@@ -644,7 +654,7 @@ Feedback, by `feedback_type_t` (the LED driver's patterns; a builder's own `IFee
 | Variant | Event subscription | gRPC call |
 |---|---|---|
 | ACCESS_POINT | `EVENT_CREDENTIAL_READ` | `RequestAccess` |
-| PROVISIONING_CONSOLE | `EVENT_PROVISION_REQUEST` | `ProvisionCredential` |
+| PROVISIONING_CONSOLE | `EVENT_PROVISION_REQUEST`, `EVENT_SPONSOR_DOORS_REQUEST` | `ProvisionCredential`, `ListSponsorDoors` (door picker) |
 
 Both variants also send `SendHeartbeat` when `PORTUNUS_ENABLE_HEARTBEAT=y`; the heartbeat response also sets the module clock. The server must run its gRPC listener (`PORTUNUS_GRPC_ADDR`) with TLS. The server's HTTP/1.1 device endpoints still exist for other clients, but current firmware does not use them.
 

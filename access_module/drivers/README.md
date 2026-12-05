@@ -8,8 +8,13 @@ uses the **interface name as a prefix** so that drivers sort by interface:
 |------------------------|----------------------|-----------------------------------|
 | `access_point_gpio/`   | `IAccessPoint`       | GPIO door strike + reed switch    |
 | `arm_button_gpio/`     | `IArm`               | GPIO arm button (provisioning console) |
+| `display_ili9341/`     | `IDisplay`           | ILI9341 320x240 SPI screen (PEU door picker) |
 | `feedback_led/`        | `IFeedback`          | Single GPIO status LED            |
 | `reader_mfrc522/`      | `ICredentialReader`  | NXP MFRC522 SPI RFID reader      |
+| `touch_xpt2046/`       | `ITouch`             | XPT2046 resistive touch panel (PEU door picker) |
+
+`spi_bus/` implements no interface: it sets up the SPI bus the MFRC522, the
+screen and the touch panel share, once, for whichever initialises first.
 
 ## Adding a new driver
 

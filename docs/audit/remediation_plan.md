@@ -131,16 +131,21 @@ check during a large run (plan S15) is still to be measured on epiphany.
 
 ### Phase 8: PEU door picker
 
-Needs the owner's choice of screen and buttons first. Until it ships, a sponsor hands on all of
-their doors, with the Phase 2 expiry cap.
+Shipped in two PRs. Without a picker a sponsor still hands on all of their doors, with the Phase 2
+expiry cap.
 
-- **Proto** (append-only): a call that returns the sponsor's doors, and the chosen door IDs on the
-  provision request, inside its signed projection, with new shared vectors.
-- **Server:** grant only chosen doors the sponsor still holds, checked inside the write; refuse
-  anything else and audit it.
-- **Firmware:** screen and button drivers behind new interfaces (absent hardware means no picker
-  and the copy-all behavior). The PEU flow gains a door selection step between the new card and
-  the confirming scan, which still must match the first sponsor scan (Q16).
+- **8a, contract and server (#171):** `ListSponsorDoors` returns the sponsor's doors (names, in a
+  stable order, at most 32) with a digest, signed over the request's nonce. The provision request
+  carries the picked rows (`door_mask`) and that digest, both in its signed projection, with new
+  shared vectors. Inside the enrollment write the server rebuilds the list and copies only the
+  picked doors; a different digest refuses with `DOORS_CHANGED`.
+- **8b, firmware:** an ILI9341 screen and XPT2046 touch panel (the owner's choice: a 2.8 inch
+  320x240 board, one arm button) behind new `IDisplay` and `ITouch` interfaces, on the reader's
+  SPI bus; absent hardware means no picker and the copy-all behavior. The sponsor picks doors
+  right after their first scan, before the new card (the plan had it after the new card; the
+  server checks the same either way). The confirming scan still must match the first sponsor
+  scan (Q16). The PEU verifies the list's signature before showing it. Wiring, settings and
+  calibration: [PEU door picker](../peu_door_picker.md).
 
 ## Backlog
 
@@ -247,7 +252,7 @@ State after the credential model reset, checked against `main` on 2026-12-04.
 | GRPC-AUD-01 | partial | 4 | Firmware sends grpc-timeout and the server skips a gone caller; reporting whether a decision was acted on is still open |
 | GRPC-INT-01 | fixed | 4 | As SRV-DEV-04 |
 | GRPC-CON-01 | fixed | 1 |  |
-| GRPC-OPS-01 | open | 8 | Needs a "not commissioned" provision status the PEU can show; moved to the PEU picker phase |
+| GRPC-OPS-01 | fixed | 8 | The PEU reads gRPC `NOT_FOUND` (the server's answer for an unknown module, on provision and the door list) as "not commissioned" and shows it; the server's status codes are unchanged |
 | GRPC-POS-01 | info | | |
 
 ## Verification
