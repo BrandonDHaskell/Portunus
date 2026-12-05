@@ -2,7 +2,6 @@
 
 #include <stdbool.h>
 #include <stdint.h>
-#include <string.h>
 
 /* uid_len comes from driver code; never let a bad length read past uid[]. */
 static uint8_t clamped_uid_len(const credential_t *cred)
@@ -33,7 +32,9 @@ static bool    s_log_keyed;
 
 void credential_log_id_set_key(const uint8_t key[CREDENTIAL_LOG_KEY_LEN])
 {
-    memcpy(s_log_key, key, CREDENTIAL_LOG_KEY_LEN);
+    for (size_t i = 0; i < CREDENTIAL_LOG_KEY_LEN; i++) {
+        s_log_key[i] = key[i];
+    }
     s_log_keyed = true;
 }
 
