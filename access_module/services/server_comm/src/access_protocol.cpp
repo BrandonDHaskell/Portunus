@@ -227,6 +227,31 @@ const char *access_check_response_sig(proto_hmac_fn hmac, void *hmac_ctx,
     return proto_sig_hex_equal(received_sig, expected) ? nullptr : "invalid_response_sig";
 }
 
+const char *sponsor_doors_check_response_sig(proto_hmac_fn hmac, void *hmac_ctx,
+                                             const char *received_sig, const char *module_id,
+                                             const char *nonce_hex, int status,
+                                             const uint8_t *digest, size_t digest_len,
+                                             bool truncated, const char *const *names,
+                                             size_t name_count)
+{
+    if (received_sig == nullptr || received_sig[0] == '\0') {
+        return "missing_response_sig";
+    }
+    /* Static: 1.3 KB is too much for the comm task's stack, and only that
+     * task verifies door lists. */
+    static char proj[PROTO_SPONSOR_DOORS_RESP_CAP];
+    if (hmac == nullptr ||
+        !sponsor_doors_response_projection(proj, sizeof(proj), module_id, nonce_hex, status,
+                                           digest, digest_len, truncated, names, name_count)) {
+        return "sig_compute_error";
+    }
+    char expected[PROTO_HMAC_HEX_CHARS + 1];
+    if (!hmac(reinterpret_cast<const uint8_t *>(proj), strlen(proj), expected, hmac_ctx)) {
+        return "sig_compute_error";
+    }
+    return proto_sig_hex_equal(received_sig, expected) ? nullptr : "invalid_response_sig";
+}
+
 /* ── Server replies to firmware events ────────────────────────────────────── */
 
 void proto_fill_decision(event_access_decision_t *out, const char *log_id,
@@ -255,7 +280,18 @@ provision_result_reason_t proto_provision_reason(int status)
     case PROTO_PROVISION_REACTIVATED:        return PROVISION_RESULT_REACTIVATED;
     case PROTO_PROVISION_SPONSOR_NOT_ACTIVE: return PROVISION_RESULT_SPONSOR_NOT_ACTIVE;
     case PROTO_PROVISION_NOT_REACTIVATABLE:  return PROVISION_RESULT_NOT_REACTIVATABLE;
+    case PROTO_PROVISION_DOORS_CHANGED:      return PROVISION_RESULT_DOORS_CHANGED;
     default:                                 return PROVISION_RESULT_COMM_ERROR;
+    }
+}
+
+sponsor_doors_result_reason_t proto_sponsor_doors_reason(int status)
+{
+    switch (status) {
+    case PROTO_SPONSOR_DOORS_OK:                 return SPONSOR_DOORS_RESULT_OK;
+    case PROTO_SPONSOR_DOORS_UNAUTHORIZED:       return SPONSOR_DOORS_RESULT_UNAUTHORIZED;
+    case PROTO_SPONSOR_DOORS_SPONSOR_NOT_ACTIVE: return SPONSOR_DOORS_RESULT_SPONSOR_NOT_ACTIVE;
+    default:                                     return SPONSOR_DOORS_RESULT_COMM_ERROR;
     }
 }
 

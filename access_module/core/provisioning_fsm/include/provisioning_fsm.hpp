@@ -21,6 +21,17 @@
  * AWAIT_NEW_CARD or AWAIT_CONFIRM. Each waiting step times out after
  * CONFIG_PORTUNUS_ARM_TIMEOUT_MS and forgets the cards it read.
  *
+ * With a door picker (an IDisplay and an ITouch, audit Q12), the sponsor's
+ * scan first fetches the doors they hold, and the sponsor ticks the ones to
+ * hand on before the new card is scanned:
+ *
+ *   ARMED ─(sponsor card)─► LOAD_DOORS ─(signed list)─► SELECT_DOORS ─(Next)─► AWAIT_NEW_CARD
+ *
+ * Cancel, the arm button, or a timeout abandons it. The request then carries
+ * the ticked rows and the list's digest; the server refuses with
+ * DOORS_CHANGED if the sponsor's doors changed meanwhile. Without a picker
+ * every door the sponsor holds is copied, as before.
+ *
  * When no IArm is wired (CONFIG_PORTUNUS_ENABLE_ARM_BUTTON=n):
  *   FSM boots directly into ARMED and returns there after every result or
  *   timeout. Sleep/Idle states are never entered; only timeouts cancel.
@@ -28,11 +39,16 @@
 
 #pragma once
 
+#include "door_list.hpp"
+#include "door_picker.hpp"
 #include "event_types.hpp"
 #include "i_arm.hpp"
 #include "i_clock.hpp"
 #include "i_credential_reader.hpp"
+#include "i_display.hpp"
 #include "i_feedback.hpp"
+#include "i_touch.hpp"
+#include "peu_screen.hpp"
 #include "portunus_types.hpp"
 
 #include "queue_pressure.hpp"
@@ -53,6 +69,8 @@ typedef enum {
     PEU_STATE_RESULT,        /**< Showing result feedback before returning to Idle */
     PEU_STATE_AWAIT_NEW_CARD,  /**< Sponsor scanned: waiting for the new card */
     PEU_STATE_AWAIT_CONFIRM, /**< New card scanned: waiting for the sponsor to scan again */
+    PEU_STATE_LOAD_DOORS,    /**< Sponsor scanned: fetching their doors for the picker */
+    PEU_STATE_SELECT_DOORS,  /**< The sponsor ticks the doors to hand on */
 } peu_state_t;
 
 /**
@@ -69,17 +87,21 @@ public:
     /** Event ids start() subscribes to. Public so main.cpp can check the
      *  event bus subscriber budget at compile time (COMP-01). */
     static constexpr portunus_event_id_t kSubscribedEvents[] = {
-        EVENT_PROVISION_SUCCESS, EVENT_PROVISION_FAILED,
-        EVENT_CREDENTIAL_READ,   EVENT_ARM_REQUESTED,
+        EVENT_PROVISION_SUCCESS,    EVENT_PROVISION_FAILED,
+        EVENT_CREDENTIAL_READ,      EVENT_ARM_REQUESTED,
+        EVENT_SPONSOR_DOORS_RESULT, EVENT_TOUCH_TAP,
     };
 
     /**
      * @param reader    Credential reader (must not be nullptr).
      * @param feedback  Feedback LED (nullptr disables indication).
      * @param arm       Arm button driver (nullptr → always-armed mode).
+     * @param display   Screen (nullptr: LED only, no picker).
+     * @param touch     Touch panel over the screen (nullptr: no picker; the
+     *                  sponsor hands on every door they hold).
      */
     ProvisioningFSM(ICredentialReader *reader, IFeedback *feedback, IArm *arm,
-                    IClock *clock);
+                    IClock *clock, IDisplay *display = nullptr, ITouch *touch = nullptr);
 
     /** @brief Initialise hardware and create FreeRTOS primitives. */
     portunus_err_t init();
@@ -113,12 +135,16 @@ private:
     IFeedback         *m_feedback;
     IArm              *m_arm;
     IClock            *m_clock;
+    IDisplay          *m_display;
+    ITouch            *m_touch;
 
     /* ── Capability flags ─────────────────────────────────────────────────── */
     bool m_has_reader   = false;
     bool m_has_feedback = false;
     bool m_has_arm      = false;
     bool m_has_network  = false;
+    bool m_has_display  = false;
+    bool m_has_picker   = false;   /**< display and touch both work */
 
     /* ── FSM state ────────────────────────────────────────────────────────── */
     /* Written by the FSM task, read by the poll task (it reads cards only
@@ -126,7 +152,16 @@ private:
     std::atomic<peu_state_t> m_state{PEU_STATE_IDLE};
     int64_t      m_deadline_ms = 0;   /**< Multipurpose timeout (idle/arm/capture/result); 0 = none */
     credential_t m_sponsor{};         /**< Sponsor card read in ARMED; FSM task only */
-    credential_t m_new_card{};          /**< New card read in AWAIT_NEW_CARD; FSM task only */
+    credential_t m_new_card{};        /**< New card read in AWAIT_NEW_CARD; FSM task only */
+
+    /* ── Door picker (FSM task only, except m_tap: poll task) ─────────────── */
+    PeuScreen   m_screen;
+    DoorPicker  m_picker;
+    door_list_t m_doors{};            /**< The list the picker shows */
+    uint32_t    m_doors_seq = 0;      /**< Numbers door list requests */
+    bool        m_has_pick  = false;  /**< The sponsor pressed Next */
+    TapDetector m_tap;                /**< Poll task only */
+    int64_t     m_last_arm_poll_ms = 0; /**< Poll task only */
     /* Events lost to a full FSM queue (bus dispatcher) or a failed publish
      * from the poll task: atomic. Checked by the FSM task (D-T5). */
     std::atomic<uint32_t> m_dropped{0};
@@ -160,6 +195,8 @@ private:
     void handle_arm_requested();
     void handle_credential_read(const event_credential_read_t *cred);
     void handle_provision_result(const event_provision_result_t *result);
+    void handle_sponsor_doors_result(const event_sponsor_doors_result_t *result);
+    void handle_touch_tap(const event_touch_tap_t *tap);
 
     /* ── State transitions ────────────────────────────────────────────────── */
     void enter_initial_state();     /**< Idle if arm present, Armed if not (start()) */
@@ -168,12 +205,17 @@ private:
     void enter_armed();
     void enter_await_new_card();
     void enter_await_confirm();
+    void enter_load_doors();
+    void enter_select_doors();
     void cancel_flow();             /**< → Idle if arm present, → Armed if not; forgets the cards */
-    void enter_result(feedback_type_t fb);
+    void enter_result(feedback_type_t fb, peu_screen_t screen);
     void enter_idle_after_result(); /**< → Idle if arm present, → Armed if not */
 
     /* ── Request helpers ──────────────────────────────────────────────────── */
     bool publish_sponsor_request();
+    bool publish_sponsor_doors_request();
+    void forget_cards();            /**< Clears both cards and any door pick */
+    void poll_touch();              /**< Poll task: taps while the picker shows */
     static bool same_card(const credential_t &a, const credential_t &b);
 
     /* ── Event bus bridge ─────────────────────────────────────────────────── */

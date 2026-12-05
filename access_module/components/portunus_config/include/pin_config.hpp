@@ -39,8 +39,21 @@ extern "C" {
 #define PIN_MFRC522_RST    CONFIG_PORTUNUS_MFRC522_RST_PIN
 
 /* ── SPI host selection ────────────────────────────────────────────────────── */
-/** Use SPI2_HOST (the first general-purpose SPI peripheral on ESP32-S3). */
-#define MFRC522_SPI_HOST   SPI2_HOST
+/** SPI2_HOST (the first general-purpose SPI peripheral on ESP32-S3), shared
+ *  by the MFRC522 and, on a PEU with a door picker, the screen and touch
+ *  panel (drivers/spi_bus). */
+#define PORTUNUS_SPI_HOST  SPI2_HOST
+#define MFRC522_SPI_HOST   PORTUNUS_SPI_HOST
+
+/* ── PEU screen and touch panel (door picker), on the same bus ─────────────── */
+#ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
+#define PIN_LCD_CS         CONFIG_PORTUNUS_LCD_CS_PIN
+#define PIN_LCD_DC         CONFIG_PORTUNUS_LCD_DC_PIN
+#define PIN_LCD_RST        CONFIG_PORTUNUS_LCD_RST_PIN
+#define PIN_LCD_BL         CONFIG_PORTUNUS_LCD_BL_PIN
+#define PIN_TOUCH_CS       CONFIG_PORTUNUS_TOUCH_CS_PIN
+#define PIN_TOUCH_IRQ      CONFIG_PORTUNUS_TOUCH_IRQ_PIN
+#endif
 
 /* ── Door hardware pins ───────────────────────────────────────────────────── */
 #ifdef CONFIG_PORTUNUS_ENABLE_DOOR_STRIKE

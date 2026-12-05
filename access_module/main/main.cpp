@@ -61,6 +61,10 @@
 #if defined(CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE) && defined(CONFIG_PORTUNUS_ENABLE_ARM_BUTTON)
 #include "arm_button_gpio.hpp"
 #endif
+#if defined(CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE) && defined(CONFIG_PORTUNUS_ENABLE_DISPLAY)
+#include "display_ili9341.hpp"
+#include "touch_xpt2046.hpp"
+#endif
 
 #include "nvs_flash.h"
 #include "esp_log.h"
@@ -342,7 +346,20 @@ extern "C" void app_main(void)
     IArm *arm_ptr = nullptr;
 #endif
 
-    static ProvisioningFSM fsm(reader_ptr, feedback_ptr, arm_ptr, &default_clock());
+#if defined(CONFIG_PORTUNUS_ENABLE_DISPLAY)
+    /* Screen and touch for the door picker (audit Q12), on the reader's SPI
+     * bus; the FSM initialises them after the reader. */
+    static DisplayIli9341 display;
+    static TouchXpt2046   touch(DisplayIli9341::kWidth, DisplayIli9341::kHeight);
+    IDisplay *display_ptr = &display;
+    ITouch   *touch_ptr   = &touch;
+#else
+    IDisplay *display_ptr = nullptr;
+    ITouch   *touch_ptr   = nullptr;
+#endif
+
+    static ProvisioningFSM fsm(reader_ptr, feedback_ptr, arm_ptr, &default_clock(),
+                               display_ptr, touch_ptr);
     ESP_LOGI(TAG, "Variant: PROVISIONING_CONSOLE");
 #endif
 

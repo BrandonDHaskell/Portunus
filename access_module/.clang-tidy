@@ -17,4 +17,4 @@ Checks: >
   -cert-int09-c
 WarningsAsErrors: '*'
 # Our headers, not ESP-IDF's or the generated Nanopb stubs.
-HeaderFilterRegex: '.*/access_module/(core|services|drivers|main|components/portunus_(types|config|interfaces|nvs|clock))/.*'
+HeaderFilterRegex: '.*/access_module/(core|services|drivers|main|components/portunus_(types|config|interfaces|nvs|clock|door_list))/.*'

@@ -24,4 +24,6 @@ idf_component_register(
         server_comm
         portunus_nvs
         arm_button_gpio
+        display_ili9341
+        touch_xpt2046
 )

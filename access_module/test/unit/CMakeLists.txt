@@ -128,6 +128,29 @@ target_compile_definitions(test_access_protocol PRIVATE
 target_link_libraries(test_access_protocol PRIVATE unity)
 add_test(NAME access_protocol COMMAND test_access_protocol)
 
+add_executable(test_door_picker
+    test_door_picker.cpp
+    ${AM}/core/provisioning_fsm/src/door_picker.cpp
+    ${AM}/core/provisioning_fsm/src/peu_screen.cpp
+    ${AM}/core/provisioning_fsm/src/font8x16.cpp
+    ${AM}/components/portunus_door_list/src/door_list.cpp)
+target_include_directories(test_door_picker PRIVATE
+    ${AM}/core/provisioning_fsm/include
+    ${AM}/components/portunus_door_list/include
+    ${AM}/components/portunus_interfaces/include
+    ${AM}/components/portunus_types/include)
+target_link_libraries(test_door_picker PRIVATE unity)
+add_test(NAME door_picker COMMAND test_door_picker)
+
+add_executable(test_touch_map test_touch_map.cpp)
+target_include_directories(test_touch_map PRIVATE
+    ${AM}/drivers/touch_xpt2046/include
+    ${AM}/drivers/display_ili9341/include
+    ${AM}/components/portunus_interfaces/include
+    ${AM}/components/portunus_types/include)
+target_link_libraries(test_touch_map PRIVATE unity)
+add_test(NAME touch_map COMMAND test_touch_map)
+
 # Confirms the host-m32 preset still has the ESP32-S3's data model.
 add_executable(test_target_abi test_target_abi.c)
 target_link_libraries(test_target_abi PRIVATE unity)

@@ -25,6 +25,7 @@
 #include "wifi_mgr.hpp"
 #include "portunus_types.hpp"
 #include "credential_types.h"
+#include "door_list.hpp"
 #include "freertos/timers.h"
 
 /* Nanopb */
@@ -108,6 +109,19 @@ static_assert(portunus_v1_AccessRequest_size <= GRPC_MAX_REQUEST_PAYLOAD,
               "AccessRequest exceeds GRPC_MAX_REQUEST_PAYLOAD");
 static_assert(portunus_v1_ProvisionCredentialRequest_size <= GRPC_MAX_REQUEST_PAYLOAD,
               "ProvisionCredentialRequest exceeds GRPC_MAX_REQUEST_PAYLOAD");
+static_assert(portunus_v1_SponsorDoorsRequest_size <= GRPC_MAX_REQUEST_PAYLOAD,
+              "SponsorDoorsRequest exceeds GRPC_MAX_REQUEST_PAYLOAD");
+
+/* The door picker's list fits door_list_t exactly (audit Q12). */
+static_assert(sizeof(portunus_v1_SponsorDoorsResponse::doors) / sizeof(portunus_v1_SponsorDoor) ==
+              DOOR_LIST_MAX, "SponsorDoorsResponse.doors max_count must match DOOR_LIST_MAX");
+static_assert(sizeof(portunus_v1_SponsorDoor::name) == DOOR_LIST_NAME_LEN,
+              "SponsorDoor.name max_size must match DOOR_LIST_NAME_LEN");
+static_assert(sizeof(portunus_v1_SponsorDoorsResponse_doors_digest_t::bytes) == DOOR_LIST_DIGEST_LEN &&
+              sizeof(portunus_v1_ProvisionCredentialRequest_doors_digest_t::bytes) == DOOR_LIST_DIGEST_LEN,
+              "doors_digest max_size must match DOOR_LIST_DIGEST_LEN");
+static_assert(sizeof(event_provision_request_t::doors_digest) == DOOR_LIST_DIGEST_LEN,
+              "event_provision_request_t.doors_digest must hold the digest");
 
 /* COMP-03: firmware structs and Nanopb fields agree on string capacity. */
 static_assert(sizeof(event_access_decision_t::reason) ==
@@ -144,6 +158,14 @@ static_assert(PROTO_PROVISION_SPONSOR_NOT_ACTIVE ==
               static_cast<int>(portunus_v1_ProvisionStatus_PROVISION_STATUS_SPONSOR_NOT_ACTIVE), "ProvisionStatus drift");
 static_assert(PROTO_PROVISION_NOT_REACTIVATABLE ==
               static_cast<int>(portunus_v1_ProvisionStatus_PROVISION_STATUS_NOT_REACTIVATABLE), "ProvisionStatus drift");
+static_assert(PROTO_PROVISION_DOORS_CHANGED ==
+              static_cast<int>(portunus_v1_ProvisionStatus_PROVISION_STATUS_DOORS_CHANGED), "ProvisionStatus drift");
+static_assert(PROTO_SPONSOR_DOORS_OK ==
+              static_cast<int>(portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_OK), "SponsorDoorsStatus drift");
+static_assert(PROTO_SPONSOR_DOORS_UNAUTHORIZED ==
+              static_cast<int>(portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_UNAUTHORIZED), "SponsorDoorsStatus drift");
+static_assert(PROTO_SPONSOR_DOORS_SPONSOR_NOT_ACTIVE ==
+              static_cast<int>(portunus_v1_SponsorDoorsStatus_SPONSOR_DOORS_STATUS_SPONSOR_NOT_ACTIVE), "SponsorDoorsStatus drift");
 static_assert(sizeof(event_provision_request_t::sponsor_uid) <=
               sizeof(portunus_v1_ProvisionCredentialRequest_sponsor_credential_uid_t::bytes),
               "ProvisionCredentialRequest.sponsor_credential_uid must hold the longest UID");
@@ -300,15 +322,13 @@ static bool compute_hmac_hex(const uint8_t *data, size_t data_len,
     out_hex[64] = '\0';
     return true;
 }
-#ifdef CONFIG_PORTUNUS_MODULE_TYPE_ACCESS_POINT
-/* compute_hmac_hex in the shape access_protocol expects (access decisions
- * are verified only on the access point). */
+/* compute_hmac_hex in the shape access_protocol expects: the access point
+ * verifies access decisions with it, the PEU its sponsor door lists. */
 static bool hmac_for_protocol(const uint8_t *data, size_t len,
                               char out_hex[PROTO_HMAC_HEX_CHARS + 1], void * /*ctx*/)
 {
     return compute_hmac_hex(data, len, out_hex);
 }
-#endif
 static_assert(PORTUNUS_HMAC_HEX_LEN == PROTO_HMAC_HEX_CHARS + 1,
               "access_protocol and security_config disagree on the signature length");
 #endif /* PORTUNUS_HMAC_ENABLED */
@@ -321,6 +341,7 @@ static void handle_credential(const event_credential_read_t *cred);
 #endif
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
 static void handle_provision(const event_provision_request_t *req);
+static void handle_sponsor_doors(const event_sponsor_doors_request_t *req);
 #endif
 
 /* ── Clock sync helpers ────────────────────────────────────────────────────── */
@@ -517,6 +538,23 @@ static void on_provision_event(const portunus_event_t *event, void *ctx)
         s_dropped++;
         event_bus_note_subscriber_drop();
         publish_provision_result(PROVISION_RESULT_COMM_ERROR, NULL, "comm_busy");
+    }
+}
+
+static void publish_sponsor_doors_result(uint32_t seq, sponsor_doors_result_reason_t reason,
+                                         uint8_t count);
+
+static void on_sponsor_doors_event(const portunus_event_t *event, void *ctx)
+{
+    (void)ctx;
+    if (s_comm_queue == NULL) { return; }
+    if (xQueueSend(s_comm_queue, event, 0) != pdTRUE) {
+        /* As for a provision request: the picker shows its error now. */
+        ESP_LOGW(TAG, "Comm queue full: failing door list request");
+        s_dropped++;
+        event_bus_note_subscriber_drop();
+        publish_sponsor_doors_result(event->payload.sponsor_doors_request.seq,
+                                     SPONSOR_DOORS_RESULT_COMM_ERROR, 0);
     }
 }
 #endif
@@ -862,6 +900,14 @@ static void handle_provision(const event_provision_request_t *req)
     pb_req.nonce.size = 16;
     fill_replay_fields(pb_req.nonce.bytes, pb_req.requested_at, sizeof(pb_req.requested_at));
 
+    /* The doors the sponsor ticked: rows of the list whose digest this is.
+     * Without a pick both stay empty and every door is copied. */
+    if (req->has_pick) {
+        pb_req.door_mask         = req->door_mask;
+        pb_req.doors_digest.size = DOOR_LIST_DIGEST_LEN;
+        memcpy(pb_req.doors_digest.bytes, req->doors_digest, DOOR_LIST_DIGEST_LEN);
+    }
+
     /* Encode */
     uint8_t req_buf[portunus_v1_ProvisionCredentialRequest_size];
     pb_ostream_t ostream = pb_ostream_from_buffer(req_buf, sizeof(req_buf));
@@ -876,12 +922,23 @@ static void handle_provision(const event_provision_request_t *req)
     int resp_len = 0;
 
     char nonce_hex[33];
-    char proj[192];
-    if (!proto_hex_lower(pb_req.nonce.bytes, pb_req.nonce.size, nonce_hex, sizeof(nonce_hex)) ||
-        !proto_provision_projection(proj, sizeof(proj), pb_req.module_id,
-                                    pb_req.sponsor_credential_uid.bytes, pb_req.sponsor_credential_uid.size,
-                                    pb_req.credential_uid.bytes, pb_req.credential_uid.size,
-                                    nonce_hex, pb_req.requested_at)) {
+    char proj[256];
+    bool proj_ok = proto_hex_lower(pb_req.nonce.bytes, pb_req.nonce.size, nonce_hex, sizeof(nonce_hex));
+    if (proj_ok && req->has_pick) {
+        proj_ok = proto_provision_pick_projection(
+            proj, sizeof(proj), pb_req.module_id,
+            pb_req.sponsor_credential_uid.bytes, pb_req.sponsor_credential_uid.size,
+            pb_req.credential_uid.bytes, pb_req.credential_uid.size,
+            nonce_hex, pb_req.requested_at,
+            pb_req.door_mask, pb_req.doors_digest.bytes, pb_req.doors_digest.size);
+    } else if (proj_ok) {
+        proj_ok = proto_provision_projection(
+            proj, sizeof(proj), pb_req.module_id,
+            pb_req.sponsor_credential_uid.bytes, pb_req.sponsor_credential_uid.size,
+            pb_req.credential_uid.bytes, pb_req.credential_uid.size,
+            nonce_hex, pb_req.requested_at);
+    }
+    if (!proj_ok) {
         ESP_LOGE(TAG, "Provision projection does not fit");
         publish_provision_result(PROVISION_RESULT_COMM_ERROR, NULL, "encode_error");
         return;
@@ -896,6 +953,13 @@ static void handle_provision(const event_provision_request_t *req)
     if (err != PORTUNUS_OK) {
         ESP_LOGW(TAG, "Provision gRPC failed: 0x%04x", (unsigned)err);
         publish_provision_result(PROVISION_RESULT_COMM_ERROR, NULL, "grpc_error");
+        return;
+    }
+    if (grpc_status == GRPC_STATUS_NOT_FOUND) {
+        /* The server's answer for a module it does not know: the PEU can say
+         * so instead of showing a comm error (audit GRPC-OPS-01). */
+        ESP_LOGW(TAG, "Provision refused: the server does not know this module");
+        publish_provision_result(PROVISION_RESULT_NOT_COMMISSIONED, NULL, "unknown_module");
         return;
     }
     if (grpc_status != GRPC_STATUS_OK) {
@@ -921,6 +985,137 @@ static void handle_provision(const event_provision_request_t *req)
                              pb_resp.credential_id, pb_resp.detail);
 }
 
+/* ── Sponsor door list (PEU door picker, audit Q12) ────────────────────────── */
+
+static void publish_sponsor_doors_result(uint32_t seq, sponsor_doors_result_reason_t reason,
+                                         uint8_t count)
+{
+    portunus_event_t evt;
+    memset(&evt, 0, sizeof(evt));
+    evt.id = EVENT_SPONSOR_DOORS_RESULT;
+    evt.payload.sponsor_doors_result.seq    = seq;
+    evt.payload.sponsor_doors_result.reason = reason;
+    evt.payload.sponsor_doors_result.count  = count;
+    if (event_bus_publish(&evt) != PORTUNUS_OK) {
+        /* The picker's timeout still ends the wait with an error. */
+        s_dropped++;
+        ESP_LOGE(TAG, "Door list result %" PRIu32 " not published (bus full)", seq);
+    }
+}
+
+/* The reply and its decoded form are about 1.3 KB each: static, as only the
+ * comm task uses them, rather than on its stack. */
+static uint8_t s_doors_resp_buf[portunus_v1_SponsorDoorsResponse_size + RESP_FRAME_MARGIN];
+static portunus_v1_SponsorDoorsResponse s_doors_resp;
+static door_list_t s_doors_list;
+
+static void handle_sponsor_doors(const event_sponsor_doors_request_t *req)
+{
+    ensure_clock_synced();
+
+    portunus_v1_SponsorDoorsRequest pb_req = portunus_v1_SponsorDoorsRequest_init_zero;
+    strncpy(pb_req.module_id, s_module_id, sizeof(pb_req.module_id) - 1);
+    size_t n = req->sponsor_uid_len;
+    if (n > sizeof(pb_req.sponsor_credential_uid.bytes)) {
+        n = sizeof(pb_req.sponsor_credential_uid.bytes);
+    }
+    pb_req.sponsor_credential_uid.size = (pb_size_t)n;
+    memcpy(pb_req.sponsor_credential_uid.bytes, req->sponsor_uid, n);
+    pb_req.nonce.size = 16;
+    fill_replay_fields(pb_req.nonce.bytes, pb_req.requested_at, sizeof(pb_req.requested_at));
+
+    uint8_t req_buf[portunus_v1_SponsorDoorsRequest_size];
+    pb_ostream_t ostream = pb_ostream_from_buffer(req_buf, sizeof(req_buf));
+    char nonce_hex[33];
+    char proj[192];
+    if (!pb_encode(&ostream, portunus_v1_SponsorDoorsRequest_fields, &pb_req) ||
+        !proto_hex_lower(pb_req.nonce.bytes, pb_req.nonce.size, nonce_hex, sizeof(nonce_hex)) ||
+        !proto_sponsor_doors_projection(proj, sizeof(proj), pb_req.module_id,
+                                        pb_req.sponsor_credential_uid.bytes,
+                                        pb_req.sponsor_credential_uid.size,
+                                        nonce_hex, pb_req.requested_at)) {
+        ESP_LOGE(TAG, "Door list request does not encode");
+        publish_sponsor_doors_result(req->seq, SPONSOR_DOORS_RESULT_COMM_ERROR, 0);
+        return;
+    }
+
+    int resp_len = 0;
+    int grpc_status = 0;
+    char resp_sig_hex[PORTUNUS_HMAC_HEX_LEN] = {0};
+    portunus_err_t err = grpc_post_proto(
+        "/portunus.v1.PortunusService/ListSponsorDoors",
+        req_buf, ostream.bytes_written, proj,
+        s_doors_resp_buf, sizeof(s_doors_resp_buf),
+        &resp_len, &grpc_status, resp_sig_hex);
+    if (err == PORTUNUS_OK && grpc_status == GRPC_STATUS_NOT_FOUND) {
+        /* An unknown module, as for a provision request (GRPC-OPS-01). */
+        ESP_LOGW(TAG, "Door list refused: the server does not know this module");
+        publish_sponsor_doors_result(req->seq, SPONSOR_DOORS_RESULT_UNAUTHORIZED, 0);
+        return;
+    }
+    if (err != PORTUNUS_OK || grpc_status != GRPC_STATUS_OK) {
+        ESP_LOGW(TAG, "Door list gRPC failed: err=0x%04x status=%d", (unsigned)err, grpc_status);
+        publish_sponsor_doors_result(req->seq, SPONSOR_DOORS_RESULT_COMM_ERROR, 0);
+        return;
+    }
+
+    s_doors_resp = portunus_v1_SponsorDoorsResponse_init_zero;
+    pb_istream_t istream = pb_istream_from_buffer(s_doors_resp_buf, (size_t)resp_len);
+    if (!pb_decode(&istream, portunus_v1_SponsorDoorsResponse_fields, &s_doors_resp) ||
+        s_doors_resp.doors_count > DOOR_LIST_MAX) {
+        ESP_LOGW(TAG, "Door list decode failed: %s", PB_GET_ERROR(&istream));
+        publish_sponsor_doors_result(req->seq, SPONSOR_DOORS_RESULT_COMM_ERROR, 0);
+        return;
+    }
+
+    const char *names[DOOR_LIST_MAX];
+    for (pb_size_t i = 0; i < s_doors_resp.doors_count; ++i) {
+        names[i] = s_doors_resp.doors[i].name;
+    }
+
+#if PORTUNUS_HMAC_ENABLED
+    /* Show nothing the server did not sign: the list decides which doors a
+     * new card gets, and the signature covers this request's nonce. */
+    const char *sig_problem = sponsor_doors_check_response_sig(
+        hmac_for_protocol, nullptr, resp_sig_hex, pb_req.module_id, nonce_hex,
+        (int)s_doors_resp.status, s_doors_resp.doors_digest.bytes, s_doors_resp.doors_digest.size,
+        s_doors_resp.truncated, names, s_doors_resp.doors_count);
+    if (sig_problem != nullptr) {
+        ESP_LOGE(TAG, "Door list signature check failed (%s)", sig_problem);
+        publish_sponsor_doors_result(req->seq, SPONSOR_DOORS_RESULT_COMM_ERROR, 0);
+        return;
+    }
+#endif /* PORTUNUS_HMAC_ENABLED */
+
+    const sponsor_doors_result_reason_t reason = proto_sponsor_doors_reason(s_doors_resp.status);
+    if (reason != SPONSOR_DOORS_RESULT_OK) {
+        ESP_LOGW(TAG, "Door list refused: status=%d detail=%s", (int)s_doors_resp.status,
+                 s_doors_resp.detail);
+        publish_sponsor_doors_result(req->seq, reason, 0);
+        return;
+    }
+    /* The pick is checked against this digest; a list without one cannot be
+     * picked from. */
+    if (s_doors_resp.doors_digest.size != DOOR_LIST_DIGEST_LEN) {
+        ESP_LOGW(TAG, "Door list has no digest (%u bytes)", (unsigned)s_doors_resp.doors_digest.size);
+        publish_sponsor_doors_result(req->seq, SPONSOR_DOORS_RESULT_COMM_ERROR, 0);
+        return;
+    }
+
+    s_doors_list = door_list_t{};
+    s_doors_list.seq       = req->seq;
+    s_doors_list.count     = (uint8_t)s_doors_resp.doors_count;
+    s_doors_list.truncated = s_doors_resp.truncated;
+    memcpy(s_doors_list.digest, s_doors_resp.doors_digest.bytes, DOOR_LIST_DIGEST_LEN);
+    for (pb_size_t i = 0; i < s_doors_resp.doors_count; ++i) {
+        strncpy(s_doors_list.names[i], s_doors_resp.doors[i].name, DOOR_LIST_NAME_LEN - 1);
+    }
+    door_list_put(s_doors_list);
+    ESP_LOGI(TAG, "Door list: %u door(s)%s", (unsigned)s_doors_list.count,
+             s_doors_list.truncated ? ", truncated" : "");
+    publish_sponsor_doors_result(req->seq, SPONSOR_DOORS_RESULT_OK, s_doors_list.count);
+}
+
 #endif /* CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE */
 
 /* ── Task ──────────────────────────────────────────────────────────────────── */
@@ -939,6 +1134,10 @@ static void answer_for_shutdown(const portunus_event_t &event)
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
     if (event.id == EVENT_PROVISION_REQUEST) {
         publish_provision_result(PROVISION_RESULT_COMM_ERROR, NULL, "shutdown");
+    }
+    if (event.id == EVENT_SPONSOR_DOORS_REQUEST) {
+        publish_sponsor_doors_result(event.payload.sponsor_doors_request.seq,
+                                     SPONSOR_DOORS_RESULT_COMM_ERROR, 0);
     }
 #endif
     (void)event;
@@ -1009,6 +1208,10 @@ static void comm_task(void *arg)
             if (event.id == EVENT_PROVISION_REQUEST) {
                 publish_provision_result(PROVISION_RESULT_COMM_ERROR, NULL, "no_network");
             }
+            if (event.id == EVENT_SPONSOR_DOORS_REQUEST) {
+                publish_sponsor_doors_result(event.payload.sponsor_doors_request.seq,
+                                             SPONSOR_DOORS_RESULT_COMM_ERROR, 0);
+            }
 #endif
             continue;
         }
@@ -1026,6 +1229,9 @@ static void comm_task(void *arg)
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
         case EVENT_PROVISION_REQUEST:
             handle_provision(&event.payload.provision_request);
+            break;
+        case EVENT_SPONSOR_DOORS_REQUEST:
+            handle_sponsor_doors(&event.payload.sponsor_doors_request);
             break;
 #endif
         default:
@@ -1068,6 +1274,7 @@ static const struct {
 #endif
 #ifdef CONFIG_PORTUNUS_MODULE_TYPE_PROVISIONING_CONSOLE
     { EVENT_PROVISION_REQUEST,           on_provision_event },
+    { EVENT_SPONSOR_DOORS_REQUEST,       on_sponsor_doors_event },
 #endif
 };
 static_assert(sizeof(s_subscriptions) / sizeof(s_subscriptions[0]) == SERVER_COMM_SUBSCRIPTION_COUNT,

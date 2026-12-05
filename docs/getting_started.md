@@ -401,6 +401,7 @@ With the system running:
 |---|---|
 | [Server setup](setup_server.md) | Full server configuration, env vars, systemd deployment |
 | [Firmware setup](setup_firmware.md) | Full Kconfig reference, wiring diagrams, transport options |
+| [PEU door picker](peu_door_picker.md) | Wiring, settings and touch calibration for the PEU's optional touch screen |
 | [Shared secrets setup](shared_secrets_setup.md) | TLS and HMAC in depth, certificate rotation |
 | [API reference](api.md) | All HTTP and gRPC endpoints with request/response shapes |
 | [Architecture](architecture.md) | System design, firmware layering, event flow |

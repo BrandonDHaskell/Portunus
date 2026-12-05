@@ -44,6 +44,7 @@ idf_component_register(
         portunus_types
         portunus_config
         portunus_nvs
+        portunus_door_list
         grpc_client
 )
 

@@ -156,12 +156,41 @@ enum proto_provision_status_t : int {
     PROTO_PROVISION_REACTIVATED        = 9,
     PROTO_PROVISION_SPONSOR_NOT_ACTIVE = 10,
     PROTO_PROVISION_NOT_REACTIVATABLE  = 11,
+    PROTO_PROVISION_DOORS_CHANGED      = 12,
 };
 
 /** Map a ProvisionCredentialResponse.status to the firmware reason; anything
  *  unrecognised (including UNSPECIFIED and the retired 1 and 6) is
  *  PROVISION_RESULT_COMM_ERROR. */
 provision_result_reason_t proto_provision_reason(int status);
+
+/** SponsorDoorsStatus values from portunus.proto. */
+enum proto_sponsor_doors_status_t : int {
+    PROTO_SPONSOR_DOORS_UNSPECIFIED        = 0,
+    PROTO_SPONSOR_DOORS_OK                 = 1,
+    PROTO_SPONSOR_DOORS_UNAUTHORIZED       = 2,
+    PROTO_SPONSOR_DOORS_SPONSOR_NOT_ACTIVE = 3,
+};
+
+/** Map a SponsorDoorsResponse.status to the firmware reason; anything
+ *  unrecognised is SPONSOR_DOORS_RESULT_COMM_ERROR. */
+sponsor_doors_result_reason_t proto_sponsor_doors_reason(int status);
+
+/**
+ * Check the server's signature on a door list before showing it.
+ *
+ * @param received_sig  x-portunus-sig trailer value; NULL or "" if absent.
+ * @return NULL if it verifies, otherwise the reason to log:
+ *         "missing_response_sig", "invalid_response_sig" or
+ *         "sig_compute_error". The firmware must not show the list on any
+ *         non-NULL: a forged list could hand on doors the sponsor never saw.
+ */
+const char *sponsor_doors_check_response_sig(proto_hmac_fn hmac, void *hmac_ctx,
+                                             const char *received_sig, const char *module_id,
+                                             const char *nonce_hex, int status,
+                                             const uint8_t *digest, size_t digest_len,
+                                             bool truncated, const char *const *names,
+                                             size_t name_count);
 
 /* ── Wire timestamps ─────────────────────────────────────────────────────── */
 

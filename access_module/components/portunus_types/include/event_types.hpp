@@ -56,9 +56,12 @@ typedef enum {
     EVENT_PROVISION_REQUEST = 0x0600, /**< FSM requests a provisioning call */
     EVENT_PROVISION_SUCCESS,           /**< Server confirmed provisioning */
     EVENT_PROVISION_FAILED,            /**< Server rejected provisioning */
+    EVENT_SPONSOR_DOORS_REQUEST,       /**< FSM asks for the sponsor's doors (door picker) */
+    EVENT_SPONSOR_DOORS_RESULT,        /**< server_comm answers it; the list is in door_list */
 
     /* PEU arm events: 0x07xx (PROVISIONING_CONSOLE firmware only) */
     EVENT_ARM_REQUESTED = 0x0700,     /**< Arm button pressed; PEU FSM transitions state */
+    EVENT_TOUCH_TAP,                  /**< The PEU screen was tapped (door picker) */
 } portunus_event_id_t;
 
 /* ── Event payloads ────────────────────────────────────────────────────────── */
@@ -121,6 +124,11 @@ typedef enum {
     PROVISION_RESULT_REACTIVATED        = 9,  /**< Sponsored: a lapsed credential is back with its doors */
     PROVISION_RESULT_SPONSOR_NOT_ACTIVE = 10, /**< The sponsor card is not an active credential */
     PROVISION_RESULT_NOT_REACTIVATABLE  = 11, /**< Only an account can bring this credential back */
+    PROVISION_RESULT_DOORS_CHANGED      = 12, /**< The sponsor's doors changed after the picker showed them */
+    /* Firmware only, not a ProvisionStatus: the server answered gRPC
+     * NOT_FOUND, which it does only for a module it does not know (audit
+     * GRPC-OPS-01). Numbered apart so a future proto status cannot collide. */
+    PROVISION_RESULT_NOT_COMMISSIONED   = 100,
 } provision_result_reason_t;
 
 /**
@@ -135,7 +143,52 @@ typedef struct {
     uint8_t credential_uid_len;     /**< Number of valid bytes in credential_uid */
     uint8_t sponsor_uid[10];        /**< Raw RFID UID bytes from the sponsor card (1–10 bytes) */
     uint8_t sponsor_uid_len;        /**< Number of valid bytes in sponsor_uid */
+    bool     has_pick;              /**< The sponsor chose doors on the picker */
+    uint32_t door_mask;             /**< Bit i: row i of the list the picker showed */
+    uint8_t  doors_digest[16];      /**< That list's digest, as the server sent it */
 } event_provision_request_t;
+
+/**
+ * @brief Payload for EVENT_SPONSOR_DOORS_REQUEST.
+ *
+ * Published by ProvisioningFSM after the sponsor's first scan when a door
+ * picker is wired. seq numbers the request; the result carries it back so a
+ * late answer to an abandoned request is ignored.
+ */
+typedef struct {
+    uint8_t  sponsor_uid[10];       /**< Raw RFID UID bytes from the sponsor card */
+    uint8_t  sponsor_uid_len;
+    uint32_t seq;
+} event_sponsor_doors_request_t;
+
+/** Outcome of a sponsor door list request. */
+typedef enum {
+    SPONSOR_DOORS_RESULT_OK                 = 0, /**< The list is in door_list under seq */
+    SPONSOR_DOORS_RESULT_UNAUTHORIZED       = 1, /**< This PEU is not commissioned */
+    SPONSOR_DOORS_RESULT_SPONSOR_NOT_ACTIVE = 2, /**< The sponsor card cannot sponsor */
+    SPONSOR_DOORS_RESULT_COMM_ERROR         = 3, /**< Transport, decode or signature failure */
+} sponsor_doors_result_reason_t;
+
+/**
+ * @brief Payload for EVENT_SPONSOR_DOORS_RESULT.
+ *
+ * The door names (about 1 KB) do not ride in the event, which every queue
+ * copies by value: server_comm stores them in door_list and this event
+ * says they are there.
+ */
+typedef struct {
+    uint32_t                      seq;    /**< The request this answers */
+    sponsor_doors_result_reason_t reason;
+    uint8_t                       count;  /**< Doors listed (OK only) */
+} event_sponsor_doors_result_t;
+
+/**
+ * @brief Payload for EVENT_TOUCH_TAP: one tap, in display coordinates.
+ */
+typedef struct {
+    uint16_t x;
+    uint16_t y;
+} event_touch_tap_t;
 
 /**
  * @brief Payload for EVENT_PROVISION_SUCCESS and EVENT_PROVISION_FAILED.
@@ -167,6 +220,9 @@ typedef struct {
         event_door_state_t        door_closed;
         event_provision_request_t provision_request;
         event_provision_result_t  provision_result;
+        event_sponsor_doors_request_t sponsor_doors_request;
+        event_sponsor_doors_result_t  sponsor_doors_result;
+        event_touch_tap_t             touch_tap;
     } payload;
 } portunus_event_t;
 

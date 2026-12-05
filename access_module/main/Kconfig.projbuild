@@ -65,6 +65,150 @@ menu "Portunus Configuration"
                     How long the PEU shows the result feedback (success, duplicate,
                     error) before returning to Idle state.
 
+            config PORTUNUS_PICKER_TIMEOUT_MS
+                int "Door picker timeout (milliseconds)"
+                default 60000
+                range 10000 300000
+                help
+                    How long the door picker waits for the sponsor before
+                    cancelling the enrollment. Every tap on a door or page
+                    button starts the wait again.
+
+            menu "Display and Touch (door picker)"
+                config PORTUNUS_ENABLE_DISPLAY
+                    bool "Enable the ILI9341 screen and XPT2046 touch panel"
+                    default n
+                    help
+                        A 320x240 ILI9341 SPI screen with an XPT2046 resistive
+                        touch panel (for example the "2.8 TFT SPI 240X320"
+                        boards). The PEU shows each step on it, and after the
+                        sponsor's scan lists the doors they hold so they tick
+                        the ones to hand on (audit Q12).
+
+                        Both chips share the MFRC522's SPI bus (SCK, MOSI,
+                        MISO) with their own chip selects. Leave the screen's
+                        SDO pin unconnected: on these boards it does not
+                        release MISO, which garbles the reader and touch reads.
+
+                        Without a screen, or if its touch panel fails, the PEU
+                        works as before and a sponsor hands on every door
+                        they hold.
+
+                menu "Display and touch pins and calibration"
+                    visible if PORTUNUS_ENABLE_DISPLAY
+
+                    config PORTUNUS_LCD_CS_PIN
+                        int "Screen CS GPIO pin"
+                        default 9
+
+                    config PORTUNUS_LCD_DC_PIN
+                        int "Screen DC GPIO pin"
+                        default 10
+
+                    config PORTUNUS_LCD_RST_PIN
+                        int "Screen RESET GPIO pin"
+                        default 11
+                        help
+                            Set to -1 if RESET is tied high; the driver then
+                            resets the panel with a command instead.
+
+                    config PORTUNUS_LCD_BL_PIN
+                        int "Screen backlight (LED) GPIO pin"
+                        default 12
+                        help
+                            Driven high for on. If the board has no backlight
+                            transistor, drive the backlight through one: the
+                            LEDs can draw more than a GPIO should supply.
+
+                    config PORTUNUS_TOUCH_CS_PIN
+                        int "Touch T_CS GPIO pin"
+                        default 13
+
+                    config PORTUNUS_TOUCH_IRQ_PIN
+                        int "Touch T_IRQ GPIO pin"
+                        default 14
+                        help
+                            Low while the panel is pressed. The driver reads it
+                            before any SPI transfer, so an idle panel costs no
+                            bus time.
+
+                    config PORTUNUS_LCD_SPI_MHZ
+                        int "Screen SPI clock (MHz)"
+                        default 20
+                        range 1 40
+                        help
+                            The ILI9341 accepts up to about 40 MHz for writes;
+                            long jumper wires may need less.
+
+                    config PORTUNUS_LCD_FLIP
+                        bool "Rotate the picture 180 degrees"
+                        default n
+                        help
+                            The picture is landscape, 320 wide. Turn this on if
+                            it shows upside down for how the screen is mounted,
+                            and set the touch calibration to match.
+
+                    config PORTUNUS_LCD_BGR
+                        bool "Panel colour order is BGR"
+                        default y
+                        help
+                            Most ILI9341 boards are BGR. Turn off if red and
+                            blue show swapped.
+
+                    config PORTUNUS_LCD_INVERT
+                        bool "Invert colours"
+                        default n
+                        help
+                            Turn on if black shows as white.
+
+                    config PORTUNUS_TOUCH_X_MIN
+                        int "Touch raw X at the left edge"
+                        default 300
+                        range 0 4095
+
+                    config PORTUNUS_TOUCH_X_MAX
+                        int "Touch raw X at the right edge"
+                        default 3800
+                        range 0 4095
+
+                    config PORTUNUS_TOUCH_Y_MIN
+                        int "Touch raw Y at the top edge"
+                        default 300
+                        range 0 4095
+
+                    config PORTUNUS_TOUCH_Y_MAX
+                        int "Touch raw Y at the bottom edge"
+                        default 3800
+                        range 0 4095
+
+                    config PORTUNUS_TOUCH_SWAP_XY
+                        bool "Swap the touch axes"
+                        default y
+                        help
+                            The XPT2046 measures along the panel's own axes.
+                            In landscape the screen's X usually comes from the
+                            controller's Y reading, so this is on by default.
+                            Raw X and Y in the calibration values are after
+                            the swap.
+
+                    config PORTUNUS_TOUCH_INVERT_X
+                        bool "Invert touch X"
+                        default n
+
+                    config PORTUNUS_TOUCH_INVERT_Y
+                        bool "Invert touch Y"
+                        default n
+
+                    config PORTUNUS_TOUCH_LOG_RAW
+                        bool "Log raw touch readings (calibration)"
+                        default n
+                        help
+                            Logs each press's raw X and Y (after the swap) and
+                            where it lands. Press near each edge to read the
+                            four calibration values, then turn this off.
+                endmenu
+            endmenu
+
             menu "Arm Button"
                 config PORTUNUS_ENABLE_ARM_BUTTON
                     bool "Enable GPIO arm button"
