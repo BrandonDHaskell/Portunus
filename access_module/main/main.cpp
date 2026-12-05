@@ -65,6 +65,7 @@
 #include "nvs_flash.h"
 #include "esp_log.h"
 #include "esp_system.h"
+#include "esp_random.h"
 #include "esp_attr.h"
 #include "freertos/FreeRTOS.h"
 #include "freertos/task.h"
@@ -213,6 +214,14 @@ extern "C" void app_main(void)
         ESP_LOGE(TAG, "Strike could not be driven locked early; the FSM retries at init");
     }
 #endif
+    /* Card fingerprints in logs are keyed with random bytes that never
+     * leave RAM, so a log line cannot be brute-forced back to its UID
+     * (FW-SEC-03). Set before any task can read a card. */
+    {
+        uint8_t log_key[CREDENTIAL_LOG_KEY_LEN];
+        esp_fill_random(log_key, sizeof(log_key));
+        credential_log_id_set_key(log_key);
+    }
     if (boot_failures() > 0) {
         ESP_LOGW(TAG, "Previous boot failed (%" PRIu32 " in a row)", boot_failures());
     }

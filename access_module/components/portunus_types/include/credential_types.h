@@ -48,12 +48,26 @@ typedef struct {
  */
 void credential_uid_to_hex(const credential_t *cred, char *buf, size_t buf_len);
 
+/** @brief Bytes of the log fingerprint key. */
+#define CREDENTIAL_LOG_KEY_LEN 16
+
 /**
- * @brief Produce a short, non-reversible log fingerprint of a credential UID.
+ * @brief Set the key every log fingerprint is mixed with.
  *
- * Computes FNV-1a 32-bit over the raw UID bytes and formats the result as
- * 8 lowercase hex characters.  Suitable for log correlation without exposing
- * the raw UID.  Buf must be at least CREDENTIAL_LOG_ID_LEN bytes; a smaller
+ * main.cpp calls it once at boot, before any task starts, with random bytes
+ * kept only in RAM. Unkeyed, a 32-bit fingerprint of a 4-byte UID maps back
+ * to the UID by brute force in seconds; keyed, a logged fingerprint cannot
+ * be reversed without the key, which is never logged (audit FW-SEC-03).
+ * Fingerprints then correlate one card within a boot, not across boots.
+ */
+void credential_log_id_set_key(const uint8_t key[CREDENTIAL_LOG_KEY_LEN]);
+
+/**
+ * @brief Produce a short log fingerprint of a credential UID.
+ *
+ * Computes FNV-1a 32-bit over the log key (see credential_log_id_set_key)
+ * and the raw UID bytes, and formats the result as 8 lowercase hex
+ * characters, for log correlation without exposing the raw UID.  Buf must be at least CREDENTIAL_LOG_ID_LEN bytes; a smaller
  * non-empty buffer receives "". uid_len is clamped to CREDENTIAL_UID_MAX_LEN.
  *
  * @param cred    Source credential.

@@ -202,6 +202,22 @@ void test_log_id_buffer_size_boundary(void) {
     TEST_ASSERT_EQUAL_STRING("", buf);
 }
 
+/* FW-SEC-03: keyed, the fingerprint is FNV-1a over key || uid, computed
+ * independently as in the vectors above with key bytes 0..15 first:
+ *   {0xDE, 0xAD, 0xBE, 0xEF} keyed -> 75dd36c3 (unkeyed 045d4bb3). */
+void test_log_id_keyed(void) {
+    uint8_t key[CREDENTIAL_LOG_KEY_LEN];
+    for (int i = 0; i < CREDENTIAL_LOG_KEY_LEN; i++) key[i] = (uint8_t)i;
+    credential_log_id_set_key(key);
+    const uint8_t uid[] = {0xDE, 0xAD, 0xBE, 0xEF};
+    credential_t c = {0};
+    memcpy(c.uid, uid, sizeof uid);
+    c.uid_len = sizeof uid;
+    char buf[CREDENTIAL_LOG_ID_LEN];
+    credential_uid_to_log_id(&c, buf, sizeof(buf));
+    TEST_ASSERT_EQUAL_STRING("75dd36c3", buf);
+}
+
 int main(void) {
     UNITY_BEGIN();
     RUN_TEST(test_hex_three_bytes);
@@ -221,5 +237,7 @@ int main(void) {
     RUN_TEST(test_oversized_uid_len_is_clamped);
     RUN_TEST(test_log_id_known_vector_ten_bytes);
     RUN_TEST(test_log_id_buffer_size_boundary);
+    /* Last: it sets the process-wide log key. */
+    RUN_TEST(test_log_id_keyed);
     return UNITY_END();
 }
