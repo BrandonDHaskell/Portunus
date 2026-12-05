@@ -182,6 +182,8 @@ The server selects a runtime profile via `PORTUNUS_ENV`. Each profile has an env
 | `server/.env.ci` | Yes (no secrets) | `task run:server:ci` | TLS + gRPC over an in-process ephemeral cert, in-memory DB. Used by CI. |
 | `server/.env.prod` | No — you create it | `task run:server:prod` | Hardened. Real certs and secrets. |
 
+Never put a secret in `server/.env.local` or `server/.env.ci`: they are in git. To run locally with one (a credential hash secret, to test real card matching), put it in `server/.env.local.secret` (or `server/.env.ci.secret`), which git ignores and `task run:server:local` (or `run:server:ci`) loads first, so it overrides the profile. `scripts/check_committed_env.sh`, part of `task ci:server`, fails if a committed profile sets a secret.
+
 `server/.env.local` and `server/.env.ci` already exist after cloning. Create `server/.env.prod` yourself for the mirror loop (production config pointed at localhost on your dev machine):
 
 ```bash

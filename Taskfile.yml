@@ -155,18 +155,21 @@ tasks:
     cmds:
       - go build -o bin/portunus-server-linux-arm64 ./cmd/portunus-server
 
+  # Profiles are committed and hold no secrets. A secret for local runs goes
+  # in the gitignored .env.local.secret (or .env.ci.secret), loaded first so
+  # it wins over the profile; the file is optional.
   run:server:local:
-    desc: Run the server with the local profile (server/.env.local)
+    desc: Run the server with the local profile (server/.env.local, plus the gitignored server/.env.local.secret)
     dir: "{{.SERVER_DIR}}"
-    dotenv: ['.env.local']
+    dotenv: ['.env.local.secret', '.env.local']
     cmds:
       - bash ../scripts/stop_local_servers.sh
       - go run ./cmd/portunus-server
 
   run:server:ci:
-    desc: Run the server with the ci profile (server/.env.ci — TLS + gRPC, in-memory DB)
+    desc: Run the server with the ci profile (server/.env.ci — TLS + gRPC, in-memory DB; plus the gitignored server/.env.ci.secret)
     dir: "{{.SERVER_DIR}}"
-    dotenv: ['.env.ci']
+    dotenv: ['.env.ci.secret', '.env.ci']
     cmds:
       - bash ../scripts/stop_local_servers.sh
       - go run ./cmd/portunus-server
@@ -890,6 +893,7 @@ tasks:
       - task: lint:server
       - task: test:server:race
       - task: test:hw:server
+      - bash scripts/check_committed_env.sh
       - task: ci:server:smoke
       - task: fuzz:server
       - task: sbom:server

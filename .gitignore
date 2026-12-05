@@ -2,9 +2,30 @@
 .env*
 # Re-include the committed, non-secret server profiles. .env and .env.prod stay
 # ignored. (Patterns without a slash match at any depth, so server/.env.local
-# and server/.env.ci are re-included.)
+# and server/.env.ci are re-included.) Never put a secret in them: a secret
+# for local runs goes in .env.local.secret / .env.ci.secret, ignored below
+# and loaded first by the run:server tasks. scripts/check_committed_env.sh
+# (in ci:server) fails if a committed profile sets one.
 !.env.local
 !.env.ci
+.env*.secret
+*.secret
+
+# ── Local data written by the server or its tools ──
+# Databases and SQLite side files anywhere, not only server/data/: yearly log
+# archives (portunus-archive-YYYY.db), the server's .lock file, a database
+# pointed elsewhere in the tree.
+*.db
+*.db-wal
+*.db-shm
+*.db.lock
+# Passwords the server and host commands write next to the database.
+initial-admin-password.txt
+admin-reset*.txt
+
+# ── Python ──
+__pycache__/
+*.pyc
 
 # ── TLS material ──
 certs/
