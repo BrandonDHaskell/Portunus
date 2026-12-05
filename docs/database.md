@@ -8,7 +8,7 @@ Current-state reference for the Portunus server database: schema, migrations, wr
 
 ## Overview
 
-The Portunus server currently uses **SQLite** as its only persistent datastore. The Go server opens the database through the pure-Go `modernc.org/sqlite` driver, creates the parent directory if needed, applies embedded migrations on startup, and in the `local` profile seeds a starter door plus at least one commissioned module (`door-001`, or the IDs in `PORTUNUS_KNOWN_MODULES`).
+The Portunus server currently uses **SQLite** as its only persistent datastore. The Go server opens the database through the pure-Go `modernc.org/sqlite` driver, creates the parent directory if needed, applies embedded migrations on startup, and in the `local` profile seeds a starter door plus at least one commissioned module (`ac-000000000001`, or the IDs in `PORTUNUS_KNOWN_MODULES`).
 
 Default database path:
 
@@ -618,7 +618,7 @@ Current local seeding does the following:
   - `location = 'Dev'`
 - Creates at least one commissioned module assigned to `door_main` (insert only: an existing row is never changed)
 - If `PORTUNUS_KNOWN_MODULES` is empty, it seeds a default module:
-  - `door-001`
+  - `ac-000000000001`
 
 This is useful for local development and smoke testing, but it should not be treated as production provisioning behavior.
 
@@ -811,7 +811,7 @@ SELECT
   decision_reason,
   hex(credential_hash) AS credential_hash
 FROM access_events
-WHERE module_id = 'door-001'
+WHERE module_id = 'ac-000000000001'
 ORDER BY received_at_ms DESC;
 ```
 
@@ -884,7 +884,7 @@ SELECT
   ip,
   free_heap_bytes
 FROM module_heartbeats
-WHERE module_id = 'door-001'
+WHERE module_id = 'ac-000000000001'
 ORDER BY received_at_ms DESC
 LIMIT 20;
 ```

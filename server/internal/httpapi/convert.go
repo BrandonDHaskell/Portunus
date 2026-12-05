@@ -13,12 +13,7 @@ func heartbeatRequestFromProto(p *pb.HeartbeatRequest) types.HeartbeatRequest {
 }
 
 func heartbeatResponseToProto(r types.HeartbeatResponse) *pb.HeartbeatResponse {
-	return &pb.HeartbeatResponse{
-		Ok:         r.OK,
-		Known:      r.Known,
-		ModuleId:   r.ModuleID,
-		ServerTime: r.ServerTime,
-	}
+	return pbconvert.HeartbeatResponseToProto(r)
 }
 
 // ── Access ───────────────────────────────────────────────────────────────────

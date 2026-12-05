@@ -225,7 +225,7 @@ curl -s -b /tmp/portunus-cookies.txt \
 
 A revoked module cannot be commissioned again. Its ID comes from its chip and its firmware variant, so a revoked board stays revoked while it runs the same variant; replacement hardware arrives with its own ID. A module whose ID is not `ac-` or `pm-` plus twelve hex digits runs older firmware that used a configured ID: update its firmware (`invalid_module_id`). `module_type_mismatch` means the type sent disagrees with the ID's prefix (`ac-` is an access control unit, `pm-` a PEU): leave the type out, the ID already says it.
 
-See [Register an access module](setup_server.md#register-an-access-module). In dev mode, `door-001` is registered automatically on startup.
+See [Register an access module](setup_server.md#register-an-access-module). In dev mode, `ac-000000000001` is registered automatically on startup.
 
 ---
 
@@ -353,4 +353,4 @@ Modules need it with TLS: set `PORTUNUS_TLS_CERT_FILE` and `PORTUNUS_TLS_KEY_FIL
 
 ### gRPC HMAC verification fails
 
-The gRPC path signs a canonical projection of the request fields (for example `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}`), not the protobuf bytes, and sends the signature as `x-portunus-sig` metadata. The HTTP path signs the raw body instead. The same `PORTUNUS_HMAC_SECRET` is used for both HTTP and gRPC: confirm the values match on both sides (see [`missing_signature` / HTTP 401](#missing_signature--http-401-on-device-requests) above).
+The gRPC path signs a canonical projection of the request fields (for example `access|{module_id}|{card_uid}|{nonce_hex}|{requested_at}|{door_closed}`; every field is included), not the protobuf bytes, and sends the signature as `x-portunus-sig` metadata. The HTTP path signs the raw body instead. The same `PORTUNUS_HMAC_SECRET` is used for both HTTP and gRPC: confirm the values match on both sides (see [`missing_signature` / HTTP 401](#missing_signature--http-401-on-device-requests) above).

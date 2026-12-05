@@ -118,7 +118,7 @@ The server is configured entirely through environment variables. No config file 
 | `PORTUNUS_HTTP_ADDR` | `:8080` | Listen address for the HTTP/HTTPS server. |
 | `PORTUNUS_GRPC_ADDR` | *(empty — disabled)* | Listen address for the gRPC server. Set to `:50051` to enable. |
 | `PORTUNUS_DB_PATH` | `./data/portunus.db` | Path to the SQLite database file. The parent directory is created automatically. |
-| `PORTUNUS_KNOWN_MODULES` | *(empty)* | Comma-separated module IDs to pre-register in local mode, for example `ac-6d0f1c73aba8` (the ID a board's firmware reports; `task firmware:module-id` prints it). Defaults to `door-001` when empty. Only used when `PORTUNUS_ENV=local`. |
+| `PORTUNUS_KNOWN_MODULES` | *(empty)* | Comma-separated module IDs to pre-register in local mode, for example `ac-6d0f1c73aba8` (the ID a board's firmware reports; `task firmware:module-id` prints it). Defaults to `ac-000000000001` when empty. Only used when `PORTUNUS_ENV=local`. |
 | `PORTUNUS_ALLOW_ALL` | `false` | When `true`, all credentials are granted access. **Dev/testing only**; forbidden in prod. |
 | `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH` | `false` | Allow startup without `PORTUNUS_CREDENTIAL_HASH_SECRET`, hashing credentials with bare SHA-256. **Dev/testing only.** |
 | `PORTUNUS_HEARTBEAT_RETENTION_DAYS` | `30` | Heartbeat records older than this are pruned automatically. Set to `0` to keep forever. |
@@ -137,7 +137,7 @@ cd server
 PORTUNUS_ENV=local PORTUNUS_ALLOW_ALL=true PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true go run ./cmd/portunus-server
 ```
 
-This starts the server on `:8080` with plain HTTP, seeds a default `door-001` module, and grants all credential checks. The database is created at `./data/portunus.db`. `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true` is required when no `PORTUNUS_CREDENTIAL_HASH_SECRET` is set, or startup fails; set a real secret instead when testing credential matching.
+This starts the server on `:8080` with plain HTTP, seeds a default `ac-000000000001` module, and grants all credential checks. The database is created at `./data/portunus.db`. `PORTUNUS_ALLOW_UNKEYED_CREDENTIAL_HASH=true` is required when no `PORTUNUS_CREDENTIAL_HASH_SECRET` is set, or startup fails; set a real secret instead when testing credential matching.
 
 This server has no gRPC listener, so firmware cannot connect to it: the firmware only speaks gRPC over TLS. For a module, add `PORTUNUS_GRPC_ADDR=:50051` and the TLS cert and key, as in [Getting started, step 3](getting_started.md#3-start-the-server-in-local-mode).
 
@@ -462,7 +462,7 @@ Without HMAC enforcement (local mode):
 ```bash
 curl -s -X POST http://localhost:8080/v1/heartbeat \
   -H "Content-Type: application/json" \
-  -d '{"module_id": "door-001", "firmware_version": "test", "uptime_s": 0}' | jq .
+  -d '{"module_id": "ac-000000000001", "firmware_version": "test", "uptime_s": 0}' | jq .
 ```
 
 Expected response:
@@ -471,7 +471,7 @@ Expected response:
 {
   "ok": true,
   "known": true,
-  "module_id": "door-001",
+  "module_id": "ac-000000000001",
   "server_time": "2026-03-26T..."
 }
 ```
@@ -479,7 +479,7 @@ Expected response:
 With HMAC enforcement (production):
 
 ```bash
-BODY='{"module_id":"door-001","firmware_version":"test","uptime_s":0}'
+BODY='{"module_id":"ac-000000000001","firmware_version":"test","uptime_s":0}'
 SIG=$(echo -n "$BODY" | openssl dgst -sha256 -hmac "$PORTUNUS_HMAC_SECRET" | awk '{print $2}')
 
 curl -s -X POST https://localhost:8443/v1/heartbeat \
@@ -636,7 +636,7 @@ Commissioning is permanent. An access control unit is bound to one door and a PE
 
 ### Local mode — automatic
 
-When `PORTUNUS_ENV=local`, the server auto-seeds a module with `module_id: door-001` on startup, or the comma-separated IDs in `PORTUNUS_KNOWN_MODULES`, already commissioned on `door_main`. That is for API and curl testing: real firmware reports its chip-derived ID (`ac-` or `pm-` for its variant plus a hash of its factory MAC, printed in its boot log and by `task firmware:module-id`). Put that ID in `PORTUNUS_KNOWN_MODULES` to have it pre-seeded, or commission it from the admin UI after its first heartbeat.
+When `PORTUNUS_ENV=local`, the server auto-seeds a module with `module_id: ac-000000000001` on startup, or the comma-separated IDs in `PORTUNUS_KNOWN_MODULES`, already commissioned on `door_main`. That is for API and curl testing: real firmware reports its chip-derived ID (`ac-` or `pm-` for its variant plus a hash of its factory MAC, printed in its boot log and by `task firmware:module-id`). Put that ID in `PORTUNUS_KNOWN_MODULES` to have it pre-seeded, or commission it from the admin UI after its first heartbeat.
 
 ### Production mode — commission after first contact
 
@@ -744,7 +744,7 @@ All server-related commands from the project `Taskfile.yml`:
 
 **"missing_signature" (HTTP 401) on device requests**: `PORTUNUS_HMAC_SECRET` is set on the server but the device is not sending the `X-Portunus-Sig` header, or the secrets don't match. Verify the module's NVS `hmac_secret` matches the server's `PORTUNUS_HMAC_SECRET` exactly (compare SHA-256 fingerprints, never the values).
 
-**"unknown_module" in access responses** — The module is not commissioned (or was revoked, which is permanent). In local mode, `PORTUNUS_KNOWN_MODULES` or the default `door-001` seeding handles this automatically. In production, commission the discovered module: `POST /admin/v1/modules/{module_id}/commission` or its page in the admin UI.
+**"unknown_module" in access responses** — The module is not commissioned (or was revoked, which is permanent). In local mode, `PORTUNUS_KNOWN_MODULES` or the default `ac-000000000001` seeding handles this automatically. In production, commission the discovered module: `POST /admin/v1/modules/{module_id}/commission` or its page in the admin UI.
 
 **Server starts but ESP32 can't connect**: verify the server's listen address is `0.0.0.0` (or `:port` which listens on all interfaces), not `127.0.0.1`. Check that the firewall allows the port from the module's network: `sudo nft list table inet portunus` (see [Firewall: one conduit per port](#firewall-one-conduit-per-port)).
 

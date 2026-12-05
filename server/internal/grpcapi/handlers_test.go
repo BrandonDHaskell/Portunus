@@ -81,13 +81,13 @@ func seedModuleRow(t *testing.T, conn *sql.DB, id, moduleType string) {
 
 func TestSendHeartbeat(t *testing.T) {
 	srv, conn := newSQLiteServer(t)
-	seedModuleRow(t, conn, "door-001", "access_control_unit")
+	seedModuleRow(t, conn, "ac-000000000001", "access_control_unit")
 
-	resp, err := srv.SendHeartbeat(context.Background(), &pb.HeartbeatRequest{ModuleId: "door-001", Sequence: 1})
+	resp, err := srv.SendHeartbeat(context.Background(), &pb.HeartbeatRequest{ModuleId: "ac-000000000001", Sequence: 1})
 	if err != nil {
 		t.Fatalf("SendHeartbeat: %v", err)
 	}
-	if !resp.GetOk() || !resp.GetKnown() || resp.GetModuleId() != "door-001" || resp.GetServerTime() == "" {
+	if !resp.GetOk() || !resp.GetKnown() || resp.GetModuleId() != "ac-000000000001" || resp.GetServerTime() == "" {
 		t.Fatalf("unexpected %+v", resp)
 	}
 
@@ -97,14 +97,14 @@ func TestSendHeartbeat(t *testing.T) {
 
 func TestProvisionCredential(t *testing.T) {
 	srv, conn := newSQLiteServer(t)
-	seedModuleRow(t, conn, "peu-001", "provisioning_enrollment_unit")
-	seedModuleRow(t, conn, "acu-001", "access_control_unit")
+	seedModuleRow(t, conn, "pm-000000000001", "provisioning_enrollment_unit")
+	seedModuleRow(t, conn, "ac-000000000004", "access_control_unit")
 	uid := []byte{0x04, 0xA3, 0x2B, 0x1C}
 	sponsor := []byte{0x04, 0x5A, 0x5A, 0x01}
 	seedActiveSponsor(t, conn, sponsor)
 	ctx := context.Background()
 
-	resp, err := srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001", SponsorCredentialUid: sponsor, CredentialUid: uid})
+	resp, err := srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "pm-000000000001", SponsorCredentialUid: sponsor, CredentialUid: uid})
 	if err != nil {
 		t.Fatalf("ProvisionCredential: %v", err)
 	}
@@ -112,7 +112,7 @@ func TestProvisionCredential(t *testing.T) {
 		t.Fatalf("unexpected %+v", resp)
 	}
 
-	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001", SponsorCredentialUid: sponsor, CredentialUid: uid})
+	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "pm-000000000001", SponsorCredentialUid: sponsor, CredentialUid: uid})
 	if err != nil {
 		t.Fatalf("duplicate scan: %v", err)
 	}
@@ -121,12 +121,12 @@ func TestProvisionCredential(t *testing.T) {
 	}
 
 	// Old firmware sends no sponsor: refused.
-	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001", CredentialUid: []byte{0x04, 0x77}})
+	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "pm-000000000001", CredentialUid: []byte{0x04, 0x77}})
 	if err != nil || resp.GetStatus() != pb.ProvisionStatus_PROVISION_STATUS_UNAUTHORIZED || resp.GetCredentialId() != "" {
 		t.Fatalf("unsponsored capture = %+v, %v; want UNAUTHORIZED", resp, err)
 	}
 
-	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "acu-001", SponsorCredentialUid: sponsor, CredentialUid: uid})
+	resp, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "ac-000000000004", SponsorCredentialUid: sponsor, CredentialUid: uid})
 	if err != nil {
 		t.Fatalf("ACU provision: %v", err)
 	}
@@ -134,25 +134,25 @@ func TestProvisionCredential(t *testing.T) {
 		t.Fatalf("ACU must not provision: %+v", resp)
 	}
 
-	_, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "peu-001"})
+	_, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "pm-000000000001"})
 	assertCode(t, err, codes.InvalidArgument)
 	_, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{CredentialUid: uid})
 	assertCode(t, err, codes.InvalidArgument)
-	_, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "ghost", CredentialUid: uid})
+	_, err = srv.ProvisionCredential(ctx, &pb.ProvisionCredentialRequest{ModuleId: "pm-00000000dead", CredentialUid: uid})
 	assertCode(t, err, codes.NotFound)
 }
 
 func TestRequestAccess_ErrorMapping(t *testing.T) {
 	srv, conn := newSQLiteServer(t)
-	seedModuleRow(t, conn, "door-001", "access_control_unit")
+	seedModuleRow(t, conn, "ac-000000000001", "access_control_unit")
 	ctx := context.Background()
 
 	_, err := srv.RequestAccess(ctx, &pb.AccessRequest{CardUid: "04:A3:2B:1C"})
 	assertCode(t, err, codes.InvalidArgument)
-	_, err = srv.RequestAccess(ctx, &pb.AccessRequest{ModuleId: "door-001"})
+	_, err = srv.RequestAccess(ctx, &pb.AccessRequest{ModuleId: "ac-000000000001"})
 	assertCode(t, err, codes.InvalidArgument)
 
-	resp, err := srv.RequestAccess(ctx, &pb.AccessRequest{ModuleId: "door-001", CardUid: "04:A3:2B:1C"})
+	resp, err := srv.RequestAccess(ctx, &pb.AccessRequest{ModuleId: "ac-000000000001", CardUid: "04:A3:2B:1C"})
 	if err != nil {
 		t.Fatalf("RequestAccess: %v", err)
 	}
@@ -163,12 +163,12 @@ func TestRequestAccess_ErrorMapping(t *testing.T) {
 
 // A service that skipped Validate() must surface as Internal, never a grant.
 func TestRequestAccess_MisconfiguredServiceIsInternal(t *testing.T) {
-	registry := service.NewDeviceRegistry(memory.NewDeviceStore([]string{"door-001"}))
+	registry := service.NewDeviceRegistry(memory.NewDeviceStore([]string{"ac-000000000001"}))
 	srv := grpcapi.NewServer(grpcapi.Dependencies{
 		Logger:        log.New(io.Discard, "", 0),
 		AccessService: service.NewAccessService(registry, service.AccessPolicy{}, memory.NewAccessEventStore()),
 	})
-	resp, err := srv.RequestAccess(context.Background(), &pb.AccessRequest{ModuleId: "door-001", CardUid: "04:A3:2B:1C"})
+	resp, err := srv.RequestAccess(context.Background(), &pb.AccessRequest{ModuleId: "ac-000000000001", CardUid: "04:A3:2B:1C"})
 	assertCode(t, err, codes.Internal)
 	if resp != nil {
 		t.Fatalf("got a response alongside the error: %+v", resp)

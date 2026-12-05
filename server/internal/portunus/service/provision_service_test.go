@@ -16,7 +16,7 @@ import (
 
 var testSecret = []byte("test-secret-key-32-bytes-padding!!")
 
-const testModuleID = "prov-module-001"
+const testModuleID = "pm-000000000002"
 
 // sponsorReq is a PEU request: the sponsor's card, then the credential's.
 func sponsorReq(sponsorUID, credUID []byte) types.ProvisionCredentialRequest {
@@ -40,7 +40,7 @@ func TestProvision_ACUModule_Blocked(t *testing.T) {
 	now := time.Now().UTC().UnixMilli()
 	if _, err := conn.Exec(`
 INSERT INTO modules(module_id, enabled, commissioned_at_ms, created_at_ms, updated_at_ms)
-VALUES ('acu-module', 1, ?, ?, ?)`, now, now, now); err != nil {
+VALUES ('ac-000000000003', 1, ?, ?, ?)`, now, now, now); err != nil {
 		t.Fatalf("insert acu-module: %v", err)
 	}
 
@@ -55,7 +55,7 @@ VALUES ('acu-module', 1, ?, ?, ?)`, now, now, now); err != nil {
 	)
 
 	req := types.ProvisionCredentialRequest{
-		ModuleID:      "acu-module",
+		ModuleID:      "ac-000000000003",
 		SponsorUID:    []byte{0x04, 0x09, 0x09, 0x09},
 		CredentialUID: []byte{0x04, 0x01, 0x02, 0x03},
 	}

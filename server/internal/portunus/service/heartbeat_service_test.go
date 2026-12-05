@@ -39,12 +39,12 @@ func TestHeartbeatService_LogsHealthTransitions(t *testing.T) {
 				{boolPtr(true), boolPtr(false)},
 				{boolPtr(true), boolPtr(true)},
 			},
-			want: []string{"WARN module door-001: strike did not lock", "module door-001: strike locking again"},
+			want: []string{"WARN module ac-000000000001: strike did not lock", "module ac-000000000001: strike locking again"},
 		},
 		{
 			name:    "fault in the first report is logged",
 			reports: []report{{boolPtr(false), nil}},
-			want:    []string{"WARN module door-001: card reader degraded"},
+			want:    []string{"WARN module ac-000000000001: card reader degraded"},
 		},
 		{
 			name: "reader recovery",
@@ -52,7 +52,7 @@ func TestHeartbeatService_LogsHealthTransitions(t *testing.T) {
 				{boolPtr(false), boolPtr(true)},
 				{boolPtr(true), boolPtr(true)},
 			},
-			want: []string{"WARN module door-001: card reader degraded", "module door-001: card reader recovered"},
+			want: []string{"WARN module ac-000000000001: card reader degraded", "module ac-000000000001: card reader recovered"},
 		},
 		{
 			name: "a flag that stops being reported is forgotten",
@@ -69,12 +69,12 @@ func TestHeartbeatService_LogsHealthTransitions(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			var buf bytes.Buffer
 			svc := service.NewHeartbeatService(memory.New(),
-				service.NewDeviceRegistry(memory.NewDeviceStore([]string{"door-001"})))
+				service.NewDeviceRegistry(memory.NewDeviceStore([]string{"ac-000000000001"})))
 			svc.SetLogger(log.New(&buf, "", 0))
 
 			for i, r := range tc.reports {
 				_, err := svc.Record(context.Background(), types.HeartbeatRequest{
-					ModuleID: "door-001", Sequence: uint32(i + 1),
+					ModuleID: "ac-000000000001", Sequence: uint32(i + 1),
 					ReaderOK: r.reader, StrikeOK: r.strike,
 				})
 				if err != nil {
@@ -105,10 +105,10 @@ func TestHeartbeatService_LogsHealthTransitions(t *testing.T) {
 func TestHeartbeatService_HealthIsPerModule(t *testing.T) {
 	var buf bytes.Buffer
 	svc := service.NewHeartbeatService(memory.New(),
-		service.NewDeviceRegistry(memory.NewDeviceStore([]string{"door-001", "door-002"})))
+		service.NewDeviceRegistry(memory.NewDeviceStore([]string{"ac-000000000001", "ac-000000000002"})))
 	svc.SetLogger(log.New(&buf, "", 0))
 
-	for _, id := range []string{"door-001", "door-002"} {
+	for _, id := range []string{"ac-000000000001", "ac-000000000002"} {
 		if _, err := svc.Record(context.Background(), types.HeartbeatRequest{
 			ModuleID: id, StrikeOK: boolPtr(false),
 		}); err != nil {
@@ -116,7 +116,7 @@ func TestHeartbeatService_HealthIsPerModule(t *testing.T) {
 		}
 	}
 	out := buf.String()
-	for _, id := range []string{"door-001", "door-002"} {
+	for _, id := range []string{"ac-000000000001", "ac-000000000002"} {
 		if !strings.Contains(out, "WARN module "+id+": strike did not lock") {
 			t.Errorf("no strike fault logged for %s in %q", id, out)
 		}

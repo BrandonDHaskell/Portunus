@@ -28,12 +28,12 @@ func newTestAccessService(
 
 func TestDecide_AllowAll_RecordsGrantEvent(t *testing.T) {
 	svc, es := newTestAccessService(
-		[]string{"door-001"},
+		[]string{"ac-000000000001"},
 		service.AccessPolicy{AllowAll: true},
 	)
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID: "door-001",
+		ModuleID: "ac-000000000001",
 		CardUID:  "AABBCCDD",
 	})
 	if err != nil {
@@ -46,7 +46,7 @@ func TestDecide_AllowAll_RecordsGrantEvent(t *testing.T) {
 	}
 
 	ev := events[0]
-	if ev.ModuleID != "door-001" {
+	if ev.ModuleID != "ac-000000000001" {
 		t.Errorf("expected module_id=door-001, got %q", ev.ModuleID)
 	}
 	if !ev.Granted {
@@ -65,11 +65,11 @@ func TestDecide_AllowAll_RecordsGrantEvent(t *testing.T) {
 // This guards against accidentally falling through to a credential-only path
 // that skips per-door authorization.
 func TestDecide_MisconfiguredService_ReturnsError(t *testing.T) {
-	svc, es := newTestAccessService([]string{"door-001"}, service.AccessPolicy{})
+	svc, es := newTestAccessService([]string{"ac-000000000001"}, service.AccessPolicy{})
 	// Neither credentialStore nor moduleAuthStore is set — service is misconfigured.
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID: "door-001",
+		ModuleID: "ac-000000000001",
 		CardUID:  "04:AA:BB:CC",
 	})
 	if err == nil {
@@ -143,12 +143,12 @@ func TestAccessService_Validate(t *testing.T) {
 
 func TestDecide_UnknownModule_RecordsDenyEvent(t *testing.T) {
 	svc, es := newTestAccessService(
-		[]string{"door-001"},
+		[]string{"ac-000000000001"},
 		service.AccessPolicy{AllowAll: true},
 	)
 
 	resp, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID: "rogue-device",
+		ModuleID: "ac-000000000008",
 		CardUID:  "AABBCCDD",
 	})
 	if err != nil {
@@ -175,13 +175,13 @@ func TestDecide_UnknownModule_RecordsDenyEvent(t *testing.T) {
 
 func TestDecide_DoorClosedPassedThrough(t *testing.T) {
 	svc, es := newTestAccessService(
-		[]string{"door-001"},
+		[]string{"ac-000000000001"},
 		service.AccessPolicy{AllowAll: true},
 	)
 
 	closed := true
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:   "door-001",
+		ModuleID:   "ac-000000000001",
 		CardUID:    "AABBCCDD",
 		DoorClosed: &closed,
 	})
@@ -200,12 +200,12 @@ func TestDecide_DoorClosedPassedThrough(t *testing.T) {
 
 func TestDecide_RequestedAtParsed(t *testing.T) {
 	svc, es := newTestAccessService(
-		[]string{"door-001"},
+		[]string{"ac-000000000001"},
 		service.AccessPolicy{AllowAll: true},
 	)
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID:    "door-001",
+		ModuleID:    "ac-000000000001",
 		CardUID:     "AABBCCDD",
 		RequestedAt: "2026-02-15T12:00:00Z",
 	})
@@ -227,14 +227,14 @@ func TestDecide_RequestedAtParsed(t *testing.T) {
 
 func TestDecide_MultipleDecisions_AllRecorded(t *testing.T) {
 	svc, es := newTestAccessService(
-		[]string{"door-001"},
+		[]string{"ac-000000000001"},
 		service.AccessPolicy{AllowAll: true},
 	)
 	ctx := context.Background()
 
 	for i := 0; i < 5; i++ {
 		_, _ = svc.Decide(ctx, types.AccessRequest{
-			ModuleID: "door-001",
+			ModuleID: "ac-000000000001",
 			CardUID:  "AABBCCDD",
 		})
 	}
@@ -281,10 +281,10 @@ func TestAccessReasonCodes_FitNanopbBound(t *testing.T) {
 }
 
 func TestDecide_MissingCredentialID_NoEventRecorded(t *testing.T) {
-	svc, es := newTestAccessService([]string{"door-001"}, service.AccessPolicy{})
+	svc, es := newTestAccessService([]string{"ac-000000000001"}, service.AccessPolicy{})
 
 	_, err := svc.Decide(context.Background(), types.AccessRequest{
-		ModuleID: "door-001",
+		ModuleID: "ac-000000000001",
 	})
 	if err == nil {
 		t.Fatal("expected error for missing card_uid")

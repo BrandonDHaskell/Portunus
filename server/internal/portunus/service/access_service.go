@@ -162,11 +162,17 @@ func (s *AccessService) Decide(ctx context.Context, req types.AccessRequest) (ty
 	moduleID := strings.TrimSpace(req.ModuleID)
 	cardUID := strings.TrimSpace(req.CardUID)
 
-	if moduleID == "" {
+	if !IsChipModuleID(moduleID) {
 		return types.AccessResponse{}, ErrInvalidModuleID
 	}
 	if cardUID == "" {
 		return types.AccessResponse{}, ErrInvalidCardUID
+	}
+	// A module that has stopped waiting (its RPC deadline passed, or it hung
+	// up) has already denied on its side. Deciding now would record a grant
+	// for a door that never opened (GRPC-AUD-01).
+	if err := ctx.Err(); err != nil {
+		return types.AccessResponse{}, err
 	}
 
 	known, err := s.registry.IsKnown(ctx, moduleID)

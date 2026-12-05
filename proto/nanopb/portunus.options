@@ -23,10 +23,13 @@
 portunus.v1.HeartbeatRequest.module_id              max_size:33
 portunus.v1.HeartbeatRequest.firmware_version        max_size:24
 portunus.v1.HeartbeatRequest.ip                      max_size:46
+#   challenge – the 16 bytes the server's last HeartbeatResponse carried
+portunus.v1.HeartbeatRequest.challenge               max_size:16
 
 # ── HeartbeatResponse ───────────────────────────────────────────────────
 portunus.v1.HeartbeatResponse.module_id              max_size:33
 portunus.v1.HeartbeatResponse.server_time            max_size:40
+portunus.v1.HeartbeatResponse.challenge              max_size:16
 
 # ── AccessRequest ───────────────────────────────────────────────────────
 #   nonce – 16 raw bytes from esp_random(); fixed-size bytes field

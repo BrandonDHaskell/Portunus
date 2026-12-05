@@ -112,14 +112,24 @@ static std::vector<uint8_t> encode(const pb_msgdesc_t *fields, const Msg &msg) {
     return buf;
 }
 
-static grpc_fake_reply heartbeat_reply(const char *server_time) {
+static grpc_fake_reply heartbeat_reply(const char *server_time,
+                                       const std::vector<uint8_t> &challenge = {}) {
     portunus_v1_HeartbeatResponse r = portunus_v1_HeartbeatResponse_init_zero;
     r.ok = true;
     r.known = true;
     snprintf(r.server_time, sizeof r.server_time, "%s", server_time);
+    r.challenge.size = static_cast<pb_size_t>(challenge.size());
+    memcpy(r.challenge.bytes, challenge.data(), challenge.size());
     grpc_fake_reply reply;
     reply.body = encode(portunus_v1_HeartbeatResponse_fields, r);
     return reply;
+}
+
+static portunus_v1_HeartbeatRequest decode_heartbeat(const grpc_fake_call &call) {
+    portunus_v1_HeartbeatRequest req = portunus_v1_HeartbeatRequest_init_zero;
+    pb_istream_t is = pb_istream_from_buffer(call.request.data(), call.request.size());
+    TEST_ASSERT_TRUE(pb_decode(&is, portunus_v1_HeartbeatRequest_fields, &req));
+    return req;
 }
 
 static portunus_v1_AccessRequest decode_access(const grpc_fake_call &call) {
@@ -680,31 +690,60 @@ void test_requested_at_needs_sync(void) {
     TEST_ASSERT_TRUE_MESSAGE(proto_parse_server_time(req.requested_at, &tv), req.requested_at);
 }
 
-/* PROTO-19: the firmware's mbedTLS HMAC on a real request equals the HMAC
- * column of proto/testdata/hmac_vectors.txt, which the Go server's tests
- * also check. */
+/* PROTO-19: the firmware's mbedTLS HMAC of every heartbeat projection in
+ * proto/testdata/hmac_vectors.txt equals its HMAC column, which the Go
+ * server's tests also check; and a real heartbeat is signed over all its
+ * fields, echoing the challenge the server's last reply carried
+ * (SRV-DEV-03, SRV-DEV-04). */
 void test_request_hmac_matches_shared_vectors(void) {
     FILE *f = fopen(PORTUNUS_HMAC_VECTORS, "r");
     TEST_ASSERT_NOT_NULL_MESSAGE(f, PORTUNUS_HMAC_VECTORS);
-    char line[512], key[128] = "", want[65] = "";
+    char line[1024], key[128] = "";
+    int checked = 0;
     while (fgets(line, sizeof line, f) != nullptr) {
-        char kind[32], mod[64], seq[16], proj[128], sig[65];
         if (sscanf(line, "key %127s", key) == 1) continue;
-        if (sscanf(line, "%31s %63s %15s %127s %64s", kind, mod, seq, proj, sig) == 5 &&
-            strcmp(kind, "heartbeat") == 0 && strcmp(mod, MODULE) == 0 && strcmp(seq, "0") == 0) {
-            snprintf(want, sizeof want, "%s", sig);
-        }
+        if (strncmp(line, "heartbeat ", 10) != 0) continue;
+        /* The last two fields are the projection and its HMAC. */
+        std::vector<std::string> tok;
+        for (char *t = strtok(line, " \n"); t != nullptr; t = strtok(nullptr, " \n")) tok.emplace_back(t);
+        TEST_ASSERT_TRUE(tok.size() >= 3);
+        TEST_ASSERT_EQUAL_STRING(tok[tok.size() - 1].c_str(), hmac_hex(tok[tok.size() - 2], key).c_str());
+        ++checked;
     }
     fclose(f);
     TEST_ASSERT_EQUAL_STRING(SECRET, key);
-    TEST_ASSERT_EQUAL_size_t(64, strlen(want));
+    TEST_ASSERT_TRUE(checked > 0);
 
+    const std::vector<uint8_t> challenge = {0xde, 0xad, 0xbe, 0xef, 0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11};
     TEST_ASSERT_EQUAL(PORTUNUS_OK, start(key));
+    grpc_fake_push_reply(HEARTBEAT_RPC, heartbeat_reply("2026-01-02T03:04:05Z", challenge));
     publish_heartbeat(0);
-    TEST_ASSERT_TRUE(wait_for([] { return grpc_fake_call_count() >= 1; }));
-    grpc_fake_call c;
-    TEST_ASSERT_TRUE(grpc_fake_get_call(0, &c));
-    TEST_ASSERT_EQUAL_STRING(want, c.sig.c_str());
+    TEST_ASSERT_TRUE(wait_for([] { return calls_to(HEARTBEAT_RPC).size() >= 1; }));
+    settle(100);
+    publish_heartbeat(1);
+    TEST_ASSERT_TRUE(wait_for([] { return calls_to(HEARTBEAT_RPC).size() >= 2; }));
+
+    const auto calls = calls_to(HEARTBEAT_RPC);
+    TEST_ASSERT_EQUAL_size_t(0, decode_heartbeat(calls[0]).challenge.size); /* none after boot */
+    for (const grpc_fake_call &c : calls) {
+        const portunus_v1_HeartbeatRequest r = decode_heartbeat(c);
+        proto_heartbeat_fields hf = {};
+        hf.module_id = r.module_id;            hf.sequence = r.sequence;
+        hf.uptime_s = r.uptime_s;              hf.firmware_version = r.firmware_version;
+        hf.ip = r.ip;                          hf.door_closed = r.has_door_closed ? r.door_closed : PROTO_ABSENT;
+        hf.has_rssi = r.has_rssi_dbm;          hf.rssi_dbm = r.rssi_dbm;
+        hf.free_heap_bytes = r.free_heap_bytes;
+        hf.reader_ok = r.has_reader_ok ? r.reader_ok : PROTO_ABSENT;
+        hf.strike_ok = r.has_strike_ok ? r.strike_ok : PROTO_ABSENT;
+        hf.dropped_events = r.dropped_events;  hf.challenge = r.challenge.bytes;
+        hf.challenge_len = r.challenge.size;
+        char proj[PROTO_HEARTBEAT_PROJECTION_CAP];
+        TEST_ASSERT_TRUE(proto_heartbeat_projection(proj, sizeof proj, hf));
+        TEST_ASSERT_EQUAL_STRING(hmac_hex(proj, key).c_str(), c.sig.c_str());
+    }
+    const portunus_v1_HeartbeatRequest second = decode_heartbeat(calls[1]);
+    TEST_ASSERT_EQUAL_size_t(challenge.size(), second.challenge.size);
+    TEST_ASSERT_EQUAL_MEMORY(challenge.data(), second.challenge.bytes, challenge.size());
 }
 
 #else  /* !PORTUNUS_HMAC_ENABLED */

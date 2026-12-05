@@ -11,7 +11,7 @@ import (
 )
 
 const (
-	goldenModule = "door-001"
+	goldenModule = "ac-000000000001"
 	goldenCred   = "04:A3:2B:1C"
 	testSecret   = "test-secret-not-a-deployment-value"
 )

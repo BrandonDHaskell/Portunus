@@ -173,6 +173,14 @@ type HeartbeatRequest struct {
 	// lost request was answered on the device; a rising count means a slow
 	// server, network, or task.
 	DroppedEvents uint32 `protobuf:"varint,11,opt,name=dropped_events,json=droppedEvents,proto3" json:"dropped_events,omitempty"`
+	// The challenge from the server's reply to this module's previous
+	// heartbeat, echoed and signed. When the server requires one (HMAC on), a
+	// heartbeat without the current challenge, the first after a boot or a
+	// server restart, only gets a new challenge and the time back: it is not
+	// recorded. A replayed heartbeat carries a spent challenge, so it cannot
+	// keep a module looking alive (audit SRV-DEV-03). Empty when the module
+	// has none yet.
+	Challenge     []byte `protobuf:"bytes,12,opt,name=challenge,proto3" json:"challenge,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -284,6 +292,13 @@ func (x *HeartbeatRequest) GetDroppedEvents() uint32 {
 	return 0
 }
 
+func (x *HeartbeatRequest) GetChallenge() []byte {
+	if x != nil {
+		return x.Challenge
+	}
+	return nil
+}
+
 // Returned by the server to acknowledge the heartbeat.
 //
 // Server Go equivalent: types.HeartbeatResponse
@@ -296,7 +311,10 @@ type HeartbeatResponse struct {
 	// Echoed module_id.
 	ModuleId string `protobuf:"bytes,3,opt,name=module_id,json=moduleId,proto3" json:"module_id,omitempty"`
 	// Server wall-clock time (RFC 3339 with nanoseconds).
-	ServerTime    string `protobuf:"bytes,4,opt,name=server_time,json=serverTime,proto3" json:"server_time,omitempty"`
+	ServerTime string `protobuf:"bytes,4,opt,name=server_time,json=serverTime,proto3" json:"server_time,omitempty"`
+	// 16 random bytes the module echoes in its next heartbeat. Each is good
+	// for one heartbeat. Empty when the server does not require one.
+	Challenge     []byte `protobuf:"bytes,5,opt,name=challenge,proto3" json:"challenge,omitempty"`
 	unknownFields protoimpl.UnknownFields
 	sizeCache     protoimpl.SizeCache
 }
@@ -357,6 +375,13 @@ func (x *HeartbeatResponse) GetServerTime() string {
 		return x.ServerTime
 	}
 	return ""
+}
+
+func (x *HeartbeatResponse) GetChallenge() []byte {
+	if x != nil {
+		return x.Challenge
+	}
+	return nil
 }
 
 // Sent by the access module when a credential is presented to the reader.
@@ -720,7 +745,7 @@ var File_portunus_v1_portunus_proto protoreflect.FileDescriptor
 
 const file_portunus_v1_portunus_proto_rawDesc = "" +
 	"\n" +
-	"\x1aportunus/v1/portunus.proto\x12\vportunus.v1\"\xb3\x03\n" +
+	"\x1aportunus/v1/portunus.proto\x12\vportunus.v1\"\xd1\x03\n" +
 	"\x10HeartbeatRequest\x12\x1b\n" +
 	"\tmodule_id\x18\x01 \x01(\tR\bmoduleId\x12)\n" +
 	"\x10firmware_version\x18\x02 \x01(\tR\x0ffirmwareVersion\x12\x19\n" +
@@ -734,19 +759,21 @@ const file_portunus_v1_portunus_proto_rawDesc = "" +
 	"\treader_ok\x18\t \x01(\bH\x02R\breaderOk\x88\x01\x01\x12 \n" +
 	"\tstrike_ok\x18\n" +
 	" \x01(\bH\x03R\bstrikeOk\x88\x01\x01\x12%\n" +
-	"\x0edropped_events\x18\v \x01(\rR\rdroppedEventsB\x0e\n" +
+	"\x0edropped_events\x18\v \x01(\rR\rdroppedEvents\x12\x1c\n" +
+	"\tchallenge\x18\f \x01(\fR\tchallengeB\x0e\n" +
 	"\f_door_closedB\v\n" +
 	"\t_rssi_dbmB\f\n" +
 	"\n" +
 	"_reader_okB\f\n" +
 	"\n" +
-	"_strike_ok\"w\n" +
+	"_strike_ok\"\x95\x01\n" +
 	"\x11HeartbeatResponse\x12\x0e\n" +
 	"\x02ok\x18\x01 \x01(\bR\x02ok\x12\x14\n" +
 	"\x05known\x18\x02 \x01(\bR\x05known\x12\x1b\n" +
 	"\tmodule_id\x18\x03 \x01(\tR\bmoduleId\x12\x1f\n" +
 	"\vserver_time\x18\x04 \x01(\tR\n" +
-	"serverTime\"\xb6\x01\n" +
+	"serverTime\x12\x1c\n" +
+	"\tchallenge\x18\x05 \x01(\fR\tchallenge\"\xb6\x01\n" +
 	"\rAccessRequest\x12\x1b\n" +
 	"\tmodule_id\x18\x01 \x01(\tR\bmoduleId\x12\x19\n" +
 	"\bcard_uid\x18\x02 \x01(\tR\acardUid\x12$\n" +

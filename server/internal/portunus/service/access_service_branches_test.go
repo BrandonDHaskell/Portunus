@@ -88,11 +88,11 @@ func newBranchFixture(t *testing.T) branchFixture {
 		audit:      sqlitestore.NewAuditStore(conn, w),
 		credential: "abababab-0000-4000-8000-000000000001",
 	}
-	seedModule(t, conn, "door-1")
+	seedModule(t, conn, "ac-0000000001d1")
 	if err := f.ma.CreateCredential(ctx, f.credential, "", service.HashCardUID([]byte{0x04, 0xAA, 0xBB, 0xCC}, branchSecret), nil, nil); err != nil {
 		t.Fatalf("CreateCredential: %v", err)
 	}
-	if _, err := f.mo.GrantAuthorization(ctx, f.credential, "door-1", "", nil, schedule.Schedule{}); err != nil {
+	if _, err := f.mo.GrantAuthorization(ctx, f.credential, "ac-0000000001d1", "", nil, schedule.Schedule{}); err != nil {
 		t.Fatalf("GrantAuthorization: %v", err)
 	}
 	return f
@@ -100,7 +100,7 @@ func newBranchFixture(t *testing.T) branchFixture {
 
 func (f branchFixture) svc(devices store.DeviceStore, ma store.CredentialStore, mo store.DoorGrantStore, events store.AccessEventStore) *service.AccessService {
 	if devices == nil {
-		devices = memory.NewDeviceStore([]string{"door-1"})
+		devices = memory.NewDeviceStore([]string{"ac-0000000001d1"})
 	}
 	if ma == nil {
 		ma = f.ma
@@ -116,7 +116,7 @@ func (f branchFixture) svc(devices store.DeviceStore, ma store.CredentialStore, 
 	return s
 }
 
-var tapDoor1 = types.AccessRequest{ModuleID: "door-1", CardUID: "04:AA:BB:CC"}
+var tapDoor1 = types.AccessRequest{ModuleID: "ac-0000000001d1", CardUID: "04:AA:BB:CC"}
 
 func TestDecide_InvalidCredentialFormat_DeniedAndRecorded(t *testing.T) {
 	f := newBranchFixture(t)
@@ -124,7 +124,7 @@ func TestDecide_InvalidCredentialFormat_DeniedAndRecorded(t *testing.T) {
 	s := f.svc(nil, nil, nil, events)
 
 	for _, bad := range []string{"04-AA-BB-CC", "0x04AABBCC", "04::AA", "not a uid"} {
-		resp, err := s.Decide(context.Background(), types.AccessRequest{ModuleID: "door-1", CardUID: bad})
+		resp, err := s.Decide(context.Background(), types.AccessRequest{ModuleID: "ac-0000000001d1", CardUID: bad})
 		if err != nil {
 			t.Fatalf("%q: Decide error %v, want a recorded deny", bad, err)
 		}
@@ -187,7 +187,7 @@ func (f branchFixture) moveTo(t *testing.T, state store.CredentialState) {
 			t.Fatal(err)
 		}
 	case store.CredentialStateCreated:
-		if _, err := f.mo.RevokeAuthorization(ctx, f.credential, "door-1", ""); err != nil {
+		if _, err := f.mo.RevokeAuthorization(ctx, f.credential, "ac-0000000001d1", ""); err != nil {
 			t.Fatal(err)
 		}
 	case store.CredentialStateInactive:
@@ -245,11 +245,11 @@ func TestDecide_EveryCredentialState(t *testing.T) {
 func TestDecide_TrimsWhitespace(t *testing.T) {
 	f := newBranchFixture(t)
 	resp, err := f.svc(nil, nil, nil, memory.NewAccessEventStore()).Decide(context.Background(),
-		types.AccessRequest{ModuleID: "  door-1 ", CardUID: " 04:aa:bb:cc\t"})
+		types.AccessRequest{ModuleID: "  ac-0000000001d1 ", CardUID: " 04:aa:bb:cc\t"})
 	if err != nil {
 		t.Fatalf("Decide: %v", err)
 	}
-	if !resp.Granted || resp.ModuleID != "door-1" {
+	if !resp.Granted || resp.ModuleID != "ac-0000000001d1" {
 		t.Fatalf("got granted=%v module=%q reason=%q", resp.Granted, resp.ModuleID, resp.Reason)
 	}
 }
@@ -353,5 +353,22 @@ func TestDecide_GrantedAccessWriteFailure_StillGrants(t *testing.T) {
 	}
 	if rec, _ := f.ma.GetCredential(context.Background(), f.credential); rec.State != store.CredentialStatePendingPermission {
 		t.Errorf("state = %s, want pending_permission_assignment (the write failed)", rec.State)
+	}
+}
+
+// A request whose caller has stopped waiting is not decided or recorded: the
+// module already denied, so a recorded grant would name a door that never
+// opened (GRPC-AUD-01).
+func TestDecide_CallerGone_NotDecided(t *testing.T) {
+	events := memory.NewAccessEventStore()
+	svc := service.NewAccessService(service.NewDeviceRegistry(memory.NewDeviceStore([]string{"ac-000000000001"})),
+		service.AccessPolicy{AllowAll: true}, events)
+	ctx, cancel := context.WithCancel(context.Background())
+	cancel()
+	if _, err := svc.Decide(ctx, types.AccessRequest{ModuleID: "ac-000000000001", CardUID: "04:A3:2B:1C"}); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Decide = %v, want context.Canceled", err)
+	}
+	if got := events.Events(); len(got) != 0 {
+		t.Fatalf("recorded %d events for an abandoned request", len(got))
 	}
 }

@@ -25,25 +25,46 @@ static bool usable(char *buf, size_t cap)
 
 /* ── HMAC projections ─────────────────────────────────────────────────────── */
 
-bool proto_heartbeat_projection(char *buf, size_t cap, const char *module_id, uint32_t sequence)
+static const char *opt_bool(int8_t v)
 {
-    if (!usable(buf, cap) || module_id == nullptr) {
+    return v == PROTO_ABSENT ? "-" : (v ? "1" : "0");
+}
+
+bool proto_heartbeat_projection(char *buf, size_t cap, const proto_heartbeat_fields &f)
+{
+    if (!usable(buf, cap) || f.module_id == nullptr || f.firmware_version == nullptr ||
+        f.ip == nullptr || (f.challenge == nullptr && f.challenge_len != 0)) {
         return false;
     }
-    return fit(buf, cap, snprintf(buf, cap, "heartbeat|%s|%lu", module_id,
-                                  static_cast<unsigned long>(sequence)));
+    char challenge_hex[65];
+    char rssi[12] = "-";
+    if (f.challenge_len > 32 ||
+        !proto_hex_lower(f.challenge, f.challenge_len, challenge_hex, sizeof(challenge_hex)) ||
+        (f.has_rssi && !fit(rssi, sizeof(rssi), snprintf(rssi, sizeof(rssi), "%ld",
+                                                          static_cast<long>(f.rssi_dbm))))) {
+        buf[0] = '\0';
+        return false;
+    }
+    return fit(buf, cap, snprintf(buf, cap, "heartbeat|%s|%lu|%llu|%s|%s|%s|%s|%lu|%s|%s|%lu|%s",
+                                  f.module_id, static_cast<unsigned long>(f.sequence),
+                                  static_cast<unsigned long long>(f.uptime_s),
+                                  f.firmware_version, f.ip, opt_bool(f.door_closed), rssi,
+                                  static_cast<unsigned long>(f.free_heap_bytes),
+                                  opt_bool(f.reader_ok), opt_bool(f.strike_ok),
+                                  static_cast<unsigned long>(f.dropped_events), challenge_hex));
 }
 
 bool proto_access_projection(char *buf, size_t cap, const char *module_id,
                              const char *card_uid, const char *nonce_hex,
-                             const char *requested_at)
+                             const char *requested_at, int8_t door_closed)
 {
     if (!usable(buf, cap) || module_id == nullptr || card_uid == nullptr ||
         nonce_hex == nullptr || requested_at == nullptr) {
         return false;
     }
-    return fit(buf, cap, snprintf(buf, cap, "access|%s|%s|%s|%s",
-                                  module_id, card_uid, nonce_hex, requested_at));
+    return fit(buf, cap, snprintf(buf, cap, "access|%s|%s|%s|%s|%s",
+                                  module_id, card_uid, nonce_hex, requested_at,
+                                  opt_bool(door_closed)));
 }
 
 bool proto_hex_lower(const uint8_t *bytes, size_t n, char *out, size_t cap)

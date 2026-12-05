@@ -73,7 +73,8 @@ message HeartbeatRequest {
   uint32 sequence = 8;
 
   // ── Module health ──────────────────────────────────────────────────────
-  // Not covered by the HMAC projection (heartbeat|{module_id}|{sequence}).
+  // Every field of this message is in the HMAC projection (see
+  // hmacProjection in server/internal/grpcapi/interceptors.go).
 
   // false while the card reader is in degraded mode (hardware fault, or it
   // never came up). Sent by access-point modules; omitted by others.
@@ -89,6 +90,15 @@ message HeartbeatRequest {
   // lost request was answered on the device; a rising count means a slow
   // server, network, or task.
   uint32 dropped_events = 11;
+
+  // The challenge from the server's reply to this module's previous
+  // heartbeat, echoed and signed. When the server requires one (HMAC on), a
+  // heartbeat without the current challenge, the first after a boot or a
+  // server restart, only gets a new challenge and the time back: it is not
+  // recorded. A replayed heartbeat carries a spent challenge, so it cannot
+  // keep a module looking alive (audit SRV-DEV-03). Empty when the module
+  // has none yet.
+  bytes challenge = 12;
 }
 
 // Returned by the server to acknowledge the heartbeat.
@@ -106,6 +116,10 @@ message HeartbeatResponse {
 
   // Server wall-clock time (RFC 3339 with nanoseconds).
   string server_time = 4;
+
+  // 16 random bytes the module echoes in its next heartbeat. Each is good
+  // for one heartbeat. Empty when the server does not require one.
+  bytes challenge = 5;
 }
 
 // ──────────────────────────────────────────────────────────────────────────

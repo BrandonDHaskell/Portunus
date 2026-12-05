@@ -39,6 +39,7 @@ typedef enum _portunus_v1_ProvisionStatus {
 } portunus_v1_ProvisionStatus;
 
 /* Struct definitions */
+typedef PB_BYTES_ARRAY_T(16) portunus_v1_HeartbeatRequest_challenge_t;
 /* Sent by the access module at a regular interval to report health
  telemetry and confirm connectivity.
 
@@ -78,8 +79,17 @@ typedef struct _portunus_v1_HeartbeatRequest {
  lost request was answered on the device; a rising count means a slow
  server, network, or task. */
     uint32_t dropped_events;
+    /* The challenge from the server's reply to this module's previous
+ heartbeat, echoed and signed. When the server requires one (HMAC on), a
+ heartbeat without the current challenge, the first after a boot or a
+ server restart, only gets a new challenge and the time back: it is not
+ recorded. A replayed heartbeat carries a spent challenge, so it cannot
+ keep a module looking alive (audit SRV-DEV-03). Empty when the module
+ has none yet. */
+    portunus_v1_HeartbeatRequest_challenge_t challenge;
 } portunus_v1_HeartbeatRequest;
 
+typedef PB_BYTES_ARRAY_T(16) portunus_v1_HeartbeatResponse_challenge_t;
 /* Returned by the server to acknowledge the heartbeat.
 
  Server Go equivalent: types.HeartbeatResponse */
@@ -92,6 +102,9 @@ typedef struct _portunus_v1_HeartbeatResponse {
     char module_id[33];
     /* Server wall-clock time (RFC 3339 with nanoseconds). */
     char server_time[40];
+    /* 16 random bytes the module echoes in its next heartbeat. Each is good
+ for one heartbeat. Empty when the server does not require one. */
+    portunus_v1_HeartbeatResponse_challenge_t challenge;
 } portunus_v1_HeartbeatResponse;
 
 typedef PB_BYTES_ARRAY_T(16) portunus_v1_AccessRequest_nonce_t;
@@ -208,14 +221,14 @@ extern "C" {
 
 
 /* Initializer values for message structs */
-#define portunus_v1_HeartbeatRequest_init_default {"", "", 0, false, 0, false, 0, "", 0, 0, false, 0, false, 0, 0}
-#define portunus_v1_HeartbeatResponse_init_default {0, 0, "", ""}
+#define portunus_v1_HeartbeatRequest_init_default {"", "", 0, false, 0, false, 0, "", 0, 0, false, 0, false, 0, 0, {0, {0}}}
+#define portunus_v1_HeartbeatResponse_init_default {0, 0, "", "", {0, {0}}}
 #define portunus_v1_AccessRequest_init_default   {"", "", false, 0, "", {0, {0}}}
 #define portunus_v1_AccessResponse_init_default  {0, 0, 0, "", "", ""}
 #define portunus_v1_ProvisionCredentialRequest_init_default {"", {0, {0}}, {0, {0}}, {0, {0}}, ""}
 #define portunus_v1_ProvisionCredentialResponse_init_default {"", _portunus_v1_ProvisionStatus_MIN, ""}
-#define portunus_v1_HeartbeatRequest_init_zero   {"", "", 0, false, 0, false, 0, "", 0, 0, false, 0, false, 0, 0}
-#define portunus_v1_HeartbeatResponse_init_zero  {0, 0, "", ""}
+#define portunus_v1_HeartbeatRequest_init_zero   {"", "", 0, false, 0, false, 0, "", 0, 0, false, 0, false, 0, 0, {0, {0}}}
+#define portunus_v1_HeartbeatResponse_init_zero  {0, 0, "", "", {0, {0}}}
 #define portunus_v1_AccessRequest_init_zero      {"", "", false, 0, "", {0, {0}}}
 #define portunus_v1_AccessResponse_init_zero     {0, 0, 0, "", "", ""}
 #define portunus_v1_ProvisionCredentialRequest_init_zero {"", {0, {0}}, {0, {0}}, {0, {0}}, ""}
@@ -233,10 +246,12 @@ extern "C" {
 #define portunus_v1_HeartbeatRequest_reader_ok_tag 9
 #define portunus_v1_HeartbeatRequest_strike_ok_tag 10
 #define portunus_v1_HeartbeatRequest_dropped_events_tag 11
+#define portunus_v1_HeartbeatRequest_challenge_tag 12
 #define portunus_v1_HeartbeatResponse_ok_tag     1
 #define portunus_v1_HeartbeatResponse_known_tag  2
 #define portunus_v1_HeartbeatResponse_module_id_tag 3
 #define portunus_v1_HeartbeatResponse_server_time_tag 4
+#define portunus_v1_HeartbeatResponse_challenge_tag 5
 #define portunus_v1_AccessRequest_module_id_tag  1
 #define portunus_v1_AccessRequest_card_uid_tag   2
 #define portunus_v1_AccessRequest_door_closed_tag 3
@@ -269,7 +284,8 @@ X(a, STATIC,   SINGULAR, UINT32,   free_heap_bytes,   7) \
 X(a, STATIC,   SINGULAR, UINT32,   sequence,          8) \
 X(a, STATIC,   OPTIONAL, BOOL,     reader_ok,         9) \
 X(a, STATIC,   OPTIONAL, BOOL,     strike_ok,        10) \
-X(a, STATIC,   SINGULAR, UINT32,   dropped_events,   11)
+X(a, STATIC,   SINGULAR, UINT32,   dropped_events,   11) \
+X(a, STATIC,   SINGULAR, BYTES,    challenge,        12)
 #define portunus_v1_HeartbeatRequest_CALLBACK NULL
 #define portunus_v1_HeartbeatRequest_DEFAULT NULL
 
@@ -277,7 +293,8 @@ X(a, STATIC,   SINGULAR, UINT32,   dropped_events,   11)
 X(a, STATIC,   SINGULAR, BOOL,     ok,                1) \
 X(a, STATIC,   SINGULAR, BOOL,     known,             2) \
 X(a, STATIC,   SINGULAR, STRING,   module_id,         3) \
-X(a, STATIC,   SINGULAR, STRING,   server_time,       4)
+X(a, STATIC,   SINGULAR, STRING,   server_time,       4) \
+X(a, STATIC,   SINGULAR, BYTES,    challenge,         5)
 #define portunus_v1_HeartbeatResponse_CALLBACK NULL
 #define portunus_v1_HeartbeatResponse_DEFAULT NULL
 
@@ -335,8 +352,8 @@ extern const pb_msgdesc_t portunus_v1_ProvisionCredentialResponse_msg;
 #define PORTUNUS_V1_PORTUNUS_V1_PORTUNUS_PB_H_MAX_SIZE portunus_v1_HeartbeatRequest_size
 #define portunus_v1_AccessRequest_size           126
 #define portunus_v1_AccessResponse_size          115
-#define portunus_v1_HeartbeatRequest_size        152
-#define portunus_v1_HeartbeatResponse_size       79
+#define portunus_v1_HeartbeatRequest_size        170
+#define portunus_v1_HeartbeatResponse_size       97
 #define portunus_v1_ProvisionCredentialRequest_size 117
 #define portunus_v1_ProvisionCredentialResponse_size 105
 

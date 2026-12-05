@@ -92,7 +92,7 @@ Status key: **Met**, **Partial**, **Gap**. Evidence is a file the claim was chec
 |---|---|---|---|
 | Protocol hardening, input validation | 4-2 CR 3.5 | Partial | The device body is capped at 4 KiB, the admin body at 16 KiB, `ReadHeaderTimeout` is 5 s, and unknown JSON fields are rejected. Nanopb has fixed bounds. There is no fuzzing anywhere (no `func Fuzz` in `server/`, no firmware parser fuzz harness). |
 | No custom crypto | 4-1 SD-4 | Met | HMAC-SHA256 from the standard library and mbedTLS, TLS from crypto/tls and esp-tls. The signed "projection" strings are a framing convention, not a cipher, and are pinned by golden vectors (`proto/testdata/hmac_vectors.txt`). |
-| Replay protection (nonce, counter, time window) | 3-3 SR 3.1, 4-2 CR 3.1 | Met (access), Partial (others) | Access requests carry a 16-byte nonce and an RFC 3339 timestamp, checked against a 60 s window in a store shared by both transports (`server/internal/replay/replay.go`, `server/cmd/portunus-server/main.go:170`). The decision is signed back bound to that nonce (`server/internal/devicesig/devicesig.go`). Limits: the replay store is in memory, so a server restart reopens a replay window of up to 60 s for captured requests. Heartbeat `sequence` is signed but not checked for monotonicity. `ProvisionCredential` carries a nonce and timestamp checked against the same store. The heartbeat response that sets the module clock (`server_comm.cpp`, `sync_clock_from_response`) is protected only by TLS, not by the app-layer signature. |
+| Replay protection (nonce, counter, time window) | 3-3 SR 3.1, 4-2 CR 3.1 | Met (access), Partial (others) | Access requests carry a 16-byte nonce and an RFC 3339 timestamp, checked against a 60 s window in a store shared by both transports (`server/internal/replay/replay.go`, `server/cmd/portunus-server/main.go:170`). The decision is signed back bound to that nonce (`server/internal/devicesig/devicesig.go`). Limits: the replay store is in memory, so a server restart reopens a replay window of up to 60 s for captured requests. Heartbeats cannot carry a timestamp (they set the module clock), so each reply carries a challenge the next heartbeat must sign; a replayed heartbeat is not recorded. `ProvisionCredential` carries a nonce and timestamp checked against the same store. The heartbeat response that sets the module clock (`server_comm.cpp`, `sync_clock_from_response`) is protected only by TLS, not by the app-layer signature. |
 | Out-of-band staging at L3.5 | 3-3 SR 3.4, 4-1 SUM-4 | Gap | No update channel exists. Becomes relevant with OTA (G3). |
 
 ### 2.4 Physical security and resilience
@@ -210,7 +210,7 @@ Add `PORTUNUS_ADMIN_ADDR`. Admin routes move to their own `http.Server` and mux,
 - Keep HMAC as a second factor during migration, then make it per-device (derived from the cert or provisioned per module) so the fleet-wide secret goes away.
 
 *Skill:* proto-contract-change (if any field changes), deploy-and-harden, firmware-component. *Hazard:* #5, #9, #10, #11.
-*Accept:* a module with a valid cert for `door-002` cannot send as `door-001`, the server refuses a TLS connection without a client cert in prod, and the cert rotation procedure is documented.
+*Accept:* a module with a valid cert for `ac-000000000002` cannot send as `ac-000000000001`, the server refuses a TLS connection without a client cert in prod, and the cert rotation procedure is documented.
 *Size:* 2 to 3 PRs (server, firmware, provisioning tooling).
 
 **R1.3 Tamper-evident audit trail (G6).**

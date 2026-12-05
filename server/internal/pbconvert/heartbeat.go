@@ -17,6 +17,7 @@ func HeartbeatRequestFromProto(p *pb.HeartbeatRequest) types.HeartbeatRequest {
 		FreeHeapBytes:   p.GetFreeHeapBytes(),
 		Sequence:        p.GetSequence(),
 		DroppedEvents:   p.GetDroppedEvents(),
+		Challenge:       p.GetChallenge(),
 	}
 	if p.DoorClosed != nil {
 		v := p.GetDoorClosed()
@@ -35,4 +36,15 @@ func HeartbeatRequestFromProto(p *pb.HeartbeatRequest) types.HeartbeatRequest {
 		req.StrikeOK = &v
 	}
 	return req
+}
+
+// HeartbeatResponseToProto maps the reply for both transports.
+func HeartbeatResponseToProto(r types.HeartbeatResponse) *pb.HeartbeatResponse {
+	return &pb.HeartbeatResponse{
+		Ok:         r.OK,
+		Known:      r.Known,
+		ModuleId:   r.ModuleID,
+		ServerTime: r.ServerTime,
+		Challenge:  r.Challenge,
+	}
 }

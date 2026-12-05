@@ -71,8 +71,8 @@ func mustJSON(t *testing.T, v any) []byte {
 
 func TestHMACMiddleware(t *testing.T) {
 	h := newHarness(t, harnessOptions{HMACSecret: deviceSecret})
-	h.seedKnownModule("door-001")
-	body := []byte(`{"module_id":"door-001","uptime_s":7}`)
+	h.seedKnownModule("ac-000000000001")
+	body := []byte(`{"module_id":"ac-000000000001","uptime_s":7}`)
 
 	t.Run("missing signature is 401", func(t *testing.T) {
 		resp := h.device("/v1/heartbeat", "application/json", body, "")
@@ -87,7 +87,7 @@ func TestHMACMiddleware(t *testing.T) {
 		}
 	})
 	t.Run("tampered body is 401", func(t *testing.T) {
-		tampered := []byte(`{"module_id":"door-002","uptime_s":7}`)
+		tampered := []byte(`{"module_id":"ac-000000000002","uptime_s":7}`)
 		resp := h.device("/v1/heartbeat", "application/json", tampered, signBody(deviceSecret, body))
 		if resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("got %d, want 401", resp.StatusCode)
@@ -108,7 +108,7 @@ func TestHMACMiddleware(t *testing.T) {
 		if err := json.NewDecoder(resp.Body).Decode(&hb); err != nil {
 			t.Fatalf("decode: %v", err)
 		}
-		if hb.ModuleID != "door-001" || !hb.Known {
+		if hb.ModuleID != "ac-000000000001" || !hb.Known {
 			t.Fatalf("handler did not see the signed body: %+v", hb)
 		}
 	})
@@ -139,19 +139,19 @@ func signedAccess(t *testing.T, req types.AccessRequest) ([]byte, string) {
 
 func TestHTTPAccess_ReplayProtection(t *testing.T) {
 	h := newHarness(t, harnessOptions{HMACSecret: deviceSecret, ReplayWindow: time.Minute, AllowAll: true})
-	h.seedKnownModule("door-001")
+	h.seedKnownModule("ac-000000000001")
 	now := time.Now().UTC().Format(time.RFC3339)
 	nonce := bytes.Repeat([]byte{0xAB}, 16)
 
 	t.Run("missing nonce is 401", func(t *testing.T) {
-		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C", RequestedAt: now})
+		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "ac-000000000001", CardUID: "04:A3:2B:1C", RequestedAt: now})
 		resp := h.device("/v1/access_request", "application/json", b, sig)
 		if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp) != "missing_nonce" {
 			t.Fatalf("got %d, want 401 missing_nonce", resp.StatusCode)
 		}
 	})
 	t.Run("fresh nonce accepted, replay rejected", func(t *testing.T) {
-		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C", RequestedAt: now, Nonce: nonce})
+		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "ac-000000000001", CardUID: "04:A3:2B:1C", RequestedAt: now, Nonce: nonce})
 		if resp := h.device("/v1/access_request", "application/json", b, sig); resp.StatusCode != http.StatusOK {
 			t.Fatalf("first request: got %d, want 200", resp.StatusCode)
 		}
@@ -162,13 +162,13 @@ func TestHTTPAccess_ReplayProtection(t *testing.T) {
 	})
 	t.Run("stale timestamp rejected", func(t *testing.T) {
 		stale := time.Now().UTC().Add(-10 * time.Minute).Format(time.RFC3339)
-		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C", RequestedAt: stale, Nonce: bytes.Repeat([]byte{0x01}, 16)})
+		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "ac-000000000001", CardUID: "04:A3:2B:1C", RequestedAt: stale, Nonce: bytes.Repeat([]byte{0x01}, 16)})
 		if resp := h.device("/v1/access_request", "application/json", b, sig); resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("got %d, want 401", resp.StatusCode)
 		}
 	})
 	t.Run("missing timestamp rejected", func(t *testing.T) {
-		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C", Nonce: bytes.Repeat([]byte{0x02}, 16)})
+		b, sig := signedAccess(t, types.AccessRequest{ModuleID: "ac-000000000001", CardUID: "04:A3:2B:1C", Nonce: bytes.Repeat([]byte{0x02}, 16)})
 		if resp := h.device("/v1/access_request", "application/json", b, sig); resp.StatusCode != http.StatusUnauthorized {
 			t.Fatalf("got %d, want 401", resp.StatusCode)
 		}
@@ -177,8 +177,8 @@ func TestHTTPAccess_ReplayProtection(t *testing.T) {
 
 func TestHTTPAccess_NonceRequiredWithoutReplayStore(t *testing.T) {
 	h := newHarness(t, harnessOptions{HMACSecret: deviceSecret, AllowAll: true})
-	h.seedKnownModule("door-001")
-	b, sig := signedAccess(t, types.AccessRequest{ModuleID: "door-001", CardUID: "04:A3:2B:1C"})
+	h.seedKnownModule("ac-000000000001")
+	b, sig := signedAccess(t, types.AccessRequest{ModuleID: "ac-000000000001", CardUID: "04:A3:2B:1C"})
 	resp := h.device("/v1/access_request", "application/json", b, sig)
 	if resp.StatusCode != http.StatusUnauthorized || errCode(t, resp) != "missing_nonce" {
 		t.Fatalf("got %d, want 401 missing_nonce", resp.StatusCode)
@@ -214,14 +214,14 @@ func readProtoResp(t *testing.T, resp *http.Response, m proto.Message) {
 
 func TestProtobuf_Heartbeat(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	h.seedKnownModule("door-001")
-	resp := h.device("/v1/heartbeat", protoCT, mustProto(t, &pb.HeartbeatRequest{ModuleId: "door-001", Sequence: 3}), "")
+	h.seedKnownModule("ac-000000000001")
+	resp := h.device("/v1/heartbeat", protoCT, mustProto(t, &pb.HeartbeatRequest{ModuleId: "ac-000000000001", Sequence: 3}), "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
 	}
 	var got pb.HeartbeatResponse
 	readProtoResp(t, resp, &got)
-	if !got.GetOk() || !got.GetKnown() || got.GetModuleId() != "door-001" || got.GetServerTime() == "" {
+	if !got.GetOk() || !got.GetKnown() || got.GetModuleId() != "ac-000000000001" || got.GetServerTime() == "" {
 		t.Fatalf("unexpected response %+v", &got)
 	}
 }
@@ -238,14 +238,14 @@ func TestProtobuf_BadBody_400(t *testing.T) {
 
 func TestProtobuf_AccessGrantedAndDoorClosedRecorded(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	h.seedKnownModule("door-001")
+	h.seedKnownModule("ac-000000000001")
 	m := h.seedActiveCredential("eeeeeeee-0000-4000-8000-000000000001")
 	h.enroll(m, "04:A3:2B:1C")
-	h.grant(m, "door-001")
+	h.grant(m, "ac-000000000001")
 
 	closed := true
 	resp := h.device("/v1/access_request", protoCT, mustProto(t, &pb.AccessRequest{
-		ModuleId: "door-001", CardUid: "04:A3:2B:1C", DoorClosed: &closed,
+		ModuleId: "ac-000000000001", CardUid: "04:A3:2B:1C", DoorClosed: &closed,
 	}), "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
@@ -267,7 +267,7 @@ func TestProtobuf_AccessGrantedAndDoorClosedRecorded(t *testing.T) {
 
 func TestProtobuf_AccessUnknownModule_403WithProtoBody(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	resp := h.device("/v1/access_request", protoCT, mustProto(t, &pb.AccessRequest{ModuleId: "ghost", CardUid: "04:A3:2B:1C"}), "")
+	resp := h.device("/v1/access_request", protoCT, mustProto(t, &pb.AccessRequest{ModuleId: "ac-00000000dead", CardUid: "04:A3:2B:1C"}), "")
 	if resp.StatusCode != http.StatusForbidden {
 		t.Fatalf("status %d, want 403", resp.StatusCode)
 	}
@@ -280,10 +280,10 @@ func TestProtobuf_AccessUnknownModule_403WithProtoBody(t *testing.T) {
 
 func TestProtobuf_ProvisionCapture(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	h.seedPEU("peu-001")
+	h.seedPEU("pm-000000000001")
 	h.seedActiveSponsor("04:5A:5A:01")
 	resp := h.device("/v1/provision_credential", protoCT, mustProto(t, &pb.ProvisionCredentialRequest{
-		ModuleId: "peu-001", SponsorCredentialUid: []byte{0x04, 0x5A, 0x5A, 0x01}, CredentialUid: []byte{0x04, 0xA3, 0x2B, 0x1C},
+		ModuleId: "pm-000000000001", SponsorCredentialUid: []byte{0x04, 0x5A, 0x5A, 0x01}, CredentialUid: []byte{0x04, 0xA3, 0x2B, 0x1C},
 	}), "")
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("status %d", resp.StatusCode)
@@ -297,7 +297,7 @@ func TestProtobuf_ProvisionCapture(t *testing.T) {
 
 func TestHTTPProvision_StatusMapping(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	h.seedKnownModule("acu-001")
+	h.seedKnownModule("ac-000000000004")
 	cases := []struct {
 		name string
 		body string
@@ -305,9 +305,9 @@ func TestHTTPProvision_StatusMapping(t *testing.T) {
 		code string
 	}{
 		{"missing module", `{"credential_uid":"BKMrHA=="}`, http.StatusBadRequest, "invalid_module_id"},
-		{"missing uid", `{"module_id":"acu-001"}`, http.StatusBadRequest, "invalid_credential_uid"},
-		{"unknown module", `{"module_id":"ghost","credential_uid":"BKMrHA=="}`, http.StatusForbidden, "unknown_module"},
-		{"unknown field", `{"module_id":"acu-001","credential_uid":"BKMrHA==","x":1}`, http.StatusBadRequest, "bad_json"},
+		{"missing uid", `{"module_id":"ac-000000000004"}`, http.StatusBadRequest, "invalid_credential_uid"},
+		{"unknown module", `{"module_id":"pm-00000000dead","credential_uid":"BKMrHA=="}`, http.StatusForbidden, "unknown_module"},
+		{"unknown field", `{"module_id":"ac-000000000004","credential_uid":"BKMrHA==","x":1}`, http.StatusBadRequest, "bad_json"},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -318,7 +318,7 @@ func TestHTTPProvision_StatusMapping(t *testing.T) {
 		})
 	}
 	t.Run("ACU module is refused provisioning", func(t *testing.T) {
-		resp := h.device("/v1/provision_credential", "application/json", []byte(`{"module_id":"acu-001","credential_uid":"BKMrHA=="}`), "")
+		resp := h.device("/v1/provision_credential", "application/json", []byte(`{"module_id":"ac-000000000004","credential_uid":"BKMrHA=="}`), "")
 		var got types.ProvisionCredentialResponse
 		if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
 			t.Fatal(err)
@@ -335,11 +335,11 @@ func TestHTTPProvision_StatusMapping(t *testing.T) {
 // protobuf and gRPC. A divergence means business logic leaked into a handler.
 func TestTransportParity_AccessDecision(t *testing.T) {
 	h := newHarness(t, harnessOptions{})
-	h.seedKnownModule("door-001")
-	h.seedKnownModule("door-002")
+	h.seedKnownModule("ac-000000000001")
+	h.seedKnownModule("ac-000000000002")
 	m := h.seedActiveCredential("eeeeeeee-0000-4000-8000-000000000002")
 	h.enroll(m, "04:A3:2B:1C")
-	h.grant(m, "door-001")
+	h.grant(m, "ac-000000000001")
 
 	gs := grpcapi.NewServer(grpcapi.Dependencies{
 		Logger:           log.New(io.Discard, "", 0),
@@ -352,12 +352,12 @@ func TestTransportParity_AccessDecision(t *testing.T) {
 		name, module, cred, reason string
 		granted                    bool
 	}{
-		{"granted", "door-001", "04:A3:2B:1C", "credential_allowed", true},
-		{"lowercase uid granted", "door-001", "04:a3:2b:1c", "credential_allowed", true},
-		{"not authorized for module", "door-002", "04:A3:2B:1C", "credential_not_authorized", false},
-		{"unknown credential", "door-001", "04:00:00:01", "credential_not_found", false},
-		{"bad credential format", "door-001", "not-a-uid", "invalid_credential_format", false},
-		{"unknown module", "ghost", "04:A3:2B:1C", "unknown_module", false},
+		{"granted", "ac-000000000001", "04:A3:2B:1C", "credential_allowed", true},
+		{"lowercase uid granted", "ac-000000000001", "04:a3:2b:1c", "credential_allowed", true},
+		{"not authorized for module", "ac-000000000002", "04:A3:2B:1C", "credential_not_authorized", false},
+		{"unknown credential", "ac-000000000001", "04:00:00:01", "credential_not_found", false},
+		{"bad credential format", "ac-000000000001", "not-a-uid", "invalid_credential_format", false},
+		{"unknown module", "ac-00000000dead", "04:A3:2B:1C", "unknown_module", false},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

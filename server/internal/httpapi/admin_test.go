@@ -186,7 +186,7 @@ func TestAdminModulesAndDoors_NoCreateByIDOrDelete(t *testing.T) {
 		{http.MethodDelete, "/admin/v1/modules/door-001"},
 		{http.MethodDelete, "/admin/v1/doors/d-1"},
 	} {
-		resp := do(t, adminReq(t, r.method, base+r.path, map[string]string{"module_id": "door-001", "door_id": "d-1"}, cookie))
+		resp := do(t, adminReq(t, r.method, base+r.path, map[string]string{"module_id": "ac-000000000001", "door_id": "d-1"}, cookie))
 		resp.Body.Close()
 		if resp.StatusCode != http.StatusMethodNotAllowed {
 			t.Errorf("%s %s: expected 405, got %d", r.method, r.path, resp.StatusCode)

@@ -25,7 +25,7 @@ remediation plan), `obsolete` (no longer applies after the credential model rese
 
 | ID | Rule | Enforced by | Evidence | Status |
 |----|------|-------------|----------|--------|
-| MOD-01 | A module that contacts the server is recorded as discovered (disabled, uncommissioned) | store | `ensure_module.go:16` | verified (P6) |
+| MOD-01 | A module that contacts the server is recorded as discovered (disabled, uncommissioned) | store | `ensure_module.go:16` | verified (P6); phase 4: only chip-form IDs are recorded |
 | MOD-02 | Only IDs of the form `ac-` or `pm-` plus 12 lowercase hex digits can be commissioned | service | `admin_service.go:72,170` | observed |
 | MOD-03 | A module's type is fixed by its ID prefix: `ac-` access control unit, `pm-` provisioning enrollment unit | service | `admin_service.go:82` | observed |
 | MOD-04 | An access control unit must be commissioned onto an existing, non-retired door | service (pre-tx) | `admin_service.go:196-209` | observed |
@@ -174,13 +174,13 @@ remediation plan), `obsolete` (no longer applies after the credential model rese
 | ID | Rule | Enforced by | Evidence | Status |
 |----|------|-------------|----------|--------|
 | DEV-01 | With `PORTUNUS_HMAC_SECRET` set, every device call must be signed with the fleet-wide secret: HTTP over the whole body, gRPC over a field projection | transport | `middleware.go:40`, `interceptors.go:83` | verified (L3) |
-| DEV-02 | Access and provision calls must carry a nonce and an RFC 3339 `requested_at` within 60 s of server time; a nonce is single-use per module, shared across both transports | transport | `replay.go`, `main.go:159` | verified: nonce forgotten early when the module clock is ahead (S1, SRV-DEV-02) |
+| DEV-02 | Access and provision calls must carry a nonce and an RFC 3339 `requested_at` within 60 s of server time; a nonce is single-use per module, shared across both transports | transport | `replay.go`, `main.go:159` | fixed (phase 4: nonce kept until requested_at + window) |
 | DEV-03 | Heartbeats have no replay protection | none | S5, SRV-DEV-03 | observed |
 | DEV-04 | A module's identity is the `module_id` it claims; there is no per-module key or certificate | none | SRV-DEV-01 | observed |
-| DEV-05 | Device bodies are limited to 4 KiB on HTTP; gRPC uses the 4 MiB default, read before the signature is checked | transport | `proto.go:13` | verified (G3, G4, GRPC-SEC-01) |
+| DEV-05 | Device bodies are limited to 4 KiB on HTTP; gRPC uses the 4 MiB default, read before the signature is checked | transport | `proto.go:13` | fixed (phase 4: gRPC 4 KiB, unsigned calls refused before the read) |
 | DEV-06 | Device traffic is TLS end to end; the module pins the CA and checks the hostname; a wrong CA fails closed and recovers | transport + firmware | `grpc_client.cpp:526-536` | verified on hardware (B4) and on the wire (W1) |
-| DEV-07 | Only the projection fields are signed on gRPC: heartbeat health fields and `door_closed` are not | none | GRPC-INT-01 | verified (G1, G2) |
-| DEV-08 | No deadline crosses the link; the server decides and logs a grant even after the module gave up | none | GRPC-AUD-01 | verified (B1) |
+| DEV-07 | Only the projection fields are signed on gRPC: heartbeat health fields and `door_closed` are not | none | GRPC-INT-01 | fixed (phase 4: every field signed) |
+| DEV-08 | No deadline crosses the link; the server decides and logs a grant even after the module gave up | none | GRPC-AUD-01 | partial (phase 4: grpc-timeout sent, gone callers not decided) |
 
 ## Configuration
 

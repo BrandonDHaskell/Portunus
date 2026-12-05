@@ -34,13 +34,13 @@ func TestDecide_RecordsMatchedCredential(t *testing.T) {
 		{"grant revoked", func(t *testing.T, f branchFixture) {
 			// An active credential keeps its state when it loses its door.
 			f.moveTo(t, store.CredentialStateActive)
-			if _, err := f.mo.RevokeAuthorization(ctx, f.credential, "door-1", ""); err != nil {
+			if _, err := f.mo.RevokeAuthorization(ctx, f.credential, "ac-0000000001d1", ""); err != nil {
 				t.Fatal(err)
 			}
 		}, tapDoor1, service.ReasonAuthorizationRevoked, true},
-		{"unknown card", nil, types.AccessRequest{ModuleID: "door-1", CardUID: "04:00:00:99"}, service.ReasonCredentialNotFound, false},
-		{"unreadable card", nil, types.AccessRequest{ModuleID: "door-1", CardUID: "nope"}, service.ReasonInvalidCredentialFormat, false},
-		{"unknown module", nil, types.AccessRequest{ModuleID: "door-9", CardUID: "04:AA:BB:CC"}, service.ReasonUnknownModule, false},
+		{"unknown card", nil, types.AccessRequest{ModuleID: "ac-0000000001d1", CardUID: "04:00:00:99"}, service.ReasonCredentialNotFound, false},
+		{"unreadable card", nil, types.AccessRequest{ModuleID: "ac-0000000001d1", CardUID: "nope"}, service.ReasonInvalidCredentialFormat, false},
+		{"unknown module", nil, types.AccessRequest{ModuleID: "ac-0000000001d9", CardUID: "04:AA:BB:CC"}, service.ReasonUnknownModule, false},
 	} {
 		t.Run(tt.name, func(t *testing.T) {
 			f := newBranchFixture(t)
