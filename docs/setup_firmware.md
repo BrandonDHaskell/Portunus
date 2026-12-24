@@ -463,16 +463,30 @@ These are the default GPIO assignments from `main/Kconfig.projbuild`; change the
 | Reed switch | 6 |
 | Status LED | 7 |
 | Arm button (PEU only) | 8 |
-| Screen CS, DC, RESET, backlight (PEU door picker) | 9, 10, 11, 12 |
-| Touch T_CS, T_IRQ (PEU door picker) | 13, 14 |
-
-The screen and touch panel share the MFRC522's SPI bus (SCK 17, MOSI 15, MISO 16); leave the screen's SDO unconnected. Full wiring: [PEU door picker](peu_door_picker.md#hardware).
-
-**Keep every pin off GPIO 33 to 37 on octal-PSRAM modules.** On an ESP32-S3 with octal PSRAM (an `R8` part such as the WROOM-1 N8R8 or N16R8, common on devkits) those pins are wired to the PSRAM chip and are not available, even when the firmware does not enable PSRAM.
 
 Default polarities: the strike is active-high (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=n`), the reed switch is normally open (`PORTUNUS_REED_SWITCH_NC=n`), the LED is active-high, and the arm button is active-low with the internal pull-up (`PORTUNUS_ARM_BUTTON_ACTIVE_LOW=y`).
 
 **Strike wiring must hold the door locked on its own.** The firmware drives the strike pin to its locked level first thing at boot and holds the pad there across resets, but between power-on and that first instruction the pin is in its reset state, with no pull. Fit an external resistor that pulls the relay or MOSFET input to the locked level: a pull-down for an active-high strike, a pull-up for an active-low one (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=y`). Without it, an active-low strike can open while the module powers up.
+
+### PEU screen and touch panel (door picker)
+
+The ILI9341 screen and XPT2046 touch controller share the MFRC522's SPI bus, each with its own chip select. Only a PEU image with `PORTUNUS_ENABLE_DISPLAY=y` uses them.
+
+| Function | Default ESP32-S3 GPIO |
+|---|---:|
+| SCK, MOSI, MISO (screen SCK/SDI, touch T_CLK/T_DIN/T_DO) | 17, 15, 16 (shared) |
+| Screen CS | 9 |
+| Screen DC | 10 |
+| Screen RESET | 11 |
+| Screen backlight (LED) | 12 |
+| Touch T_CS | 13 |
+| Touch T_IRQ | 14 |
+
+Leave the screen's SDO unconnected. On a board that also runs the access control image, fit 10k pull-ups from screen CS and T_CS to 3.3 V. Full wiring and the reasons: [PEU door picker](peu_door_picker.md#hardware).
+
+### Pins to avoid
+
+**Keep every pin off GPIO 33 to 37 on octal-PSRAM modules.** On an ESP32-S3 with octal PSRAM (an `R8` part such as the WROOM-1 N8R8 or N16R8, common on devkits) those pins are wired to the PSRAM chip and are not available, even when the firmware does not enable PSRAM.
 
 ---
 

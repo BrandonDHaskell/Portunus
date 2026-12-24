@@ -1,26 +1,13 @@
 /**
- * @file pin_config.h
+ * @file pin_config.hpp
  * @brief GPIO pin assignments for the Portunus door access module.
  *
- * All values are sourced from Kconfig (see components/common/config/Kconfig)
- * so that dev/prod differences are managed through sdkconfig overlays
- * rather than scattered #defines.
- *
- * Default pin mapping (ESP32-S3 WROOM-1, development breadboard):
- *
- *   MFRC522 Pin  │ ESP32-S3 GPIO
- *   ─────────────┼──────────────
- *   MOSI         │ GPIO 37
- *   MISO         │ GPIO 38
- *   SCK          │ GPIO 36
- *   SDA (CS)     │ GPIO 35
- *   RST          │ GPIO  4
- *   3.3V         │ 3V3
- *   GND          │ GND
- *
- * These defaults match the Kconfig values in main/Kconfig.projbuild.
- * Override via `idf.py menuconfig` → Portunus Configuration → SPI Pin
- * Assignments.
+ * All values are sourced from Kconfig (main/Kconfig.projbuild) so that
+ * per-board differences live in sdkconfig overlays (boards/<board>.defaults)
+ * rather than scattered #defines. The defaults and the full wiring tables
+ * are in docs/setup_firmware.md (Wiring reference); the shared SPI bus sits
+ * on GPIO 15 to 18 because GPIO 33 to 37 belong to the PSRAM on
+ * octal-PSRAM modules.
  */
 
 #pragma once
