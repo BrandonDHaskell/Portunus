@@ -434,27 +434,32 @@ menu "Portunus Configuration"
     endmenu
 
     menu "SPI Pin Assignments (MFRC522)"
+        comment "Shared with the PEU screen and touch panel"
+        comment "Never GPIO 33 to 37 on octal-PSRAM modules (N8R8, N16R8)"
+
         config PORTUNUS_SPI_MOSI_PIN
             int "SPI MOSI GPIO pin"
-            default 37
+            default 15
             help
-                GPIO pin connected to the MFRC522 MOSI line.
+                GPIO pin connected to the MFRC522 MOSI line. On modules with
+                octal PSRAM (ESP32-S3R8, e.g. WROOM-1 N8R8) GPIO 33 to 37 are
+                wired to the PSRAM chip, so the bus stays off them.
 
         config PORTUNUS_SPI_MISO_PIN
             int "SPI MISO GPIO pin"
-            default 38
+            default 16
             help
                 GPIO pin connected to the MFRC522 MISO line.
 
         config PORTUNUS_SPI_SCLK_PIN
             int "SPI SCLK GPIO pin"
-            default 36
+            default 17
             help
                 GPIO pin connected to the MFRC522 SCLK line.
 
         config PORTUNUS_SPI_CS_PIN
             int "SPI CS GPIO pin"
-            default 35
+            default 18
             help
                 GPIO pin connected to the MFRC522 SDA/CS line.
 
