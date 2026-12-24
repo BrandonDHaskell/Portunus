@@ -19,15 +19,15 @@ loopback jumpers so the board can measure its own pins:
 
 | Signal | ESP32-S3 pin | Connected to |
 |---|---|---|
-| Strike output | GPIO 5 | relay input, **and jumper to GPIO 15** |
-| Strike sense (test only) | GPIO 15 | jumper from GPIO 5 |
-| Reed switch input | GPIO 6 | reed switch to GND, **and jumper from GPIO 18** |
-| Reed drive (test only, open-drain) | GPIO 18 | jumper to GPIO 6 |
-| MFRC522 SPI | MOSI 37, MISO 38, SCLK 36, CS 35 | reader |
+| Strike output | GPIO 5 | relay input, **and jumper to GPIO 1** |
+| Strike sense (test only) | GPIO 1 | jumper from GPIO 5 |
+| Reed switch input | GPIO 6 | reed switch to GND, **and jumper from GPIO 2** |
+| Reed drive (test only, open-drain) | GPIO 2 | jumper to GPIO 6 |
+| MFRC522 SPI | MOSI 15, MISO 16, SCLK 17, CS 18 | reader |
 | MFRC522 reset | GPIO 4 | reader RST |
 
 Change the test pins in `main/Kconfig.projbuild` (`PORTUNUS_HW_SENSE_PIN`,
-`PORTUNUS_HW_REED_DRIVE_PIN`) if 15 or 18 are taken.
+`PORTUNUS_HW_REED_DRIVE_PIN`) if 1 or 2 are taken.
 
 ### Before each run
 

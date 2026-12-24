@@ -17,20 +17,21 @@ Both chips share the MFRC522's SPI bus, each with its own chip select. The RFID 
 | CS | 9 | `PORTUNUS_LCD_CS_PIN` |
 | RESET | 11 | `PORTUNUS_LCD_RST_PIN`; -1 if tied high |
 | DC | 10 | `PORTUNUS_LCD_DC_PIN` |
-| SDI (MOSI) | 37 | Shared with the MFRC522 |
-| SCK | 36 | Shared |
+| SDI (MOSI) | 15 | Shared with the MFRC522 |
+| SCK | 17 | Shared |
 | LED | 12 | `PORTUNUS_LCD_BL_PIN`, high for on |
 | SDO (MISO) | not connected | See below |
-| T_CLK | 36 | Shared SCK |
+| T_CLK | 17 | Shared SCK |
 | T_CS | 13 | `PORTUNUS_TOUCH_CS_PIN` |
-| T_DIN | 37 | Shared MOSI |
-| T_DO | 38 | Shared MISO |
+| T_DIN | 15 | Shared MOSI |
+| T_DO | 16 | Shared MISO |
 | T_IRQ | 14 | `PORTUNUS_TOUCH_IRQ_PIN`, low while pressed |
 | SD_* | not connected | The PEU does not use the SD slot |
 
 - **Leave the screen's SDO unconnected.** On these boards the display chip does not release MISO when it is not selected, which garbles reads from the touch controller and the RFID reader. The firmware never reads from the screen.
 - **Backlight current.** Most v1.2 boards switch the backlight through a transistor, so a GPIO can drive the LED pin. If yours has none, drive it through an NPN transistor or a logic-level MOSFET: the bare backlight can draw more than a GPIO should supply.
-- GPIO 9 to 14 are free of strapping, flash, USB and UART duties on the ESP32-S3. GPIO 1, 2, 15 to 18, 21 and 39 to 42 are also free if you need to move a pin.
+- **A board that also runs the access control image needs pull-ups on CS and T_CS.** Only a PEU image with the display enabled drives GPIO 9 to 14. Under any other image the two chip selects float, and a touch controller that sees itself selected drives T_DO onto the shared MISO and garbles card reads. Fit 10k pull-ups from CS and T_CS to 3.3 V so both chips stay deselected whichever image is flashed.
+- GPIO 9 to 14 are free of strapping, flash, USB and UART duties on the ESP32-S3, and GPIO 15 to 18 carry the shared SPI bus. GPIO 21 and 39 to 42 are also free if you need to move a pin, as are 1 and 2 outside the bench hardware tests (which use them for loopback jumpers). Avoid GPIO 33 to 37 on octal-PSRAM modules (see [Wiring reference](setup_firmware.md#wiring-reference)).
 
 ## Firmware settings
 

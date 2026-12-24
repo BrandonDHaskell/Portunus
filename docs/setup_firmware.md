@@ -449,10 +449,10 @@ These are the default GPIO assignments from `main/Kconfig.projbuild`; change the
 
 | MFRC522 Pin | Default ESP32-S3 GPIO |
 |---|---:|
-| MOSI | 37 |
-| MISO | 38 |
-| SCLK | 36 |
-| SDA / CS | 35 |
+| MOSI | 15 |
+| MISO | 16 |
+| SCLK | 17 |
+| SDA / CS | 18 |
 | RST | 4 |
 
 ### Door hardware and LED
@@ -466,7 +466,9 @@ These are the default GPIO assignments from `main/Kconfig.projbuild`; change the
 | Screen CS, DC, RESET, backlight (PEU door picker) | 9, 10, 11, 12 |
 | Touch T_CS, T_IRQ (PEU door picker) | 13, 14 |
 
-The screen and touch panel share the MFRC522's SPI bus (SCK 36, MOSI 37, MISO 38); leave the screen's SDO unconnected. Full wiring: [PEU door picker](peu_door_picker.md#hardware).
+The screen and touch panel share the MFRC522's SPI bus (SCK 17, MOSI 15, MISO 16); leave the screen's SDO unconnected. Full wiring: [PEU door picker](peu_door_picker.md#hardware).
+
+**Keep every pin off GPIO 33 to 37 on octal-PSRAM modules.** On an ESP32-S3 with octal PSRAM (an `R8` part such as the WROOM-1 N8R8 or N16R8, common on devkits) those pins are wired to the PSRAM chip and are not available, even when the firmware does not enable PSRAM.
 
 Default polarities: the strike is active-high (`PORTUNUS_DOOR_STRIKE_ACTIVE_LOW=n`), the reed switch is normally open (`PORTUNUS_REED_SWITCH_NC=n`), the LED is active-high, and the arm button is active-low with the internal pull-up (`PORTUNUS_ARM_BUTTON_ACTIVE_LOW=y`).
 

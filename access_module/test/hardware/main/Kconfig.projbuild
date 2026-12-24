@@ -6,7 +6,7 @@ menu "Portunus hardware tests"
 
     config PORTUNUS_HW_SENSE_PIN
         int "Strike sense input (jumpered to the strike pin)"
-        default 15
+        default 1
         help
             Input wired to CONFIG_PORTUNUS_DOOR_STRIKE_PIN. The tests read
             the strike level here, through a separate pad, and count its
@@ -14,7 +14,7 @@ menu "Portunus hardware tests"
 
     config PORTUNUS_HW_REED_DRIVE_PIN
         int "Reed drive output (jumpered to the reed switch pin)"
-        default 18
+        default 2
         help
             Open-drain output wired to CONFIG_PORTUNUS_REED_SWITCH_PIN. It
             only pulls low; the reed pin's pull-up gives the high level, so
